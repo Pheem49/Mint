@@ -314,6 +314,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                         };
 
                         if is_chat {
+                            let tx_progress = tx.clone();
                             let tx_chunk_inner = tx.clone();
                             let config_clone = config.clone();
                             let chat_req_clone = chat_req.clone();
@@ -330,9 +331,19 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                                     if let Some(receipt)=&receipt && let Err(error)=receipt.bind(id){eprintln!("Library reference: {error}")}
                                     let event = serde_json::json!({ "type": "started", "interactionId": id });
                                     let _ = tx_started.send(format!("{}\n", event));
-                                }, orchestrate_chat_stream_with_fallback(
+                                }, crate::orchestrate_chat_events_with_fallback(
                                     &config_clone,
                                     &chat_req_clone,
+                                    move |progress| {
+                                        if let Ok(json_val) =
+                                            serde_json::to_string(&serde_json::json!({
+                                                "type": "progress",
+                                                "progress": progress
+                                            }))
+                                        {
+                                            let _ = tx_progress.send(format!("{}\n", json_val));
+                                        }
+                                    },
                                     move |chunk| {
                                         if let Ok(json_val) =
                                             serde_json::to_string(&serde_json::json!({

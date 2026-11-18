@@ -32,7 +32,7 @@ use repeated_failures::RepeatedFailures;
 
 use crate::chat::{
     ChatMessage, ChatRole, ChatStreamEvent, ContentBlock, send_chat_with_fallback,
-    stream_chat_events_with_fallback, stream_chat_with_fallback,
+    stream_chat_events_with_fallback,
 };
 use crate::code_tools::{
     CodeEdit, apply_code_edits, build_code_patch, list_code_files, propose_code_edits,
@@ -221,6 +221,21 @@ pub async fn orchestrate_chat_stream_with_fallback<F>(
 where
     F: FnMut(String),
 {
+    orchestrate_chat_events_with_fallback(config, request, |_| {}, on_chunk).await
+}
+
+/// Streams both reasoning (`AgentProgress::ThinkingDelta`) and text chunks for
+/// non-agent Chat mode so the UI can display live thinking blocks while waiting.
+pub async fn orchestrate_chat_events_with_fallback<P, F>(
+    config: &MintConfig,
+    request: &ChatRequest,
+    mut on_progress: P,
+    mut on_chunk: F,
+) -> Result<(ChatResponse, Option<String>), OrchestrationError>
+where
+    P: FnMut(AgentProgress),
+    F: FnMut(String),
+{
     let memory = MemoryStore::open_default()?;
     if let Some(workspace) = request
         .workspace_path
@@ -233,13 +248,28 @@ where
     let mut resolved_request = request.clone();
     resolved_request.message = resolve_github_links(&request.message, config).await;
     let enriched = enrich_request(config, &memory, &resolved_request)?;
+    let fast_mode = config
+        .extra
+        .get("enableFastMode")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let thought_started = std::time::Instant::now();
     let (response, fallback) = match {
-        let mut on_chunk = on_chunk;
         let chat = turn.chat_id.clone();
         let id = turn.id;
-        stream_chat_with_fallback(config, &enriched, move |chunk: String| {
-            crate::companion::chunk(&chat, id, &chunk);
-            on_chunk(chunk);
+        stream_chat_events_with_fallback(config, &enriched, move |event| match event {
+            ChatStreamEvent::ReasoningDelta { delta } if !fast_mode && !delta.is_empty() => {
+                on_progress(AgentProgress::ThinkingDelta {
+                    id: "chat-thought".to_owned(),
+                    delta,
+                    elapsed_ms: thought_started.elapsed().as_millis() as u64,
+                });
+            }
+            ChatStreamEvent::TextDelta { delta } => {
+                crate::companion::chunk(&chat, id, &delta);
+                on_chunk(delta);
+            }
+            _ => {}
         })
     }
     .await
