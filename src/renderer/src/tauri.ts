@@ -256,6 +256,25 @@ export async function discoverEnvironment(): Promise<import('../shared/platform'
   return invoke<import('../shared/platform').EnvironmentDiscovery>('discover_environment')
 }
 
+export async function testBridgeConnection(channel: string): Promise<{ ok: boolean; detail: string }> {
+  if (!isTauriRuntime()) {
+    const API_BASE = getLocalApiBase()
+    try {
+      const res = await authFetch(`${API_BASE}/bridges/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel }),
+      })
+      if (res.ok) return await res.json()
+    } catch (error) {
+      return { ok: false, detail: String(error) }
+    }
+    return { ok: false, detail: 'Bridge test failed' }
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<{ ok: boolean; detail: string }>('test_bridge_connection', { channel })
+}
+
 export async function setActiveModel(provider: string, model?: string): Promise<string> {
   if (!isTauriRuntime()) {
     const API_BASE = getLocalApiBase()
@@ -2269,6 +2288,7 @@ const _apiCheck: MintPlatformApi = {
   authUploadAvatar,
   getRuntimeStatus,
   discoverEnvironment,
+  testBridgeConnection,
   detectSystemTools,
   sendChatMessage,
   streamChatMessage,

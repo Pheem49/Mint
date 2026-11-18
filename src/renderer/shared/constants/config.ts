@@ -76,6 +76,7 @@ export const DEFAULT_CONFIG = {
   updaterPublicKey: '',
   telegramBotToken: '',
   enableTelegramBridge: false,
+  bridgeRequireApproval: true,
   discordBotToken: '',
   discordApplicationId: '',
   enableDiscordBridge: false,

@@ -105,6 +105,7 @@ export interface MintPlatformApi {
   authUploadAvatar(fileDataUri: string, fileName: string): Promise<AuthUser>
   getRuntimeStatus(): Promise<RuntimeStatus>
   discoverEnvironment?: () => Promise<EnvironmentDiscovery>
+  testBridgeConnection?: (channel: string) => Promise<{ ok: boolean; detail: string }>
   detectSystemTools(): Promise<DetectedTools>
   sendChatMessage(
     message: string,
@@ -365,6 +366,12 @@ export const runtimePlatform = {
     return platform.discoverEnvironment
       ? platform.discoverEnvironment()
       : Promise.resolve({ hasConfiguredProvider: true, detected: [] })
+  },
+  testBridgeConnection: (channel: string): Promise<{ ok: boolean; detail: string }> => {
+    const platform = requireRendererPlatform()
+    return platform.testBridgeConnection
+      ? platform.testBridgeConnection(channel)
+      : Promise.resolve({ ok: false, detail: 'Not supported in this environment' })
   },
   selectWorkspaceDirectory: operation('selectWorkspaceDirectory'), selectLinkedFolderPath: operation('selectLinkedFolderPath'),
   isTauriRuntime: operation('isTauriRuntime'), readWorkspaceFile: operation('readWorkspaceFile'), readWorkspaceImage: operation('readWorkspaceImage'), readWorkspaceMedia: operation('readWorkspaceMedia'),

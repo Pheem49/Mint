@@ -50,6 +50,21 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             send_json_response(socket, "200 OK", &json).await;
         }
 
+        ("POST", "/api/bridges/test") => {
+            let parsed: Value = serde_json::from_str(_body).unwrap_or(Value::Null);
+            let channel = parsed["channel"].as_str().unwrap_or_default();
+            let config = load_config().unwrap_or_default();
+            let body = match crate::integrations::remote_session::test_bridge_connection(
+                channel, &config,
+            )
+            .await
+            {
+                Ok(detail) => serde_json::json!({ "ok": true, "detail": detail }),
+                Err(error) => serde_json::json!({ "ok": false, "detail": error }),
+            };
+            send_json_response(socket, "200 OK", &body.to_string()).await;
+        }
+
         ("GET", "/api/gateway/health") => {
             // Unauthenticated like `/api/status` above — this is operational
             // status (which bridges are alive), not user data, and it's the

@@ -497,7 +497,9 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 ("POST", "/api/mods") => {
                     routes::mods::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
                 }
-                                ("GET", "/api/status") | ("GET", "/api/discover-environment") => {
+                                ("GET", "/api/status")
+                                | ("GET", "/api/discover-environment")
+                                | ("POST", "/api/bridges/test") => {
                     routes::status_health::execute(
                         routes::RequestCtx {
                             method,

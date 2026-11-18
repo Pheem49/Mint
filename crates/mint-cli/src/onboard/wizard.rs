@@ -184,12 +184,34 @@ impl OnboardWizard {
             // Messaging Bridges
             OnboardService {
                 category: "Messaging Bridges",
-                name: "Telegram Bot Bridge",
+                name: "Telegram Bot Bridge (Recommended)",
                 key: "telegram",
-                description: "Interact with Mint directly via Telegram",
+                description: "Easiest remote coding — no public webhook needed, mobile Approve/Undo",
                 enabled: config
                     .extra
                     .get("enableTelegramBridge")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            },
+            OnboardService {
+                category: "Messaging Bridges",
+                name: "Slack Bot Bridge (Recommended)",
+                key: "slack",
+                description: "Socket-mode Slack bridge with interactive Approve/Undo buttons",
+                enabled: config
+                    .extra
+                    .get("enableSlackBridge")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            },
+            OnboardService {
+                category: "Messaging Bridges",
+                name: "LINE Bot Bridge (Recommended)",
+                key: "line",
+                description: "Webhook-based LINE Messaging bridge with mobile Approve/Undo",
+                enabled: config
+                    .extra
+                    .get("enableLineBridge")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
             },
@@ -201,28 +223,6 @@ impl OnboardWizard {
                 enabled: config
                     .extra
                     .get("enableDiscordBridge")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            },
-            OnboardService {
-                category: "Messaging Bridges",
-                name: "Slack Bot Bridge",
-                key: "slack",
-                description: "Socket-mode Slack bridge for workspace channels",
-                enabled: config
-                    .extra
-                    .get("enableSlackBridge")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            },
-            OnboardService {
-                category: "Messaging Bridges",
-                name: "LINE Bot Bridge",
-                key: "line",
-                description: "Webhook-based LINE Messaging bridge",
-                enabled: config
-                    .extra
-                    .get("enableLineBridge")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
             },
