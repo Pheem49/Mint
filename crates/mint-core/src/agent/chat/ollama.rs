@@ -66,6 +66,7 @@ pub(super) async fn call_ollama(
         "num_ctx": config.ollama_num_ctx,
         "temperature": temp,
     });
+    body["keep_alive"] = json!("15m");
     let (thinking_enabled, _) = effective_thinking(config, request, &model);
     if MintConfig::has_native_thinking_api("ollama", &model) {
         body["think"] = json!(thinking_enabled);
@@ -153,6 +154,7 @@ pub(super) fn ollama_stream_payload(
         "num_ctx": config.ollama_num_ctx,
         "temperature": effective_temperature(config, request),
     });
+    payload["keep_alive"] = json!("15m");
     let (thinking_enabled, _) = effective_thinking(config, request, model);
     if MintConfig::has_native_thinking_api("ollama", model) {
         payload["think"] = json!(thinking_enabled);

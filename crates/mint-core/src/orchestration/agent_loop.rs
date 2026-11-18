@@ -165,6 +165,19 @@ where
         // multi-agent collaboration can substitute) — matches how `system_prompt`
         // itself is only rebuilt on plan-mode transitions, not every step.
         let system_prompt_native = config.tool_calling_mode() == ToolCallingMode::Native;
+        if system_prompt_native {
+            let dynamic_memory = request_builder::construct_dynamic_memory_context(
+                config,
+                &memory,
+                chat_id,
+                Some(&root),
+                &resolved_task,
+                false,
+            );
+            if !dynamic_memory.is_empty() {
+                observation = format!("{dynamic_memory}\n\n{observation}");
+            }
+        }
         let mut system_prompt = construct_system_prompt(
             config,
             &memory,

@@ -92,6 +92,35 @@ pub(crate) fn build_user_content_blocks(
     content
 }
 
+pub(super) fn construct_dynamic_memory_context(
+    config: &MintConfig,
+    memory: &MemoryStore,
+    chat_id: &str,
+    root: Option<&Path>,
+    query: &str,
+    include_recent_transcript: bool,
+) -> String {
+    let mut context = String::new();
+    let workspace_str = root.map(|p| p.to_string_lossy().into_owned());
+    append_memory_context(
+        &mut context,
+        memory,
+        chat_id,
+        workspace_str.as_deref(),
+        Some(query),
+        config.semantic_fact_recall,
+        include_recent_transcript,
+    );
+    if config.memory_recall
+        && let Some(recall) = render_recalled_messages(memory, chat_id, query)
+    {
+        context = format!("{}\n\n{}", context.trim(), recall)
+            .trim()
+            .to_owned();
+    }
+    context.trim().to_owned()
+}
+
 pub(super) fn construct_system_prompt(
     config: &MintConfig,
     memory: &MemoryStore,
@@ -110,19 +139,20 @@ pub(super) fn construct_system_prompt(
         user_name,
         pinned_mcp_server,
     );
-    append_memory_context(
-        &mut system_prompt,
-        memory,
-        chat_id,
-        Some(root.to_string_lossy().as_ref()),
-        Some(resolved_task),
-        config.semantic_fact_recall,
-        !system_prompt_native,
-    );
-    if config.memory_recall
-        && let Some(recall) = render_recalled_messages(memory, chat_id, resolved_task)
-    {
-        system_prompt = format!("{}\n\n{}", system_prompt.trim(), recall);
+    // Keep native system prompts static across turns so KV/prompt caches stay valid;
+    // dynamic query-dependent memory is attached to the current turn's user message.
+    if !system_prompt_native {
+        let dynamic = construct_dynamic_memory_context(
+            config,
+            memory,
+            chat_id,
+            Some(root),
+            resolved_task,
+            true,
+        );
+        if !dynamic.is_empty() {
+            system_prompt = format!("{}\n\n{}", system_prompt.trim(), dynamic);
+        }
     }
     system_prompt
 }
@@ -160,24 +190,30 @@ pub(super) fn enrich_request(
         }
     }
 
-    append_memory_context(
-        &mut enriched.system_instruction,
+    let dynamic = construct_dynamic_memory_context(
+        config,
         memory,
         &request_chat_id(request),
-        request.workspace_path.as_deref(),
-        Some(&request.message),
-        config.semantic_fact_recall,
+        request.workspace_path.as_deref().map(Path::new),
+        &request.message,
         enriched.messages.is_none(),
     );
-
-    if config.memory_recall
-        && let Some(recall) =
-            render_recalled_messages(memory, &request_chat_id(request), &request.message)
-    {
-        enriched.system_instruction =
-            format!("{}\n\n{}", enriched.system_instruction.trim(), recall)
-                .trim()
-                .to_owned();
+    if !dynamic.is_empty() {
+        if let Some(ref mut messages) = enriched.messages
+            && let Some(last) = messages.last_mut()
+            && last.role == ChatRole::User
+        {
+            if let Some(ContentBlock::Text { text }) = last.content.first_mut() {
+                *text = format!("{dynamic}\n\n{text}");
+            } else {
+                last.content.insert(0, ContentBlock::Text { text: dynamic });
+            }
+        } else {
+            enriched.system_instruction =
+                format!("{}\n\n{}", enriched.system_instruction.trim(), dynamic)
+                    .trim()
+                    .to_owned();
+        }
     }
 
     // Inject active AI model/provider context to system instructions

@@ -363,6 +363,13 @@ pub(super) fn openai_chat_payload(
     if stream {
         payload["stream_options"] = json!({ "include_usage": true });
     }
+    if provider == "local_openai" {
+        payload["cache_prompt"] = json!(true);
+    } else if provider == "openai"
+        && let Some(chat_id) = request.chat_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        payload["prompt_cache_key"] = json!(format!("mint:{chat_id}"));
+    }
     let clean_model = model
         .trim()
         .to_ascii_lowercase()

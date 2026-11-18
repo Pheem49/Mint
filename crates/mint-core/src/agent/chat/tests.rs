@@ -1477,3 +1477,27 @@ async fn collect_stream_reply_preserves_multibyte_utf8_split_across_chunks() {
     assert_eq!(reply.text, expected_text);
     assert_eq!(streamed, expected_text);
 }
+
+#[test]
+fn payloads_enable_kv_and_prompt_caching_for_local_openai_openai_and_ollama() {
+    let mut req = ChatRequest::default();
+    req.message = "hello".into();
+    req.chat_id = Some("chat-42".into());
+
+    let mut local_cfg = MintConfig::default();
+    local_cfg.ai_provider = "local_openai".into();
+    let local_payload = openai_chat_payload(&local_cfg, "qwen3.5", &req, true).unwrap();
+    assert_eq!(local_payload["cache_prompt"], json!(true));
+    assert!(local_payload.get("prompt_cache_key").is_none());
+
+    let mut openai_cfg = MintConfig::default();
+    openai_cfg.ai_provider = "openai".into();
+    let openai_payload = openai_chat_payload(&openai_cfg, "gpt-4o", &req, true).unwrap();
+    assert_eq!(openai_payload["prompt_cache_key"], json!("mint:chat-42"));
+    assert!(openai_payload.get("cache_prompt").is_none());
+
+    let mut ollama_cfg = MintConfig::default();
+    ollama_cfg.ai_provider = "ollama".into();
+    let ollama_payload = ollama_stream_payload(&ollama_cfg, &req, "qwen3.5:2b").unwrap();
+    assert_eq!(ollama_payload["keep_alive"], json!("15m"));
+}
