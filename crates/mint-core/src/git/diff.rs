@@ -20,15 +20,23 @@ pub struct WorkspaceFileChange {
     pub hunks: Vec<DiffHunk>,
 }
 
-/// Read all working tree and staged Git changes in the workspace.
+/// Read all working tree and staged Git changes in the workspace against `HEAD`.
 pub fn read_workspace_git_diff(root: &Path) -> Result<Vec<WorkspaceFileChange>, String> {
+    read_workspace_git_diff_against(root, "HEAD")
+}
+
+/// Read all working tree, staged, and committed Git changes in `root` relative to `base_ref`.
+pub fn read_workspace_git_diff_against(
+    root: &Path,
+    base_ref: &str,
+) -> Result<Vec<WorkspaceFileChange>, String> {
     if !crate::git::is_git_repo(root) {
         return Ok(Vec::new());
     }
 
-    // Try diff against HEAD. If HEAD doesn't exist yet (fresh repo), diff unstaged and staged.
+    // Try diff against `base_ref`. If `base_ref` doesn't exist yet (fresh repo), diff unstaged and staged.
     let diff_output = Command::new("git")
-        .args(["diff", "-U3", "HEAD"])
+        .args(["diff", "-U3", base_ref])
         .current_dir(root)
         .output();
 

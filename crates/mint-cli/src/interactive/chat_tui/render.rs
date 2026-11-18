@@ -234,7 +234,20 @@ impl ChatViewState {
         let composer_scroll = cursor_row
             .saturating_add(1)
             .saturating_sub(visible_composer_rows);
-        let swarm_height = if self.swarm_agents.is_empty()
+        let active_worktrees: Vec<&mint_core::BackgroundTaskRecord> = self
+            .worktree_tasks
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    mint_core::BackgroundTaskStatus::Running
+                        | mint_core::BackgroundTaskStatus::NeedsReview
+                        | mint_core::BackgroundTaskStatus::Failed
+                )
+            })
+            .collect();
+        let total_panel_items = self.swarm_agents.len() + active_worktrees.len();
+        let swarm_height = if total_panel_items == 0
             || self.dialog.is_some()
             || self.thought_modal.is_some()
         {
@@ -248,7 +261,7 @@ impl ChatViewState {
             } else if main_area.height < 24 || max_avail < 3 {
                 1
             } else {
-                let needed = (self.swarm_agents.len().min(5) as u16) + 2;
+                let needed = (total_panel_items.min(5) as u16) + 2;
                 needed.min(max_avail)
             }
         };
@@ -1226,19 +1239,30 @@ impl ChatViewState {
                     };
                     frame.render_widget(Paragraph::new(line), rows[5]);
                 } else {
-                    let any_running = self
+                    let any_subagent_running = self
                         .swarm_agents
                         .iter()
                         .any(|a| a.status == SwarmUiStatus::Running);
+                    let any_wt_running = active_worktrees
+                        .iter()
+                        .any(|t| t.status == mint_core::BackgroundTaskStatus::Running);
+                    let any_running = any_subagent_running || any_wt_running;
+                    let title_text = match (
+                        !self.swarm_agents.is_empty(),
+                        !active_worktrees.is_empty(),
+                        any_running,
+                    ) {
+                        (true, true, _) => " Subagents & Worktree Tasks ",
+                        (false, true, true) => " Running Worktree Tasks ",
+                        (false, true, false) => " Worktree Tasks ",
+                        (true, false, true) => " Running Subagents ",
+                        _ => " Subagents ",
+                    };
                     let block = Block::default()
                         .borders(Borders::ALL)
                         .border_style(Style::default().fg(crate::terminal_theme::MUTED))
                         .title(Span::styled(
-                            if any_running {
-                                " Running Subagents "
-                            } else {
-                                " Subagents "
-                            },
+                            title_text,
                             Style::default()
                                 .fg(if any_running {
                                     crate::terminal_theme::BLUE
@@ -1253,12 +1277,12 @@ impl ChatViewState {
                     let spinner = SPINNER_CHARS[tick % SPINNER_CHARS.len()];
                     let inner_width = (rows[5].width as usize).saturating_sub(2);
                     let max_items = (rows[5].height as usize).saturating_sub(2);
-                    let total_agents = self.swarm_agents.len();
-                    let has_overflow = total_agents > max_items;
+                    let total_items = total_panel_items;
+                    let has_overflow = total_items > max_items;
                     let take_count = if has_overflow {
                         max_items.saturating_sub(1)
                     } else {
-                        max_items.min(total_agents)
+                        max_items.min(total_items)
                     };
 
                     let mut lines = Vec::new();
@@ -1370,12 +1394,85 @@ impl ChatViewState {
                         ]));
                     }
 
+                    let remaining_slots = take_count.saturating_sub(lines.len());
+                    for t in active_worktrees.iter().take(remaining_slots) {
+                        let (icon_span, icon_width) = match t.status {
+                            mint_core::BackgroundTaskStatus::Running => (
+                                Span::styled(
+                                    format!("  {spinner} "),
+                                    Style::default()
+                                        .fg(crate::terminal_theme::BLUE)
+                                        .add_modifier(Modifier::BOLD),
+                                ),
+                                4,
+                            ),
+                            mint_core::BackgroundTaskStatus::NeedsReview => (
+                                Span::styled(
+                                    "  ✓ ",
+                                    Style::default()
+                                        .fg(crate::terminal_theme::ACCENT)
+                                        .add_modifier(Modifier::BOLD),
+                                ),
+                                4,
+                            ),
+                            _ => (
+                                Span::styled(
+                                    "  ✗ ",
+                                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                                ),
+                                4,
+                            ),
+                        };
+                        let label_str = format!("[wt:{}] ", t.id);
+                        let label_width = UnicodeWidthStr::width(label_str.as_str());
+                        let label_span = Span::styled(
+                            label_str,
+                            Style::default()
+                                .fg(crate::terminal_theme::BLUE)
+                                .add_modifier(Modifier::BOLD),
+                        );
+                        let suffix_str = match t.status {
+                            mint_core::BackgroundTaskStatus::Running => " · running".to_string(),
+                            mint_core::BackgroundTaskStatus::NeedsReview => {
+                                " · ready (/tasks merge)".to_string()
+                            }
+                            _ => " · failed".to_string(),
+                        };
+                        let suffix_width = UnicodeWidthStr::width(suffix_str.as_str());
+                        let prefix_width = icon_width + label_width;
+                        let avail_for_desc =
+                            inner_width.saturating_sub(prefix_width + suffix_width + 1);
+                        let clipped_desc = clip_text(&t.prompt, avail_for_desc);
+                        let used_width = prefix_width
+                            + UnicodeWidthStr::width(clipped_desc.as_str())
+                            + suffix_width;
+                        let gap = inner_width.saturating_sub(used_width);
+                        lines.push(Line::from(vec![
+                            icon_span,
+                            label_span,
+                            Span::styled(
+                                clipped_desc,
+                                Style::default().fg(crate::terminal_theme::TEXT),
+                            ),
+                            Span::raw(" ".repeat(gap)),
+                            Span::styled(
+                                suffix_str,
+                                Style::default().fg(crate::terminal_theme::MUTED),
+                            ),
+                        ]));
+                    }
+
                     if has_overflow {
-                        let overflow_count = total_agents - take_count;
+                        let overflow_count = total_items - lines.len();
+                        let overflow_text = if active_worktrees.is_empty() {
+                            format!("+{overflow_count} more subagents...")
+                        } else {
+                            format!("+{overflow_count} more (use /tasks)...")
+                        };
                         lines.push(Line::from(vec![
                             Span::raw("      "),
                             Span::styled(
-                                format!("+{overflow_count} more subagents..."),
+                                overflow_text,
                                 Style::default().fg(crate::terminal_theme::MUTED),
                             ),
                         ]));

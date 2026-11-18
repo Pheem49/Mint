@@ -1,7 +1,9 @@
 use std::{
+    collections::HashSet,
     net::SocketAddr,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -151,6 +153,50 @@ pub(crate) fn should_log_api_route(route: &str) -> bool {
     }
 
     true
+}
+
+fn is_log_once_get_route(route: &str) -> bool {
+    let route = route.split('?').next().unwrap_or(route);
+    matches!(
+        route,
+        "/api/worktree-tasks"
+            | "/api/image-models"
+            | "/api/video-models"
+            | "/api/profile"
+            | "/api/auth/session"
+            | "/api/oauth/status"
+            | "/api/detect-tools"
+            | "/api/cron"
+            | "/api/learned-skills"
+            | "/api/workspace-history"
+            | "/api/git/diff"
+            | "/api/file/read"
+            | "/api/avatar"
+    )
+}
+
+fn should_log_api_request_with_cache(
+    method: &str,
+    route: &str,
+    seen_get_routes: &mut HashSet<String>,
+) -> bool {
+    if !should_log_api_route(route) {
+        return false;
+    }
+    if method.eq_ignore_ascii_case("GET") {
+        let base_route = route.split('?').next().unwrap_or(route);
+        if is_log_once_get_route(base_route) {
+            return seen_get_routes.insert(base_route.to_string());
+        }
+    }
+    true
+}
+
+pub(crate) fn should_log_api_request(method: &str, route: &str) -> bool {
+    static SEEN_GET_ROUTES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let cache = SEEN_GET_ROUTES.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    should_log_api_request_with_cache(method, route, &mut guard)
 }
 
 /// Binds the local HTTP API on `port` and blocks forever serving requests.
@@ -394,7 +440,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 return;
             }
 
-            if should_log_api_route(route) {
+            if should_log_api_request(method, route) {
                 log_api_req(method, route, "200 OK", Some(&auth_label));
             }
 
@@ -441,6 +487,12 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 }
                 ("GET" | "POST" | "DELETE", route) if route == "/api/background-jobs" || route.starts_with("/api/background-jobs/") => {
                     routes::background_jobs::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
+                }
+                ("GET" | "POST", route) if route == "/api/worktree-tasks" || route.starts_with("/api/worktree-tasks/") => {
+                    routes::worktree_tasks::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
+                }
+                ("GET" | "POST", route) if route.starts_with("/api/git/") => {
+                    routes::git_ops::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
                 }
 
                 ("POST", "/api/mods") => {
@@ -2103,6 +2155,32 @@ mod tests {
         ));
         assert!(should_log_api_route("/api/system-info"));
         assert!(should_log_api_route("/api/select-folder"));
+    }
+
+    #[test]
+    fn test_should_log_api_request_log_once_for_noisy_get_routes() {
+        let mut seen = HashSet::new();
+
+        // First GET to polling/repetitive read routes should be logged once
+        assert!(should_log_api_request_with_cache("GET", "/api/worktree-tasks", &mut seen));
+        assert!(!should_log_api_request_with_cache("GET", "/api/worktree-tasks", &mut seen));
+        assert!(!should_log_api_request_with_cache("GET", "/api/worktree-tasks?workspace=/tmp/a", &mut seen));
+
+        assert!(should_log_api_request_with_cache("GET", "/api/image-models", &mut seen));
+        assert!(!should_log_api_request_with_cache("GET", "/api/image-models", &mut seen));
+
+        assert!(should_log_api_request_with_cache("GET", "/api/file/read?path=foo.rs", &mut seen));
+        assert!(!should_log_api_request_with_cache("GET", "/api/file/read?path=bar.rs", &mut seen));
+
+        // Mutating requests on the same routes must still log every time
+        assert!(should_log_api_request_with_cache("POST", "/api/worktree-tasks", &mut seen));
+        assert!(should_log_api_request_with_cache("POST", "/api/worktree-tasks", &mut seen));
+        assert!(should_log_api_request_with_cache("POST", "/api/profile", &mut seen));
+        assert!(should_log_api_request_with_cache("PUT", "/api/auth/profile", &mut seen));
+
+        // Normal operational GET routes still log every time
+        assert!(should_log_api_request_with_cache("GET", "/api/library", &mut seen));
+        assert!(should_log_api_request_with_cache("GET", "/api/library", &mut seen));
     }
 
     #[test]

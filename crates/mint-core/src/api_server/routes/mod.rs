@@ -3,6 +3,7 @@ pub(super) mod background_jobs;
 pub(super) mod chat;
 pub(super) mod cron_mcp;
 pub(super) mod gemini_live;
+pub(super) mod git_ops;
 pub(super) mod html_preview;
 pub(super) mod library;
 pub(super) mod linked_folders;
@@ -14,6 +15,7 @@ pub(super) mod skills_subagents;
 pub(super) mod slash;
 pub(super) mod sources;
 pub(super) mod status_health;
+pub(super) mod worktree_tasks;
 
 /// Parsed pieces of a request, shared across every route handler — grouped
 /// into one struct rather than passed as loose parameters so adding a route

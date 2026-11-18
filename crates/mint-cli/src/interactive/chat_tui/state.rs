@@ -32,6 +32,7 @@ pub(super) fn format_subagent_tool_action(action: &str, input: &serde_json::Valu
 pub(crate) struct ChatViewState {
     pub(crate) transcript: Vec<TranscriptEntry>,
     pub(crate) swarm_agents: Vec<SwarmAgentUiState>,
+    pub(crate) worktree_tasks: Vec<mint_core::BackgroundTaskRecord>,
     pub(super) chat_id: String,
     pub(super) mods: Vec<serde_json::Value>,
     pub(super) mods_open: bool,

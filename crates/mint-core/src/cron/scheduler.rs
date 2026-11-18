@@ -132,6 +132,16 @@ async fn run_job(config: &MintConfig, store: &CronStore, job: &CronJob) {
         Ok(agent_result) => ("success", Some(agent_result.summary)),
         Err(error) => ("failed", Some(error.to_string())),
     };
+    if let Some(ref text) = summary {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("NO_ACTION") {
+            let preview: String = trimmed.chars().take(140).collect();
+            crate::orchestration::worktree_tasks::push_finished_notice(format!(
+                "Briefing [{status}] {}: {preview}",
+                job.name
+            ));
+        }
+    }
     let _ = store.record_run(&job.id, status, summary);
 }
 
