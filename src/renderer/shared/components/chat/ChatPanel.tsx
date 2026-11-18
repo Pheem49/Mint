@@ -5,6 +5,7 @@ import { CollapsiblePasteInput } from './CollapsiblePasteInput'
 import { ContextCompactionStatus } from './ContextCompactionStatus'
 import { activeCompactionFrom } from '../../utils/contextCompaction'
 import { useEffect, useMemo, useRef, useState, useCallback, Fragment, lazy, Suspense, useSyncExternalStore, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { EMPTY_AGENT_PROGRESS, hasAgentToolActivity, thoughtsFrom, extendedThoughtsFrom, mergeFileChanges, parseFileChangesFromProgress } from '../../agentProgress'
 import { visibleInteractionsDuringRun } from '../../conversation/syncView'
 import {
@@ -237,7 +238,16 @@ export function useComposerDraft(
 interface ChatPanelProps {
   conversation: ConversationViewModel
   actions: ConversationActions
-  tools?: { modsPanelTarget: HTMLElement | null; onOpenMods: () => void; onToggle?: () => void; open: boolean; backgroundTaskCount: number }
+  tools?: {
+    modsPanelTarget: HTMLElement | null
+    onOpenMods: () => void
+    livePanelTarget?: HTMLElement | null
+    onOpenLive?: () => void
+    onCloseLive?: () => void
+    onToggle?: () => void
+    open: boolean
+    backgroundTaskCount: number
+  }
 }
 
 export default function ChatPanel({
@@ -913,6 +923,7 @@ export default function ChatPanel({
   useEffect(() => {
     const onTriggerVoice = () => {
       if (geminiLiveEnabled) {
+        tools?.onOpenLive?.()
         geminiLive.setVoiceMode(true)
       } else {
         setVoiceMode(true)
@@ -922,6 +933,22 @@ export default function ChatPanel({
     window.addEventListener('mint:trigger-voice', onTriggerVoice)
     return () => window.removeEventListener('mint:trigger-voice', onTriggerVoice)
   }, [geminiLiveEnabled, geminiLive, setVoiceMode, startRecognition])
+
+  const prevLiveVoiceModeRef = useRef(false)
+  useEffect(() => {
+    if (geminiLive.voiceMode && !prevLiveVoiceModeRef.current) {
+      tools?.onOpenLive?.()
+    }
+    prevLiveVoiceModeRef.current = geminiLive.voiceMode
+  }, [geminiLive.voiceMode, tools])
+
+  useEffect(() => {
+    const onEndLive = () => {
+      geminiLive.setVoiceMode(false)
+    }
+    window.addEventListener('mint:end-live', onEndLive)
+    return () => window.removeEventListener('mint:end-live', onEndLive)
+  }, [geminiLive])
 
   const canSubmit = Boolean(message.trim() || imageAttachments.length > 0 || videoAttachments.length > 0 || documentName)
   const sendingImageMarkers = Array.from({ length: sendingImageCount }, (_, index) => `[Image #${index + 1}]`).join(' ')
@@ -2032,7 +2059,10 @@ export default function ChatPanel({
             <button
               id="gemini-live-btn"
               type="button"
-              onClick={() => geminiLive.setVoiceMode(true)}
+              onClick={() => {
+                tools?.onOpenLive?.()
+                geminiLive.setVoiceMode(true)
+              }}
               title="Start Gemini Live conversation"
               style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >
@@ -2087,37 +2117,48 @@ export default function ChatPanel({
           <p className="composer-voice-feedback" role="status">{voiceTranscript}</p>
         )}
       </div>
-      {geminiLive.voiceMode && (
-        <GeminiLiveOverlay
-          status={
-            geminiLive.errorMessage
-              ? 'error'
-              : !geminiLive.isRecording
-              ? 'connecting'
-              : geminiLive.isPaused
-              ? 'paused'
-              : geminiLive.isSpeaking
-              ? 'speaking'
-              : geminiLive.voiceAwaitingResponse
-              ? 'thinking'
-              : 'listening'
-          }
-          userTranscript={geminiLive.userTranscript}
-          assistantTranscript={geminiLive.assistantTranscript}
-          isPaused={geminiLive.isPaused}
-          analyserRef={geminiLive.analyserRef}
-          onTogglePause={geminiLive.togglePause}
-          onEndCall={() => geminiLive.setVoiceMode(false)}
-          voice={settingsConfig?.geminiLiveVoice || 'Puck'}
-          voices={GEMINI_LIVE_VOICES}
-          pendingApproval={pendingApproval}
-          onApproval={onApproval}
-          onChangeVoice={async (voiceName) => {
-            await onSetGeminiLiveVoice(voiceName)
-            geminiLive.restart()
-          }}
-        />
-      )}
+      {geminiLive.voiceMode && (() => {
+        const useSidePanel = Boolean(tools?.onOpenLive)
+        if (useSidePanel && !tools?.livePanelTarget) return null
+        const liveNode = (
+          <GeminiLiveOverlay
+            variant={useSidePanel ? 'panel' : 'overlay'}
+            status={
+              geminiLive.errorMessage
+                ? 'error'
+                : !geminiLive.isRecording
+                ? 'connecting'
+                : geminiLive.isPaused
+                ? 'paused'
+                : geminiLive.isSpeaking
+                ? 'speaking'
+                : geminiLive.voiceAwaitingResponse
+                ? 'thinking'
+                : 'listening'
+            }
+            userTranscript={geminiLive.userTranscript}
+            assistantTranscript={geminiLive.assistantTranscript}
+            isPaused={geminiLive.isPaused}
+            analyserRef={geminiLive.analyserRef}
+            onTogglePause={geminiLive.togglePause}
+            onEndCall={() => {
+              geminiLive.setVoiceMode(false)
+              tools?.onCloseLive?.()
+            }}
+            voice={settingsConfig?.geminiLiveVoice || 'Puck'}
+            voices={GEMINI_LIVE_VOICES}
+            pendingApproval={pendingApproval}
+            onApproval={onApproval}
+            onChangeVoice={async (voiceName) => {
+              await onSetGeminiLiveVoice(voiceName)
+              geminiLive.restart()
+            }}
+          />
+        )
+        return useSidePanel && tools?.livePanelTarget
+          ? createPortal(liveNode, tools.livePanelTarget)
+          : liveNode
+      })()}
       {undoToastState.visible && (
         <div className={`rewind-toast-banner ${undoToastState.type === 'error' ? 'is-error' : 'is-success'}`}>
           <div className="rewind-toast-content">

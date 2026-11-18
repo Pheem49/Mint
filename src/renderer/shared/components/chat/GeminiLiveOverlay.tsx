@@ -19,6 +19,7 @@ export interface GeminiLiveOverlayProps {
   analyserRef?: RefObject<AnalyserNode | null>
   pendingApproval?: any | null
   onApproval?: (approved: boolean, autoApprove?: boolean, answer?: string) => void
+  variant?: 'overlay' | 'panel'
 }
 const STATUS_LABEL: Record<GeminiLiveOverlayProps['status'], string> = {
   connecting: 'Connecting', listening: 'Listening', speaking: 'Speaking',
@@ -44,8 +45,9 @@ export function resolveLiveOverlayEscape(state: {
 
 export default function GeminiLiveOverlay({
   status, userTranscript, assistantTranscript, isPaused, onTogglePause, onEndCall,
-  voice, voices, onChangeVoice, analyserRef, pendingApproval, onApproval,
+  voice, voices, onChangeVoice, analyserRef, pendingApproval, onApproval, variant = 'overlay',
 }: GeminiLiveOverlayProps) {
+  const isPanel = variant === 'panel'
   const [voicePickerOpen, setVoicePickerOpen] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const endCall = useRef(onEndCall)
@@ -57,6 +59,7 @@ export default function GeminiLiveOverlay({
   // The decorative orb must not own a microphone in this call surface.
   const emptyAnalyser = useRef<AnalyserNode | null>(null)
   useEffect(() => {
+    if (isPanel) return
     const previousFocus = document.activeElement as HTMLElement | null
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -96,10 +99,17 @@ export default function GeminiLiveOverlay({
       document.body.style.overflow = previousOverflow
       previousFocus?.focus({ preventScroll: true })
     }
-  }, [])
+  }, [isPanel])
 
   const dialog = (
-    <div ref={dialogRef} className="gemini-live-overlay live-orb-dialog" role="dialog" aria-modal="true" aria-label="Gemini Live conversation" data-status={status}>
+    <div
+      ref={dialogRef}
+      className={isPanel ? 'gemini-live-panel live-orb-dialog' : 'gemini-live-overlay live-orb-dialog'}
+      role={isPanel ? 'region' : 'dialog'}
+      aria-modal={isPanel ? undefined : 'true'}
+      aria-label="Gemini Live conversation"
+      data-status={status}
+    >
       <div className="gemini-live-card">
         <header className="live-orb-header">
           <span className="gemini-live-badge">Gemini Live</span>
@@ -149,6 +159,7 @@ export default function GeminiLiveOverlay({
       </div>
     </div>
   )
+  if (isPanel) return dialog
   // Escape chat layout containment (transforms, filters and clipped panels).
   return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body)
 }
