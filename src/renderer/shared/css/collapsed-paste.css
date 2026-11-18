@@ -1,3 +1,51 @@
+.chat-paste-input-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  position: relative;
+}
+#chat-form:not(:has(.mint-attachment)) .chat-paste-input-wrap {
+  grid-row: 1;
+}
+#chat-form .chat-paste-input-wrap > #chat-input,
+#chat-form .chat-paste-mirror {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  margin: 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  max-height: 140px;
+  padding: 3px 2px 2px 2px;
+  border: 0;
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: normal;
+  word-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#chat-form .chat-paste-mirror {
+  color: var(--text-main);
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+#chat-form .chat-paste-input-wrap.is-mirrored > #chat-input {
+  color: transparent;
+  caret-color: var(--text-main);
+}
+.chat-paste-token {
+  color: var(--accent, #22d3ee);
+  -webkit-text-stroke: 0.45px currentColor;
+}
 .chat-pasted-content {
   display: flex;
   grid-column: 1 / -1;
@@ -16,7 +64,55 @@
   text-align: left;
   cursor: pointer;
 }
-#chat-form:not(:has(.mint-attachment)) .chat-pasted-content {
+#chat-form:not(:has(.mint-attachment)) .chat-paste-input-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  position: relative;
+}
+#chat-form:not(:has(.mint-attachment)) .chat-paste-input-wrap {
+  grid-row: 1;
+}
+#chat-form .chat-paste-input-wrap > #chat-input,
+#chat-form .chat-paste-mirror {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  margin: 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  max-height: 140px;
+  padding: 3px 2px 2px 2px;
+  border: 0;
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: normal;
+  word-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#chat-form .chat-paste-mirror {
+  color: var(--text-main);
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+#chat-form .chat-paste-input-wrap.is-mirrored > #chat-input {
+  color: transparent;
+  caret-color: var(--text-main);
+}
+.chat-paste-token {
+  color: var(--accent, #22d3ee);
+  -webkit-text-stroke: 0.45px currentColor;
+}
+.chat-pasted-content {
   grid-row: 1;
 }
 .chat-pasted-content > span:first-child {
@@ -30,6 +126,29 @@
   font-size: 0.8em;
 }
 .chat-pasted-content:focus-visible {
+  outline: 2px solid var(--accent, #22d3ee);
+  outline-offset: 2px;
+}
+.chat-pasted-content-hint {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 0;
+  border: 0;
+  border-radius: var(--radius-xs, 6px);
+  background: transparent;
+  color: var(--text-soft, #94a3b8);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.chat-pasted-content-hint:hover {
+  color: var(--accent, #22d3ee);
+}
+.chat-pasted-content-hint:focus-visible {
   outline: 2px solid var(--accent, #22d3ee);
   outline-offset: 2px;
 }
