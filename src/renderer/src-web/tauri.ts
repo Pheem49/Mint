@@ -2390,6 +2390,8 @@ const _apiCheck: MintPlatformApi = {
   modsOperation,
   readMcpArtifact,
   listBackgroundJobs, getBackgroundJob, stopBackgroundJob, deleteBackgroundJob,
+  listWorktreeTasks, startWorktreeTask, getWorktreeTaskDiff, mergeWorktreeTask, discardWorktreeTask, cancelWorktreeTask,
+  suggestCommitMessage, gitCommitWorkspace, gitPushWorkspace,
   runSlashCommand,
   authRegister,
   authLogin,
@@ -2470,6 +2472,60 @@ export async function listBackgroundJobs(workspace?: string): Promise<import('..
 export function getBackgroundJob(id: string) { return backgroundRequest<import('../shared/types').BackgroundJobOutput>(`/${encodeURIComponent(id)}`) }
 export function stopBackgroundJob(id: string) { return backgroundRequest<import('../shared/types').BackgroundJob>(`/${encodeURIComponent(id)}/stop`, 'POST') }
 export function deleteBackgroundJob(id: string) { return backgroundRequest<{deleted: boolean}>(`/${encodeURIComponent(id)}`, 'DELETE').then(() => undefined) }
+
+async function worktreeTaskRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await authFetch(`${getLocalApiBase()}/worktree-tasks${path}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  const value = await response.json()
+  if (!response.ok) throw new Error(`${response.status}: ${value.message || 'Worktree task request failed'}`)
+  return value as T
+}
+export async function listWorktreeTasks(workspace?: string): Promise<import('../shared/types').WorktreeTask[]> {
+  const value = await worktreeTaskRequest<{ tasks: import('../shared/types').WorktreeTask[] }>(workspace ? `?workspace=${encodeURIComponent(workspace)}` : '')
+  return value.tasks
+}
+export async function startWorktreeTask(workspace: string, prompt: string, baseBranch?: string): Promise<import('../shared/types').WorktreeTask> {
+  const value = await worktreeTaskRequest<{ task: import('../shared/types').WorktreeTask }>('', 'POST', { workspace, prompt, baseBranch })
+  return value.task
+}
+export async function getWorktreeTaskDiff(id: string): Promise<import('../shared/types').WorkspaceFileChange[]> {
+  const value = await worktreeTaskRequest<{ changes: import('../shared/types').WorkspaceFileChange[] }>(`/${encodeURIComponent(id)}/diff`)
+  return value.changes
+}
+export async function mergeWorktreeTask(id: string): Promise<import('../shared/types').WorktreeMergeOutcome> {
+  const value = await worktreeTaskRequest<{ outcome: import('../shared/types').WorktreeMergeOutcome }>(`/${encodeURIComponent(id)}/merge`, 'POST')
+  return value.outcome
+}
+export async function discardWorktreeTask(id: string): Promise<void> {
+  await worktreeTaskRequest<{ ok: boolean }>(`/${encodeURIComponent(id)}/discard`, 'POST')
+}
+export async function cancelWorktreeTask(id: string): Promise<boolean> {
+  const value = await worktreeTaskRequest<{ cancelled: boolean }>(`/${encodeURIComponent(id)}/cancel`, 'POST')
+  return value.cancelled
+}
+
+async function gitOpsRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await authFetch(`${getLocalApiBase()}/git${path}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  const value = await response.json()
+  if (!response.ok) throw new Error(`${response.status}: ${value.message || 'Git operation failed'}`)
+  return value as T
+}
+export function suggestCommitMessage(workspace: string) {
+  return gitOpsRequest<{ message: string; branch: string }>(`/commit-message?workspace=${encodeURIComponent(workspace)}`)
+}
+export function gitCommitWorkspace(workspace: string, message: string, push = false) {
+  return gitOpsRequest<{ commitHash: string; branch: string; pushed: boolean; message: string }>('/commit', 'POST', { workspace, message, push })
+}
+export function gitPushWorkspace(workspace: string) {
+  return gitOpsRequest<{ commitHash: string; branch: string; pushed: boolean; message: string }>('/push', 'POST', { workspace })
+}
 
 export async function startHtmlPreview(root: string, relativePath: string, _mintBrowser = false): Promise<{url: string; jobId: string}> {
   const response = await authFetch(`${getLocalApiBase()}/html-preview`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({root, relativePath}) })

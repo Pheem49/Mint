@@ -6,10 +6,12 @@ export interface ChatModeSelectorProps {
   onSetAgentMode: (enabled: boolean) => void
   planMode?: boolean
   onSetPlanMode?: (enabled: boolean) => void
+  worktreeMode?: boolean
+  onSetWorktreeMode?: (enabled: boolean) => void
   disabled?: boolean
 }
 
-export type ChatModeId = 'agent' | 'plan' | 'chat'
+export type ChatModeId = 'agent' | 'plan' | 'chat' | 'worktree'
 
 interface ModeOption {
   id: ChatModeId
@@ -25,13 +27,17 @@ export default function ChatModeSelector({
   onSetAgentMode,
   planMode,
   onSetPlanMode,
+  worktreeMode,
+  onSetWorktreeMode,
   disabled = false,
 }: ChatModeSelectorProps) {
   const [isOpen, setIsOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
 
-  const currentMode: ChatModeId = planMode
+  const currentMode: ChatModeId = worktreeMode
+    ? 'worktree'
+    : planMode
     ? 'plan'
     : agentMode
     ? 'agent'
@@ -76,19 +82,41 @@ export default function ChatModeSelector({
         </svg>
       ),
     },
+    ...(onSetWorktreeMode ? [{
+      id: 'worktree' as ChatModeId,
+      label: 'Worktree mode',
+      shortLabel: 'Worktree',
+      title: 'Worktree mode: run task in an isolated background git worktree',
+      desc: 'Runs autonomously in a separate branch without touching workspace',
+      icon: (
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <line x1="6" y1="3" x2="6" y2="15" />
+          <circle cx="18" cy="6" r="3" />
+          <circle cx="6" cy="18" r="3" />
+          <path d="M18 9a9 9 0 0 1-9 9" />
+        </svg>
+      ),
+    }] : []),
   ]
 
   const activeOption = options.find((opt) => opt.id === currentMode) || options[0]
 
   const handleSelect = (mode: ChatModeId) => {
     if (disabled) return
-    if (mode === 'agent') {
+    if (mode === 'worktree') {
+      onSetAgentMode(true)
+      onSetPlanMode?.(false)
+      onSetWorktreeMode?.(true)
+    } else if (mode === 'agent') {
+      onSetWorktreeMode?.(false)
       onSetAgentMode(true)
       onSetPlanMode?.(false)
     } else if (mode === 'plan') {
+      onSetWorktreeMode?.(false)
       onSetAgentMode(true)
       onSetPlanMode?.(true)
     } else {
+      onSetWorktreeMode?.(false)
       onSetAgentMode(false)
       onSetPlanMode?.(false)
     }

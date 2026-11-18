@@ -8,13 +8,28 @@ import {
   Video,
   File,
   Eye,
+  Pencil,
+  Undo2,
+  Redo2,
+  Wrench,
 } from 'lucide-react'
 import { openArtifactInBrowser } from '../../utils/artifactBrowser'
 import { runtimePlatform } from '../../platform'
 import { renderFormattedMessage } from '../../utils/markdown'
+import { renderHighlightedCode } from '../../utils/syntaxHighlight'
 import { ChatCodeBlock } from '../chat/ChatCodeBlock'
 import WorkspaceFileInfo from './WorkspaceFileInfo'
 import WorkspaceMediaPreview from './WorkspaceMediaPreview'
+import { CanvasSelectionBar } from './CanvasSelectionBar'
+import { CanvasDiffView } from './CanvasDiffView'
+import {
+  applyLineRangeEdit,
+  injectIframeErrorBridge,
+  useCanvasHistory,
+  type CanvasEditProposal,
+  type CanvasEditRequest,
+} from '../../utils/canvasState'
+import '../../css/canvas.css'
 
 const WorkspacePdfPreview = lazy(() => import('./WorkspacePdfPreview'))
 
@@ -55,9 +70,25 @@ interface Props {
   artifact: ArtifactFile | null
   onClose: () => void
   workspacePath?: string
+  onArtifactChange?: (updated: ArtifactFile) => void
+  onRequestCanvasEdit?: (req: CanvasEditRequest) => void
+  onFixRuntimeError?: (artifact: ArtifactFile, errorMessage: string) => void
+  pendingProposal?: CanvasEditProposal | null
+  onAcceptProposal?: () => void
+  onRejectProposal?: () => void
 }
 
-export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props) {
+export function ArtifactPreviewPanel({
+  artifact,
+  onClose,
+  workspacePath,
+  onArtifactChange,
+  onRequestCanvasEdit,
+  onFixRuntimeError,
+  pendingProposal,
+  onAcceptProposal,
+  onRejectProposal,
+}: Props) {
   const filePath = artifact?.path || ''
   const fileName = useMemo(() => {
     if (!filePath) return ''
@@ -71,10 +102,25 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
   }, [artifact, filePath])
 
   const isDualMode = artifactType === 'html' || artifactType === 'svg' || artifactType === 'markdown'
+  const isEditable =
+    artifactType === 'code' ||
+    artifactType === 'markdown' ||
+    artifactType === 'html' ||
+    artifactType === 'svg'
 
-  const [activeTab, setActiveTab] = useState<'preview' | 'code'>(artifactType === 'code' ? 'code' : 'preview')
+  const [activeTab, setActiveTab] = useState<'preview' | 'code' | 'edit'>(
+    artifactType === 'code' ? 'code' : 'preview',
+  )
   const [viewport, setViewport] = useState<ViewportMode>('desktop')
   const [content, setContent] = useState<string>(artifact?.content || '')
+  const [selectionRange, setSelectionRange] = useState<{
+    startLine: number
+    endLine: number
+    text: string
+  } | null>(null)
+  const [runtimeError, setRuntimeError] = useState<string | null>(null)
+  const highlightPreRef = useRef<HTMLPreElement>(null)
+  const history = useCanvasHistory(artifact?.content || '', `${filePath}::${artifact?.content?.length ?? 0}`)
   const [imageUrl, setImageUrl] = useState(artifact?.url || '')
   const [mediaUrl, setMediaUrl] = useState<string>(artifact?.url || '')
   const [mediaByteLength, setMediaByteLength] = useState<number | undefined>(artifact?.byteLength)
@@ -94,6 +140,22 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
 
   const language = useMemo(() => getFileLanguage(filePath), [filePath])
   const mediaPreview = artifactType === 'pdf' || artifactType === 'audio' || artifactType === 'video'
+
+  useEffect(() => {
+    setRuntimeError(null)
+  }, [content, reloadRevision, filePath])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data
+      if (data && data.source === 'mint-artifact' && data.type === 'runtime-error') {
+        const lineSuffix = data.line ? ` (line ${data.line})` : ''
+        setRuntimeError(`${data.message || 'Runtime error'}${lineSuffix}`)
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
 
   const imageFormatLabel = useMemo(() => {
     if (artifactType !== 'image') return 'Image'
@@ -384,9 +446,50 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
               >
                 Code
               </button>
+              {isEditable && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('edit')}
+                  style={{
+                    background: activeTab === 'edit' ? 'var(--accent)' : 'transparent',
+                    color: activeTab === 'edit' ? 'var(--text-on-accent)' : 'var(--text-muted)',
+                    border: 'none',
+                    borderRadius: 'var(--radius-xs, 4px)',
+                    padding: '3px 9px',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  Edit
+                </button>
+              )}
             </div>
           ) : (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              {isEditable && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(activeTab === 'edit' ? 'code' : 'edit')}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '3px 9px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border)',
+                    background: activeTab === 'edit' ? 'var(--accent)' : 'transparent',
+                    color: activeTab === 'edit' ? 'var(--text-on-accent)' : 'var(--text-main)',
+                    fontSize: '0.72rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Pencil size={11} aria-hidden="true" />
+                  {activeTab === 'edit' ? 'View' : 'Edit'}
+                </button>
+              )}
               <div
                 style={{
                   display: 'inline-flex',
@@ -425,6 +528,56 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
                         : 'Preview'}
                 </span>
               </div>
+              {isEditable && history.versions.length > 1 && (
+                <div className="canvas-toolbar-group">
+                  <select
+                    className="canvas-version-select"
+                    aria-label="Canvas version"
+                    value={history.activeVersion}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      history.selectVersion(v)
+                      const target = history.versions.find((item) => item.version === v)
+                      if (target) {
+                        setContent(target.content)
+                        if (artifact && onArtifactChange) {
+                          onArtifactChange({ ...artifact, content: target.content })
+                        }
+                      }
+                    }}
+                  >
+                    {history.versions.map((v) => (
+                      <option key={v.version} value={v.version}>
+                        v{v.version} · {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Undo canvas version"
+                    disabled={!history.canUndo}
+                    onClick={() => {
+                      history.undo()
+                      const prev = history.versions[history.activeVersion - 2]
+                      if (prev) setContent(prev.content)
+                    }}
+                  >
+                    <Undo2 size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Redo canvas version"
+                    disabled={!history.canRedo}
+                    onClick={() => {
+                      history.redo()
+                      const next = history.versions[history.activeVersion]
+                      if (next) setContent(next.content)
+                    }}
+                  >
+                    <Redo2 size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {artifactType === 'image' && imageDimensions && (
                 <div
                   style={{
@@ -725,7 +878,7 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
               title={fileName}
               key={reloadRevision}
               src={artifact.url}
-              srcDoc={artifact.url ? undefined : content}
+              srcDoc={artifact.url ? undefined : injectIframeErrorBridge(content)}
               sandbox={artifact.url ? 'allow-scripts allow-forms allow-modals allow-same-origin' : 'allow-scripts allow-forms allow-modals'}
               style={{
                 width: '100%',
@@ -788,6 +941,92 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
               dangerouslySetInnerHTML={{ __html: content }}
             />
           </div>
+        ) : activeTab === 'edit' && isEditable ? (
+          <div className="canvas-editor-container">
+            {pendingProposal && (
+              <CanvasDiffView
+                proposal={pendingProposal}
+                onAccept={() => {
+                  const nextContent = applyLineRangeEdit(
+                    content,
+                    pendingProposal.startLine,
+                    pendingProposal.endLine,
+                    pendingProposal.proposedText,
+                  )
+                  setContent(nextContent)
+                  history.pushVersion(nextContent, pendingProposal.instruction.slice(0, 18))
+                  if (artifact && onArtifactChange) {
+                    onArtifactChange({ ...artifact, content: nextContent })
+                  }
+                  onAcceptProposal?.()
+                }}
+                onReject={() => onRejectProposal?.()}
+              />
+            )}
+            {selectionRange && onRequestCanvasEdit && (
+              <CanvasSelectionBar
+                startLine={selectionRange.startLine}
+                endLine={selectionRange.endLine}
+                selectedText={selectionRange.text}
+                onRunInstruction={(instruction) => {
+                  onRequestCanvasEdit({
+                    path: filePath,
+                    fullContent: content,
+                    startLine: selectionRange.startLine,
+                    endLine: selectionRange.endLine,
+                    selectedText: selectionRange.text,
+                    instruction,
+                  })
+                  setSelectionRange(null)
+                }}
+                onDismiss={() => setSelectionRange(null)}
+              />
+            )}
+            <div className="canvas-editor-stage">
+              <pre
+                ref={highlightPreRef}
+                className="canvas-editor-highlight"
+                aria-hidden="true"
+              >
+                <code>{renderHighlightedCode(content.endsWith('\n') ? `${content} ` : content, language)}</code>
+              </pre>
+              <textarea
+                className="canvas-editor-textarea"
+                aria-label={`Edit ${fileName}`}
+                spellCheck={false}
+                value={content}
+                onScroll={(e) => {
+                  if (highlightPreRef.current) {
+                    highlightPreRef.current.scrollTop = e.currentTarget.scrollTop
+                    highlightPreRef.current.scrollLeft = e.currentTarget.scrollLeft
+                  }
+                }}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setContent(next)
+                  if (artifact && onArtifactChange) {
+                    onArtifactChange({ ...artifact, content: next })
+                  }
+                }}
+                onBlur={() => {
+                  history.pushVersion(content, 'Manual edit')
+                }}
+                onSelect={(e) => {
+                  const el = e.currentTarget
+                  const start = el.selectionStart ?? 0
+                  const end = el.selectionEnd ?? 0
+                  if (end > start) {
+                    const selected = el.value.slice(start, end)
+                    const startLine = el.value.slice(0, start).split('\n').length
+                    const endLine = el.value.slice(0, end).split('\n').length
+                    setSelectionRange({ startLine, endLine, text: selected })
+                  } else {
+                    setSelectionRange(null)
+                  }
+                }}
+              />
+            </div>
+          </div>
         ) : artifactType === 'markdown' ? (
           <div
             style={{
@@ -807,6 +1046,21 @@ export function ArtifactPreviewPanel({ artifact, onClose, workspacePath }: Props
           </div>
         )}
       </div>
+      {runtimeError && (
+        <div className="canvas-runtime-error-banner" role="alert">
+          <span>Preview error: {runtimeError}</span>
+          {artifact && onFixRuntimeError && (
+            <button
+              type="button"
+              className="canvas-fix-ai-btn"
+              onClick={() => onFixRuntimeError(artifact, runtimeError)}
+            >
+              <Wrench size={12} aria-hidden="true" />
+              Fix with AI
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   )
 }

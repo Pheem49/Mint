@@ -73,6 +73,15 @@ export interface MintPlatformApi {
   getBackgroundJob(id: string): Promise<import("./types").BackgroundJobOutput>
   stopBackgroundJob(id: string): Promise<import("./types").BackgroundJob>
   deleteBackgroundJob(id: string): Promise<void>
+  listWorktreeTasks(workspace?: string): Promise<import("./types").WorktreeTask[]>
+  startWorktreeTask(workspace: string, prompt: string, baseBranch?: string): Promise<import("./types").WorktreeTask>
+  getWorktreeTaskDiff(id: string): Promise<import("./types").WorkspaceFileChange[]>
+  mergeWorktreeTask(id: string): Promise<import("./types").WorktreeMergeOutcome>
+  discardWorktreeTask(id: string): Promise<void>
+  cancelWorktreeTask(id: string): Promise<boolean>
+  suggestCommitMessage(workspace: string): Promise<{ message: string; branch: string }>
+  gitCommitWorkspace(workspace: string, message: string, push?: boolean): Promise<{ commitHash: string; branch: string; pushed: boolean; message: string }>
+  gitPushWorkspace(workspace: string): Promise<{ commitHash: string; branch: string; pushed: boolean; message: string }>
   authRegister(name: string | undefined, email: string, password: string): Promise<AuthUser>
   runSlashCommand(input: string, cwd?: string | null, chatId?: string | null): Promise<SlashResponse>
   authLogin(email: string, password: string): Promise<AuthUser>
@@ -316,6 +325,21 @@ export const backgroundPlatform = {
   output: operation("getBackgroundJob"),
   stop: operation("stopBackgroundJob"),
   delete: operation("deleteBackgroundJob"),
+}
+
+export const worktreeTasksPlatform = {
+  list: operation("listWorktreeTasks"),
+  start: operation("startWorktreeTask"),
+  diff: operation("getWorktreeTaskDiff"),
+  merge: operation("mergeWorktreeTask"),
+  discard: operation("discardWorktreeTask"),
+  cancel: operation("cancelWorktreeTask"),
+}
+
+export const gitOpsPlatform = {
+  suggestCommitMessage: operation("suggestCommitMessage"),
+  commit: operation("gitCommitWorkspace"),
+  push: operation("gitPushWorkspace"),
 }
 
 export const runtimePlatform = {

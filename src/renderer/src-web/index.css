@@ -64,13 +64,16 @@ button {
 }
 
 .chat-mention.chat-file-mention {
+  background: var(--bg-surface-hover, rgba(127, 127, 127, 0.14));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.2));
+  color: var(--text-chat, var(--text-primary, inherit));
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .chat-mention.chat-file-mention:hover {
-  background: color-mix(in srgb, var(--accent, #10b981) 20%, transparent);
-  border-color: color-mix(in srgb, var(--accent, #10b981) 40%, transparent);
+  background: var(--bg-surface-active, rgba(127, 127, 127, 0.22));
+  border-color: var(--border-strong, rgba(127, 127, 127, 0.35));
 }
 
 .chat-ui-grid-item:hover {

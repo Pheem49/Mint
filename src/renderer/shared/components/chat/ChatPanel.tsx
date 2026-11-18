@@ -43,6 +43,9 @@ import { useGeminiLiveVoice } from '../../utils/useGeminiLiveVoice'
 import GeminiLiveOverlay from './GeminiLiveOverlay'
 import { isSupportedDocument, SUPPORTED_DOCUMENT_ACCEPT } from '../../utils/documentTypes'
 import ModelSelectorPopover from './ModelSelectorPopover'
+import { worktreeTasksPlatform } from '../../platform'
+import { extractArtifacts } from './ArtifactCards'
+import { detectArtifactType } from '../../utils/artifacts'
 import ChatModeSelector from './ChatModeSelector'
 import GitBranchSelector from '../workspace/GitBranchSelector'
 import WorkspaceSelector from '../workspace/WorkspaceSelector'
@@ -379,6 +382,8 @@ export default function ChatPanel({
   const [reviewPage, setReviewPage] = useState<{ title: string; changes: FileChange[] } | null>(null)
   const [activeArtifact, setActiveArtifact] = useState<ArtifactFile | null>(null)
   const [toolMenuOpen, setToolMenuOpen] = useState(false)
+  const [worktreeMode, setWorktreeMode] = useState(false)
+  const [worktreeNotice, setWorktreeNotice] = useState('')
   const [dynamicOllamaModels, setDynamicOllamaModels] = useState<string[]>(OLLAMA_MODELS)
   const toggleActivity = useCallback((id: string) => {
     setOpenActivityIds(current => ({ ...current, [id]: !(current[id] ?? (id === 'live')) }))
@@ -388,6 +393,34 @@ export default function ChatPanel({
     if (onOpenArtifact) onOpenArtifact(artifact)
     else setActiveArtifact({ ...artifact, workspacePath: artifact.workspacePath ?? workspacePath })
   })
+
+  const lastAutoOpenedIdRef = useRef<string | number | null>(
+    interactions.length > 0 ? interactions[interactions.length - 1].id : null,
+  )
+  const prevAutoOpenChatIdRef = useRef(chatId)
+  useEffect(() => {
+    const latest = interactions[interactions.length - 1]
+    if (prevAutoOpenChatIdRef.current !== chatId) {
+      prevAutoOpenChatIdRef.current = chatId
+      lastAutoOpenedIdRef.current = latest?.id ?? null
+      return
+    }
+    if (sending || !latest || latest.id === lastAutoOpenedIdRef.current) return
+    lastAutoOpenedIdRef.current = latest.id
+    const aiText = latest.aiText || ''
+    if (!aiText.trim()) return
+    const artifacts = extractArtifacts([], aiText, workspacePath)
+    const interactive = artifacts.find((art) => {
+      const kind = art.type ?? detectArtifactType(art.path)
+      return kind === 'html' || kind === 'svg'
+    })
+    if (interactive) {
+      const kind = interactive.type === 'html' || interactive.type === 'svg'
+        ? interactive.type
+        : detectArtifactType(interactive.path)
+      openArtifact({ ...interactive, type: kind })
+    }
+  }, [interactions, sending, chatId, workspacePath, openArtifact])
 
   const openReview = useLatestCallback((title: string, changes: FileChange[]) => {
     if (onOpenReview) {
@@ -1702,6 +1735,21 @@ export default function ChatPanel({
           onSubmit={(event) => {
             setHistoryIndex(null)
             historyDraftRef.current = ''
+            const trimmedPrompt = message.trim()
+            if (worktreeMode && workspacePath && trimmedPrompt && !trimmedPrompt.startsWith('/')) {
+              event.preventDefault()
+              void (async () => {
+                try {
+                  const created = await worktreeTasksPlatform.start(workspacePath, trimmedPrompt)
+                  onSetMessage('')
+                  setWorktreeMode(false)
+                  setWorktreeNotice(`Started background worktree task ${created.id} (${created.branchName})`)
+                } catch (err) {
+                  setWorktreeNotice(`Failed to start worktree task: ${String(err)}`)
+                }
+              })()
+              return
+            }
             onSubmit(event)
           }}
           onDragOver={(event) => {
@@ -1937,9 +1985,12 @@ export default function ChatPanel({
               onSetAgentMode={onSetAgentMode}
               planMode={planMode}
               onSetPlanMode={onSetPlanMode}
+              worktreeMode={worktreeMode}
+              onSetWorktreeMode={workspacePath ? setWorktreeMode : undefined}
               disabled={sending}
             />
           </div>
+          {worktreeNotice && <span className="chat-worktree-notice" role="status">{worktreeNotice}</span>}
           <VoicePill
             id="voice-input-btn"
             className="composer-voice-pill"
@@ -2149,7 +2200,24 @@ export default function ChatPanel({
                 onBack={() => setReviewPage(null)}
               />
             ) : activeArtifact ? (
-              <ArtifactPreviewPanel artifact={activeArtifact} onClose={() => setActiveArtifact(null)} workspacePath={workspacePath} />
+              <ArtifactPreviewPanel
+                artifact={activeArtifact}
+                onClose={() => setActiveArtifact(null)}
+                workspacePath={workspacePath}
+                onArtifactChange={(updated) => setActiveArtifact(updated)}
+                onRequestCanvasEdit={(req) => {
+                  onSetMessage(
+                    `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,
+                  )
+                  textareaRef.current?.focus()
+                }}
+                onFixRuntimeError={(art, errMsg) => {
+                  onSetMessage(
+                    `Fix this runtime error in \`${art.path}\`:\n${errMsg}`,
+                  )
+                  textareaRef.current?.focus()
+                }}
+              />
             ) : null}
           </Suspense>
         </>

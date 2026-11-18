@@ -1126,7 +1126,7 @@
 }
 
 .agent-activity-toggle-chevron { flex: 0 0 auto; color: var(--text-muted); transition: transform 0.18s ease; }
-.agent-activity-toggle-chevron.is-open { transform: rotate(180deg); }
+.agent-activity-toggle-chevron.is-open { transform: rotate(90deg); }
 
 .agent-activity-toggle:focus-visible {
   outline: 1px solid var(--border-light);
@@ -1620,15 +1620,11 @@
 }
 
 .agent-activity-inline-result {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.76rem;
-  color: var(--interactive-fg);
-  font-weight: 500;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 400;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--accent, #38bdf8) 10%, transparent);
-  padding: 1px 6px;
-  border-radius: var(--radius-xs, 6px);
-  border: 1px solid color-mix(in srgb, var(--accent, #38bdf8) 20%, transparent);
+  white-space: nowrap;
 }
 
 .agent-activity-status-col {
@@ -4586,7 +4582,7 @@ input:checked + .slider:before {
 }
 
 .modern-activity-subchevron.is-open {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
 .modern-activity-card {

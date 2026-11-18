@@ -462,3 +462,39 @@ export interface BackgroundJobOutput extends BackgroundJob {
   stderr: string
   truncated: boolean
 }
+
+export type WorktreeTaskStatus = 'queued' | 'running' | 'needs_review' | 'merged' | 'failed' | 'discarded'
+
+export interface WorktreeTask {
+  id: string
+  chatId: string
+  repoRoot: string
+  worktreePath: string
+  branchName: string
+  baseBranch: string
+  prompt: string
+  status: WorktreeTaskStatus
+  summary?: string | null
+  error?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DiffHunk {
+  oldText: string
+  newText: string
+}
+
+export interface WorkspaceFileChange {
+  path: string
+  created: boolean
+  additions: number
+  deletions: number
+  hunks: DiffHunk[]
+}
+
+export interface WorktreeMergeOutcome {
+  mergedCommit: string
+  filesChanged: number
+  cleanedUp: boolean
+}

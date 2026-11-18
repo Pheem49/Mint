@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Trash2, X } from 'lucide-react'
-import { backgroundPlatform, runtimePlatform } from '../../platform'
-import type { BackgroundJob, BackgroundJobOutput } from '../../types'
+import { GitBranch, GitMerge, Trash2, X } from 'lucide-react'
+import { backgroundPlatform, runtimePlatform, worktreeTasksPlatform } from '../../platform'
+import type { BackgroundJob, BackgroundJobOutput, WorkspaceFileChange, WorktreeTask } from '../../types'
 import './background-terminals.css'
 
 const active = (job: BackgroundJob) => job.status === 'running' || job.status === 'stopping'
@@ -15,8 +15,8 @@ export const filterScopedJobs = (jobs: BackgroundJob[], workspacePath?: string |
 export const backgroundPollIntervalMs = (open: boolean, jobs: BackgroundJob[]): number =>
   open || jobs.some(active) ? 3000 : 10000
 
-export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange }: {
-  workspacePath?: string | null; panelTarget: HTMLElement | null; onCountChange: (count: number) => void
+export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange, onOpenTaskChat }: {
+  workspacePath?: string | null; panelTarget: HTMLElement | null; onCountChange: (count: number) => void; onOpenTaskChat?: (task: WorktreeTask) => void
 }) {
   const [jobs, setJobs] = useState<BackgroundJob[]>([])
   const [scope, setScope] = useState<{ workspace: string | null | undefined; ids: Set<string> }>({ workspace: undefined, ids: new Set() })
@@ -34,8 +34,13 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange 
   const [notice, setNotice] = useState('')
   const [follow, setFollow] = useState(true)
   const [pending, setPending] = useState<Set<string>>(new Set())
+  const [worktreeTasks, setWorktreeTasks] = useState<WorktreeTask[]>([])
+  const [taskPrompt, setTaskPrompt] = useState('')
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  const [taskDiff, setTaskDiff] = useState<WorkspaceFileChange[] | null>(null)
   const log = useRef<HTMLDivElement>(null)
   const statuses = useRef(new Map<string, string>())
+  const taskStatuses = useRef(new Map<string, string>())
 
   useEffect(() => {
     let disposed = false
@@ -71,6 +76,22 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange 
         setJobs(next)
         setScope({ workspace: workspacePath, ids: new Set(scoped.map(job => job.id)) })
         setError('')
+
+        try {
+          const nextTasks = await worktreeTasksPlatform.list(all ? undefined : workspacePath || undefined)
+          if (!disposed) {
+            for (const task of nextTasks) {
+              const prev = taskStatuses.current.get(task.id)
+              if (prev === 'running' && (task.status === 'needs_review' || task.status === 'failed')) {
+                setNotice(`Worktree task ${task.id}: ${task.status}`)
+              }
+              taskStatuses.current.set(task.id, task.status)
+            }
+            setWorktreeTasks(nextTasks)
+          }
+        } catch {
+          // Worktree tasks API is optional in unit test mocks.
+        }
       } catch (cause) {
         if (!disposed) {
           const message = String(cause)
@@ -164,6 +185,75 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange 
   }
   const canOpen = Boolean(runtimePlatform.isTauriRuntime()) || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
+  const startWorktree = async () => {
+    const prompt = taskPrompt.trim()
+    if (!prompt || !workspacePath) return
+    setActionError('')
+    try {
+      const created = await worktreeTasksPlatform.start(workspacePath, prompt)
+      setWorktreeTasks(prev => [created, ...prev])
+      setTaskPrompt('')
+      setNotice(`Started worktree task ${created.id} (${created.branchName})`)
+    } catch (cause) {
+      setActionError(String(cause))
+    }
+  }
+
+  const viewTaskDiff = async (taskId: string) => {
+    setActionError('')
+    setSelectedTaskId(taskId)
+    try {
+      const changes = await worktreeTasksPlatform.diff(taskId)
+      setTaskDiff(changes)
+    } catch (cause) {
+      setActionError(String(cause))
+    }
+  }
+
+  const mergeTask = async (taskId: string) => {
+    setActionError('')
+    setPending(prev => new Set(prev).add(taskId))
+    try {
+      const outcome = await worktreeTasksPlatform.merge(taskId)
+      setWorktreeTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: 'merged' } : t))
+      if (selectedTaskId === taskId) { setSelectedTaskId(null); setTaskDiff(null) }
+      setNotice(`Merged worktree task ${taskId} (${outcome.filesChanged} files)`)
+    } catch (cause) {
+      setActionError(String(cause))
+    } finally {
+      setPending(prev => { const next = new Set(prev); next.delete(taskId); return next })
+    }
+  }
+
+  const discardTask = async (taskId: string) => {
+    setActionError('')
+    setPending(prev => new Set(prev).add(taskId))
+    try {
+      await worktreeTasksPlatform.discard(taskId)
+      setWorktreeTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: 'discarded' } : t))
+      if (selectedTaskId === taskId) { setSelectedTaskId(null); setTaskDiff(null) }
+    } catch (cause) {
+      setActionError(String(cause))
+    } finally {
+      setPending(prev => { const next = new Set(prev); next.delete(taskId); return next })
+    }
+  }
+
+  const cancelTask = async (taskId: string) => {
+    setActionError('')
+    setPending(prev => new Set(prev).add(taskId))
+    try {
+      await worktreeTasksPlatform.cancel(taskId)
+      setWorktreeTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: 'failed', error: 'Cancelled by user' } : t))
+    } catch (cause) {
+      setActionError(String(cause))
+    } finally {
+      setPending(prev => { const next = new Set(prev); next.delete(taskId); return next })
+    }
+  }
+
+  const visibleTasks = all ? worktreeTasks : (workspacePath ? worktreeTasks.filter(t => t.repoRoot === workspacePath) : worktreeTasks)
+
   return <>
     {notice && <span className="background-task-announcement" role="status">{notice}</span>}
     {panelTarget && createPortal(<section className="background-terminals background-terminal-panel" aria-label="Background tasks">
@@ -176,14 +266,68 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange 
       </header>
       {notice && <p>{notice}</p>}
       <label className="background-terminal-filter"><input type="checkbox" checked={all} onChange={event => { setAll(event.target.checked); setSelected(null) }} /> All workspaces</label>
+      {workspacePath && (
+        <form className="background-worktree-form" onSubmit={e => { e.preventDefault(); void startWorktree() }} style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          <input
+            type="text"
+            value={taskPrompt}
+            onChange={e => setTaskPrompt(e.target.value)}
+            placeholder="Start autonomous worktree task…"
+            aria-label="New worktree task prompt"
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <button type="submit" disabled={!taskPrompt.trim()}>Run</button>
+        </form>
+      )}
       {error && <p role="status" className="background-terminal-error">{error}</p>}
       {actionError && <p role="alert" className="background-terminal-error">{actionError}</p>}
       <div className="background-terminal-list">
-        {!visible.length && <div className="background-terminal-empty" role="status">
+        {!visible.length && !visibleTasks.length && <div className="background-terminal-empty" role="status">
           <span aria-hidden="true">›_</span>
           <strong>{loading ? 'Loading tasks…' : error ? 'Waiting for connection…' : 'No background tasks'}</strong>
           {!loading && !error && <small>Commands started in the background will appear here.</small>}
         </div>}
+        {visibleTasks.map(task => <article key={`wt-${task.id}`} className="background-terminal-job">
+          <div className="background-terminal-job-heading">
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><GitBranch size={13} aria-hidden="true" /> {task.id}</strong>
+            <span className={`background-terminal-state ${task.status}`}>{task.status}</span>
+          </div>
+          <code title={task.prompt}>{task.prompt}</code>
+          <small>{task.branchName} → {task.baseBranch}</small>
+          {task.summary && <small>{task.summary.slice(0, 180)}{task.summary.length > 180 ? '…' : ''}</small>}
+          {task.error && <small className="background-terminal-error">{task.error}</small>}
+          <div className="background-terminal-actions">
+            {(task.status === 'needs_review' || task.status === 'failed') && (
+              <button type="button" onClick={() => void viewTaskDiff(task.id)}>View diff</button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenTaskChat) {
+                  onOpenTaskChat(task)
+                } else {
+                  window.dispatchEvent(new CustomEvent('mint:open-worktree-chat', { detail: task }))
+                  setNotice(`Opened worktree task ${task.id} (${task.branchName})`)
+                }
+              }}
+            >
+              Open in Chat
+            </button>
+            {task.status === 'needs_review' && (
+              <button type="button" disabled={pending.has(task.id)} onClick={() => void mergeTask(task.id)}>
+                <GitMerge size={13} aria-hidden="true" /> Merge
+              </button>
+            )}
+            {task.status === 'running' && (
+              <button type="button" className="background-terminal-stop" disabled={pending.has(task.id)} onClick={() => void cancelTask(task.id)}>Cancel</button>
+            )}
+            {task.status !== 'merged' && task.status !== 'discarded' && (
+              <button type="button" className="background-terminal-delete" disabled={pending.has(task.id)} onClick={() => void discardTask(task.id)} title="Discard worktree">
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </article>)}
         {[...visible].reverse().map(job => <article key={job.id} className="background-terminal-job">
           <div className="background-terminal-job-heading"><strong>{job.id}</strong><span className={`background-terminal-state ${job.status}`}>{job.status}</span><span>{elapsed(job.elapsedSeconds)}</span></div>
           <code title={job.command}>{job.command}</code>
@@ -197,6 +341,24 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange 
           </div>
         </article>)}
       </div>
+      {selectedTaskId && (
+        <section aria-label={`Diff for ${selectedTaskId}`} className="background-terminal-output">
+          <header>
+            <strong>{selectedTaskId} · diff</strong>
+            <button type="button" aria-label="Close diff" onClick={() => { setSelectedTaskId(null); setTaskDiff(null) }}><X size={14} aria-hidden="true" /></button>
+          </header>
+          <div className="background-terminal-log">
+            {!taskDiff ? 'Loading diff…' : taskDiff.length === 0 ? 'No changes in worktree.' : taskDiff.map(ch => (
+              <div key={ch.path} style={{ marginBottom: 8 }}>
+                <strong>{ch.path}</strong> (+{ch.additions} / -{ch.deletions})
+                {ch.hunks.map((h, idx) => (
+                  <pre key={idx} style={{ whiteSpace: 'pre-wrap', fontSize: 11 }}>{h.newText || h.oldText}</pre>
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {selected && <section aria-label={`Output for ${selected}`} className="background-terminal-output">
         <header><strong>{selected} · output</strong><label><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> Follow</label><button type="button" aria-label="Close terminal output" title="Close output" onClick={() => setSelected(null)}><X size={14} aria-hidden="true" /></button></header>
         {output?.truncated && <small>Older output was truncated.</small>}

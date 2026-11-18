@@ -100,7 +100,7 @@ function extractResultPreview(action: string | undefined, result: string | undef
   if (action === 'read_file' || action === 'write_file' || action === 'edit_file' || action === 'apply_patch') return null
   if (action === 'list_files' || action === 'list_directory' || action === 'list_dir') {
     const summary = summarizeDirectoryListing(result)
-    if (summary) return `→ ${summary}`
+    if (summary) return `· ${summary}`
   }
   const cleaned = cleanCommandOutput(result)
   const firstLine = cleaned.trim().split('\n')[0].trim()
@@ -110,11 +110,11 @@ function extractResultPreview(action: string | undefined, result: string | undef
     const eqIdx = firstLine.indexOf('=')
     if (eqIdx !== -1) {
       const val = firstLine.slice(eqIdx + 1).trim()
-      if (val.length > 0 && val.length < 30) return `→ ${val}`
+      if (val.length > 0 && val.length < 30) return `· ${val}`
     }
   }
   if (firstLine.length > 0 && firstLine.length <= 35) {
-    return `→ ${firstLine}`
+    return `· ${firstLine}`
   }
   return null
 }

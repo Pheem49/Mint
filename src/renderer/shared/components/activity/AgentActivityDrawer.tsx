@@ -4,7 +4,7 @@
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
 import React, { memo, useCallback, useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type { ArtifactFile } from '../../utils/artifacts'
 import type { AgentProgress } from '../../types'
 import {
@@ -215,7 +215,7 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
         >
           <div className="modern-activity-header-left">
             <span className="modern-activity-duration">{workedHeadline}</span>
-            <ChevronDown
+            <ChevronRight
               size={13}
               className={`agent-activity-toggle-chevron${isOpen ? ' is-open' : ''}`}
               aria-hidden="true"
@@ -238,7 +238,7 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
         <div className="agent-activity-header modern-activity-header" style={{ cursor: 'pointer' }} onClick={handleToggle}>
           <div className="modern-activity-header-left">
             <span className="modern-activity-duration">{workedHeadline}</span>
-            <ChevronDown
+            <ChevronRight
               size={13}
               className={`agent-activity-toggle-chevron${isOpen ? ' is-open' : ''}`}
               aria-hidden="true"
@@ -255,7 +255,7 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
         </div>
         <div className="modern-activity-subheader" style={{ cursor: 'pointer' }} onClick={handleToggle}>
           <span>{naturalActionSummary}</span>
-          <ChevronDown
+          <ChevronRight
             size={12}
             className={`modern-activity-subchevron${isOpen ? ' is-open' : ''}`}
             aria-hidden="true"
