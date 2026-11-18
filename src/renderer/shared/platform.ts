@@ -66,6 +66,20 @@ export type SlashResponse =
   | { kind: 'exit' }
   | { kind: 'not_handled' }
 
+export interface DetectedProvider {
+  provider: string
+  label: string
+  source: string
+  baseUrl?: string
+  models: string[]
+  defaultModel?: string
+}
+
+export interface EnvironmentDiscovery {
+  hasConfiguredProvider: boolean
+  detected: DetectedProvider[]
+}
+
 export interface MintPlatformApi {
   modsOperation(operation: import("./mods").ModOperation): Promise<import("./mods").ModResponse>
   readMcpArtifact(id: string, chatId?: string): Promise<string>
@@ -90,6 +104,7 @@ export interface MintPlatformApi {
   authUpdateProfile(name?: string, image?: string): Promise<AuthUser>
   authUploadAvatar(fileDataUri: string, fileName: string): Promise<AuthUser>
   getRuntimeStatus(): Promise<RuntimeStatus>
+  discoverEnvironment?: () => Promise<EnvironmentDiscovery>
   detectSystemTools(): Promise<DetectedTools>
   sendChatMessage(
     message: string,
@@ -345,6 +360,12 @@ export const gitOpsPlatform = {
 export const runtimePlatform = {
   appIconPath: () => String(requireRendererPlatform().APP_ICON_PATH ?? './assets/icon.png'),
   getRuntimeStatus: operation('getRuntimeStatus'), setActiveModel: operation('setActiveModel'),
+  discoverEnvironment: (): Promise<EnvironmentDiscovery> => {
+    const platform = requireRendererPlatform()
+    return platform.discoverEnvironment
+      ? platform.discoverEnvironment()
+      : Promise.resolve({ hasConfiguredProvider: true, detected: [] })
+  },
   selectWorkspaceDirectory: operation('selectWorkspaceDirectory'), selectLinkedFolderPath: operation('selectLinkedFolderPath'),
   isTauriRuntime: operation('isTauriRuntime'), readWorkspaceFile: operation('readWorkspaceFile'), readWorkspaceImage: operation('readWorkspaceImage'), readWorkspaceMedia: operation('readWorkspaceMedia'),
   openExternal: operation('openExternal'),

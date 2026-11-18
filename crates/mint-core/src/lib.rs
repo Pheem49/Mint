@@ -174,8 +174,8 @@ pub use orchestration::{
     cancel_worktree_task, discard_worktree_task, get_worktree_task_diff, list_worktree_tasks,
     merge_worktree_task, start_worktree_task,
     RunTelemetrySummary, ToolExecutionRecord, compact_agent_progress, is_dummy_value,
-    orchestrate_agent_loop, orchestrate_chat, orchestrate_chat_stream,
-    orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback,
+    orchestrate_agent_loop, orchestrate_chat, orchestrate_chat_events_with_fallback,
+    orchestrate_chat_stream, orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback,
     with_turn_start_listener,
 };
 pub use pictures::{
@@ -215,6 +215,9 @@ pub use subtitle::{
 pub use symbols::{
     CodeSymbol, SymbolError, SymbolIndex, SymbolReference, build_symbol_index, find_definition,
     find_references,
+};
+pub use system::discovery::{
+    DetectedProvider, EnvironmentDiscovery, discover_environment, has_configured_provider,
 };
 pub use system::knowledge_engine::{
     TieredDocSearchResult, create_project_doc, search_project_knowledge,

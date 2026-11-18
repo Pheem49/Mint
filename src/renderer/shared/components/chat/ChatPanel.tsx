@@ -2,6 +2,7 @@ import { SpeechPlayer } from '../../speech/player'
 import McpToolResults from '../activity/McpToolResults'
 import ViewedImages from '../activity/ViewedImages'
 import { CollapsiblePasteInput } from './CollapsiblePasteInput'
+import { QuickSetupBanner } from './QuickSetupBanner'
 import { ContextCompactionStatus } from './ContextCompactionStatus'
 import { activeCompactionFrom } from '../../utils/contextCompaction'
 import { useEffect, useMemo, useRef, useState, useCallback, Fragment, lazy, Suspense, useSyncExternalStore, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
@@ -1731,6 +1732,22 @@ export default function ChatPanel({
                 <span>Working in <strong>{projectName}</strong></span>
               </div>
             )}
+            <QuickSetupBanner
+              onApplyProvider={async (item) => {
+                const patch: Record<string, unknown> = { aiProvider: item.provider }
+                if (item.provider === 'local_openai') {
+                  if (item.baseUrl) patch.localApiBaseUrl = item.baseUrl
+                  if (item.defaultModel) patch.localModel = item.defaultModel
+                } else if (item.provider === 'ollama') {
+                  if (item.baseUrl) patch.ollamaHost = item.baseUrl
+                  if (item.defaultModel) patch.ollamaModel = item.defaultModel
+                }
+                if (typeof window !== 'undefined' && (window as any).settingsApi?.saveSettings) {
+                  await (window as any).settingsApi.saveSettings(patch)
+                }
+                await runtimePlatform.setActiveModel(item.provider, item.defaultModel || undefined)
+              }}
+            />
           </div>
         )}
         {onSelectWorkspace && (

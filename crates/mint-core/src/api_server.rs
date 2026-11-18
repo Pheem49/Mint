@@ -62,7 +62,6 @@ use crate::{
     login_user,
     make_shorts,
     orchestrate_agent_loop,
-    orchestrate_chat_stream_with_fallback,
     orchestrate_chat_with_fallback,
     register_user,
     render_timeline,
@@ -498,7 +497,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 ("POST", "/api/mods") => {
                     routes::mods::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
                 }
-                                ("GET", "/api/status") => {
+                                ("GET", "/api/status") | ("GET", "/api/discover-environment") => {
                     routes::status_health::execute(
                         routes::RequestCtx {
                             method,

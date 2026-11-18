@@ -51,6 +51,14 @@ pub(crate) fn get_config() -> Result<MintConfig, String> {
 }
 
 #[tauri::command]
+pub(crate) async fn discover_environment() -> Result<mint_core::EnvironmentDiscovery, String> {
+    let config = load_config().map_err(|error| error.to_string())?;
+    tokio::task::spawn_blocking(move || mint_core::discover_environment(&config))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn get_updater_status() -> Result<UpdateChannelStatus, String> {
     Ok(updater_status(
         &load_config().map_err(|error| error.to_string())?,

@@ -41,7 +41,33 @@ pub struct OnboardWizard {
 }
 
 impl OnboardWizard {
-    pub fn new(config: MintConfig) -> Self {
+    pub fn new(mut config: MintConfig) -> Self {
+        let discovery = mint_core::discover_environment(&config);
+        let has_detected = |provider: &str| {
+            discovery
+                .detected
+                .iter()
+                .any(|item| item.provider == provider)
+        };
+        if config.local_api_base_url.is_empty()
+            && let Some(local) = discovery
+                .detected
+                .iter()
+                .find(|item| item.provider == "local_openai")
+            && let Some(base_url) = &local.base_url
+        {
+            config.local_api_base_url = base_url.clone();
+        }
+        if (config.ollama_model.is_empty() || config.ollama_model == "llama3:latest")
+            && let Some(ollama) = discovery
+                .detected
+                .iter()
+                .find(|item| item.provider == "ollama")
+            && let Some(model) = &ollama.default_model
+        {
+            config.ollama_model = model.clone();
+        }
+
         let default_gemini_models = vec![
             "gemini-2.5-flash".to_string(),
             "gemini-2.5-pro".to_string(),
@@ -74,49 +100,49 @@ impl OnboardWizard {
                 name: "Anthropic (Claude) API",
                 key: "anthropic",
                 description: "Claude 3.7 Sonnet, 3.5 Sonnet, Haiku models",
-                enabled: !config.anthropic_api_key.is_empty(),
+                enabled: !config.anthropic_api_key.is_empty() || has_detected("anthropic"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "OpenAI API",
                 key: "openai",
                 description: "GPT-4o, o1, o3-mini models",
-                enabled: !config.openai_api_key.is_empty(),
+                enabled: !config.openai_api_key.is_empty() || has_detected("openai"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "OpenRouter API",
                 key: "openrouter",
                 description: "Aggregated access to 200+ models",
-                enabled: !config.openrouter_api_key.is_empty(),
+                enabled: !config.openrouter_api_key.is_empty() || has_detected("openrouter"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "DeepSeek API",
                 key: "deepseek",
                 description: "DeepSeek V3 / R1 reasoning models",
-                enabled: !config.deepseek_api_key.is_empty(),
+                enabled: !config.deepseek_api_key.is_empty() || has_detected("deepseek"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "Hugging Face API",
                 key: "huggingface",
                 description: "Inference API for open-source LLMs",
-                enabled: !config.hf_api_key.is_empty(),
+                enabled: !config.hf_api_key.is_empty() || has_detected("huggingface"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "Local OpenAI (e.g. LM Studio)",
                 key: "local_openai",
                 description: "OpenAI-compatible local server",
-                enabled: !config.local_api_base_url.is_empty(),
+                enabled: !config.local_api_base_url.is_empty() || has_detected("local_openai"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "Ollama",
                 key: "ollama",
                 description: "Self-hosted local models (Llama 3, Mistral)",
-                enabled: !config.ollama_model.is_empty(),
+                enabled: !config.ollama_model.is_empty() || has_detected("ollama"),
             },
             // Search Engines
             OnboardService {
@@ -309,7 +335,11 @@ impl OnboardWizard {
             "Voice Mode",
         ];
 
-        let gemini_key = config.api_key.clone();
+        let gemini_key = if config.api_key.is_empty() {
+            std::env::var("GEMINI_API_KEY").unwrap_or_default()
+        } else {
+            config.api_key.clone()
+        };
 
         let mut wizard = Self {
             config,

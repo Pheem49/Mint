@@ -159,6 +159,7 @@ pub fn run() {
             native::terminal::resize_interactive_terminal,
             native::terminal::stop_interactive_terminal,
             commands::settings::get_runtime_status,
+            commands::settings::discover_environment,
             commands::settings::detect_system_tools,
             commands::integrations::reauth_mcp_server,
             commands::integrations::list_mcp_server_tools,

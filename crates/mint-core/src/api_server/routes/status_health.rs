@@ -38,6 +38,18 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             send_json_response(socket, "200 OK", &status_json.to_string()).await;
         }
 
+        ("GET", "/api/discover-environment") => {
+            let config = load_config().unwrap_or_default();
+            let discovery = tokio::task::spawn_blocking(move || crate::discover_environment(&config))
+                .await
+                .unwrap_or_else(|_| crate::EnvironmentDiscovery {
+                    has_configured_provider: false,
+                    detected: Vec::new(),
+                });
+            let json = serde_json::to_string(&discovery).unwrap_or_else(|_| "{}".to_owned());
+            send_json_response(socket, "200 OK", &json).await;
+        }
+
         ("GET", "/api/gateway/health") => {
             // Unauthenticated like `/api/status` above — this is operational
             // status (which bridges are alive), not user data, and it's the

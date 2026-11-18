@@ -241,6 +241,21 @@ export async function getRuntimeStatus(): Promise<RuntimeStatus> {
   return invoke<RuntimeStatus>('get_runtime_status')
 }
 
+export async function discoverEnvironment(): Promise<import('../shared/platform').EnvironmentDiscovery> {
+  if (!isTauriRuntime()) {
+    const API_BASE = getLocalApiBase()
+    try {
+      const res = await authFetch(`${API_BASE}/discover-environment`)
+      if (res.ok) return await res.json()
+    } catch {
+      // fall through to safe default
+    }
+    return { hasConfiguredProvider: true, detected: [] }
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<import('../shared/platform').EnvironmentDiscovery>('discover_environment')
+}
+
 export async function setActiveModel(provider: string, model?: string): Promise<string> {
   if (!isTauriRuntime()) {
     const API_BASE = getLocalApiBase()
@@ -2253,6 +2268,7 @@ const _apiCheck: MintPlatformApi = {
   authUpdateProfile,
   authUploadAvatar,
   getRuntimeStatus,
+  discoverEnvironment,
   detectSystemTools,
   sendChatMessage,
   streamChatMessage,
