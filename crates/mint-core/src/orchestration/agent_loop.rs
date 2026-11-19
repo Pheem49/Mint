@@ -233,6 +233,7 @@ where
         let mut repeated_failures = RepeatedFailures::default();
         let mut streamed_finish_summary = String::new();
         let mut streamed_direct_text = String::new();
+        let mut consecutive_finish_rejections: usize = 0;
         // Used only for retry telemetry; finish validation uses the typed ledger.
         let mut last_verify_failed: Option<bool> = None;
         let run_id = format!("run-{}", chrono::Local::now().format("%Y%m%d%H%M%S"));
@@ -717,6 +718,7 @@ where
                     fast_mode,
                 )
                 .await;
+                consecutive_finish_rejections = 0;
                 invalid_tool_calls.observe_completed(&completed);
                 step_tool_results.extend(completed);
             } else {
@@ -774,7 +776,11 @@ where
                             );
                             continue 'steps;
                         }
-                        let completion_status = match reliability::completion(&decision.input.completion_status, &decision.input.verification) {
+                        let completion_status = match reliability::resolve_finish_completion(
+                            &decision.input.completion_status,
+                            &decision.input.verification,
+                            &mut consecutive_finish_rejections,
+                        ) {
                             Ok(status) => status,
                             Err(error) => {
                                 trajectory.push(format_trajectory_step(step, &decision.thought, &decision.action, &error));
@@ -899,6 +905,8 @@ where
                             generated_tokens: turn_generated_tokens,
                         });
                     }
+
+                    consecutive_finish_rejections = 0;
 
                     if decision.action == "mcp_tool" && mcp_review.blocks_repeat(&decision.input.server,&decision.input.tool,&decision.input.arguments) {
                         let message="Error: Automatic repeat blocked: this Device command's completion is unconfirmed. Read its status or wait for a new user instruction; do not send the command again this turn.".to_string();
@@ -1360,6 +1368,7 @@ where
                         },
                     });
 
+                    consecutive_finish_rejections = 0;
                     step_tool_results.push(ToolResultEntry {
                         call_id, action:decision.action.clone(), input:serde_json::to_value(&decision.input).unwrap_or(Value::Null),
                         text:final_result, status:outcome_status.unwrap_or(if success {crate::mcp_result::ToolStatus::Success}else{crate::mcp_result::ToolStatus::Failed}),

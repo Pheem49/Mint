@@ -100,6 +100,30 @@ fn patch_decoding_preserves_strict_types_and_rejects_ambiguous_targets() {
     );
 }
 
+#[test]
+fn empty_string_collection_fields_in_finish_input_are_pruned_cleanly() {
+    let input = parse_tool_input(
+        "finish",
+        serde_json::json!({
+            "summary": "All done",
+            "completionStatus": "verified",
+            "verification": "ls -la images/ succeeded",
+            "inputs": "",
+            "commands": "",
+            "steps": "",
+            "tasks": "",
+            "options": "",
+            "order": "",
+            "emotions": ""
+        }),
+    )
+    .expect("empty strings in collection fields should be pruned to defaults");
+    assert_eq!(input.summary, "All done");
+    assert_eq!(input.completion_status, "verified");
+    assert!(input.inputs.is_empty());
+    assert!(input.commands.is_empty());
+}
+
 fn test_list_call(id: &str, input: Value) -> crate::chat::ToolCall {
     crate::chat::ToolCall {
         id: id.into(),

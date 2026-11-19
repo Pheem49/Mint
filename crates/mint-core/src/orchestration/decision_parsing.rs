@@ -298,6 +298,20 @@ pub(super) fn prune_null_values(value: &mut Value) {
                 if is_dummy_value(s) {
                     return false;
                 }
+                if s.trim().is_empty()
+                    && matches!(
+                        k.as_str(),
+                        "tasks"
+                            | "options"
+                            | "commands"
+                            | "steps"
+                            | "inputs"
+                            | "order"
+                            | "emotions"
+                    )
+                {
+                    return false;
+                }
             }
             true
         });
@@ -644,14 +658,17 @@ pub(super) fn reject_native_finish(
     if tool_mode != ToolCallingMode::Native {
         return;
     }
-    if !response_text.trim().is_empty() {
-        native_messages.push(ChatMessage {
-            role: ChatRole::Assistant,
-            content: vec![ContentBlock::Text {
-                text: response_text.trim().to_string(),
-            }],
-        });
-    }
+    let assistant_text = if response_text.trim().is_empty() {
+        "[Called finish]".to_string()
+    } else {
+        response_text.trim().to_string()
+    };
+    native_messages.push(ChatMessage {
+        role: ChatRole::Assistant,
+        content: vec![ContentBlock::Text {
+            text: assistant_text,
+        }],
+    });
     native_messages.push(ChatMessage {
         role: ChatRole::User,
         content: vec![ContentBlock::Text {
