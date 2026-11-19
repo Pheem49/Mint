@@ -247,24 +247,22 @@ impl ChatViewState {
             })
             .collect();
         let total_panel_items = self.swarm_agents.len() + active_worktrees.len();
-        let swarm_height = if total_panel_items == 0
-            || self.dialog.is_some()
-            || self.thought_modal.is_some()
-        {
-            0
-        } else {
-            let max_avail = main_area
-                .height
-                .saturating_sub(6 + 3 + status_height + suggestion_height + composer_height + 1);
-            if max_avail == 0 {
+        let swarm_height =
+            if total_panel_items == 0 || self.dialog.is_some() || self.thought_modal.is_some() {
                 0
-            } else if main_area.height < 24 || max_avail < 3 {
-                1
             } else {
-                let needed = (total_panel_items.min(5) as u16) + 2;
-                needed.min(max_avail)
-            }
-        };
+                let max_avail = main_area.height.saturating_sub(
+                    6 + 3 + status_height + suggestion_height + composer_height + 1,
+                );
+                if max_avail == 0 {
+                    0
+                } else if main_area.height < 24 || max_avail < 3 {
+                    1
+                } else {
+                    let needed = (total_panel_items.min(5) as u16) + 2;
+                    needed.min(max_avail)
+                }
+            };
 
         let rows = if dialog_height > 0 {
             let dialog_status_height =
@@ -633,11 +631,12 @@ impl ChatViewState {
                 } else {
                     0
                 };
+                let tokens = crate::terminal_theme::theme_tokens(self.theme);
                 let detail_lines = self
                     .tool_viewer
                     .and_then(|index| self.tools.get(index))
                     .map(|tool| {
-                        tool.detail_lines()
+                        tool.detail_lines_with_theme(tokens)
                             .into_iter()
                             .map(|mut line| {
                                 line.spans.insert(0, Span::raw(" "));
@@ -645,7 +644,30 @@ impl ChatViewState {
                             })
                             .collect::<Vec<_>>()
                     });
+                let is_diff_dialog = matches!(
+                    dialog.title.as_str(),
+                    "Update file" | "Create file" | "Save skill?"
+                );
                 let body = Paragraph::new(detail_lines.unwrap_or_else(|| {
+                    if is_diff_dialog
+                        && let Some((header, diff_part)) = dialog.body.split_once("\n\n")
+                    {
+                        let mut body_lines: Vec<Line<'static>> = header
+                            .lines()
+                            .map(|line| {
+                                Line::styled(format!(" {line}"), Style::default().fg(tokens.text))
+                            })
+                            .collect();
+                        body_lines.push(Line::default());
+                        body_lines.extend(
+                            crate::agent::diff_render::render_diff_to_ratatui_lines_themed(
+                                diff_part,
+                                width.saturating_sub(1) as usize,
+                                tokens,
+                            ),
+                        );
+                        return body_lines;
+                    }
                     dialog
                         .body
                         .lines()

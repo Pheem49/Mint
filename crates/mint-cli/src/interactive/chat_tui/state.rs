@@ -92,6 +92,12 @@ impl TuiHandle {
         }
     }
 
+    pub fn record_tool_diff(&self, action: &str, path: &str, diff: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.record_tool_diff(action, path, diff);
+        }
+    }
+
     pub fn reset_thoughts(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.finish_live_thought();
@@ -471,6 +477,7 @@ impl ChatViewState {
                 elapsed: None,
                 result: None,
                 status: None,
+                diff: None,
             });
             self.tools.len() - 1
         });
@@ -487,11 +494,40 @@ impl ChatViewState {
         Some(index)
     }
 
+    pub(super) fn record_tool_diff(&mut self, action: &str, path: &str, diff: &str) {
+        let index = self
+            .tools
+            .iter()
+            .rposition(|tool| {
+                tool.running()
+                    && (tool.action == action
+                        || (action == "skill_write"
+                            && matches!(tool.action.as_str(), "apply_patch" | "write_file")))
+                    && tool.subject() == path
+            })
+            .or_else(|| {
+                self.tools.iter().rposition(|tool| {
+                    tool.running()
+                        && (tool.action == action
+                            || (action == "skill_write"
+                                && matches!(tool.action.as_str(), "apply_patch" | "write_file")))
+                })
+            });
+        if let Some(index) = index {
+            self.tools[index].diff = Some(diff.to_owned());
+            self.refresh_tool_card(index);
+            if self.tool_viewer == Some(index) {
+                self.refresh_tool_viewer(false);
+            }
+        }
+    }
+
     pub(super) fn refresh_tool_card(&mut self, index: usize) {
         let (default_width, _) = crate::markdown::terminal_size_or_default();
+        let tokens = crate::terminal_theme::theme_tokens(self.theme);
         let tool = &self.tools[index];
-        let lines = tool.lines(default_width);
-        let unclipped_lines = tool.lines(u16::MAX);
+        let lines = tool.lines_with_theme(default_width, tokens);
+        let unclipped_lines = tool.lines_with_theme(u16::MAX, tokens);
         let plain: Vec<String> = unclipped_lines
             .iter()
             .map(|line| {
@@ -1662,11 +1698,12 @@ impl ChatViewState {
                 lines.push(header);
                 line_index += 1;
             }
+            let tokens = crate::terminal_theme::theme_tokens(self.theme);
             let tool_lines = self
                 .tools
                 .iter()
                 .find(|tool| tool.entry == entry_index)
-                .map(|tool| tool.lines(width));
+                .map(|tool| tool.lines_with_theme(width, tokens));
             let reflowed_entry_lines = entry.lines_for_width(width);
             let empty_user_line = [Line::default()];
             let content_lines = if let Some(lines) = tool_lines.as_ref() {

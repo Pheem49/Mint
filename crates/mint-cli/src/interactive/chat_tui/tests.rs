@@ -58,7 +58,7 @@ mod dialog_tests {
                 .map(|entry| entry.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(text.contains("run_shell failed · 3.4s · exit 2"));
+            assert!(text.contains("Ran failed · 3.4s · exit 2"));
             assert_eq!(text.matches("Thought · 1.9s").count(), 1);
             assert!(text.contains("✗ Failed"));
             assert!(text.contains("16.2s"));
@@ -1499,7 +1499,7 @@ mod dialog_tests {
         let state = state.lock().unwrap();
         assert_eq!(state.transcript.len(), 3);
         let screen = thought_screen(&state, 100, 30).join("\n");
-        assert!(screen.contains("run_shell completed"));
+        assert!(screen.contains("Ran ·"));
         assert!(screen.contains("Running 2 tasks · 1 shell command · 1 tool"));
         assert!(!screen.contains("stdout:"));
     }
@@ -2885,6 +2885,7 @@ mod swarm_panel_tests {
             elapsed: Some(std::time::Duration::from_millis(1200)),
             result: Some("1. 4KHD Cosplay\n   URL: https://4khd.com\n   Preview text".into()),
             status: Some(mint_core::integrations::mcp_result::ToolStatus::Success),
+            diff: None,
         });
         // Tool 1: run_shell (ran afterwards)
         state.tools.push(ToolActivity {
@@ -2897,6 +2898,7 @@ mod swarm_panel_tests {
             elapsed: Some(std::time::Duration::from_millis(500)),
             result: Some("exit: 0\nstdout:\ndone\nstderr:".into()),
             status: Some(mint_core::integrations::mcp_result::ToolStatus::Success),
+            diff: None,
         });
 
         let make_key = |code: KeyCode, modifiers: KeyModifiers| KeyEvent::new(code, modifiers);

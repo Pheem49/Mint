@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn diff_stats(diff: &str) -> (usize, usize) {
+pub(crate) fn diff_stats(diff: &str) -> (usize, usize) {
     let mut additions = 0;
     let mut deletions = 0;
     for line in diff.lines() {
@@ -103,19 +103,127 @@ pub(crate) fn format_colored_diff_lines(diff: &str, term_width: usize) -> Vec<St
     out
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn render_diff_to_ratatui_lines(
     diff: &str,
     term_width: usize,
 ) -> Vec<ratatui::text::Line<'static>> {
-    let ansi_joined = format_colored_diff_lines(diff, term_width).join("\n");
-    if let Ok(parsed) = ansi_joined.into_text() {
-        parsed.lines
-    } else {
-        diff.lines()
-            .map(|l| ratatui::text::Line::raw(l.to_string()))
-            .collect()
+    let tokens = crate::terminal_theme::theme_tokens(crate::terminal_theme::TuiTheme::Auto);
+    render_diff_to_ratatui_lines_themed(diff, term_width, tokens)
+}
+
+pub(crate) fn render_diff_to_ratatui_lines_themed(
+    diff: &str,
+    term_width: usize,
+    tokens: crate::terminal_theme::ThemeTokens,
+) -> Vec<ratatui::text::Line<'static>> {
+    use ratatui::{
+        style::Style,
+        text::{Line, Span},
+    };
+
+    let wrap_and_pad = term_width < 1000;
+    let term_width = term_width.max(20);
+    let has_hunks = diff.lines().any(|l| l.starts_with("@@"));
+    let mut out = Vec::new();
+    let mut current_old_line = 1usize;
+    let mut current_new_line = 1usize;
+
+    let push_band = |out: &mut Vec<Line<'static>>,
+                     fg: ratatui::style::Color,
+                     bg: ratatui::style::Color,
+                     sign: char,
+                     line_num: usize,
+                     content: &str| {
+        let num_label = if has_hunks {
+            format!("{:>5} ", line_num)
+        } else {
+            String::new()
+        };
+        let sign_prefix = format!("{sign} ");
+        let prefix_visible_len = 2 + num_label.chars().count() + sign_prefix.chars().count();
+        let available_width = term_width.saturating_sub(prefix_visible_len).max(1);
+        let blank_num = " ".repeat(num_label.chars().count());
+
+        let wrapped_lines = if wrap_and_pad {
+            markdown::hard_wrap(content, available_width)
+        } else {
+            vec![content.to_owned()]
+        };
+
+        for (i, wrapped_line) in wrapped_lines.into_iter().enumerate() {
+            let line_label = if i == 0 { &num_label } else { &blank_num };
+            let sign_str = if i == 0 { &sign_prefix } else { "  " };
+            let content_len = crate::interactive::string_visual_width(&wrapped_line);
+            let pad_len = if wrap_and_pad {
+                available_width.saturating_sub(content_len)
+            } else {
+                0
+            };
+            let mut spans = vec![Span::raw("  ")];
+            if !line_label.is_empty() {
+                spans.push(Span::styled(
+                    line_label.to_owned(),
+                    Style::default().fg(tokens.muted).bg(bg),
+                ));
+            }
+            spans.push(Span::styled(
+                format!("{sign_str}{wrapped_line}{}", " ".repeat(pad_len)),
+                Style::default().fg(fg).bg(bg),
+            ));
+            out.push(Line::from(spans));
+        }
+    };
+
+    for line in diff.lines() {
+        if line.starts_with("@@") {
+            if let Some((old_s, new_s)) = parse_hunk_header(line) {
+                current_old_line = old_s;
+                current_new_line = new_s;
+            }
+        } else if line.starts_with("--- ") || line.starts_with("+++ ") {
+            // skip raw diff file-header lines
+        } else if let Some(content) = line.strip_prefix('-') {
+            push_band(
+                &mut out,
+                tokens.removed,
+                tokens.removed_background,
+                '-',
+                current_old_line,
+                content,
+            );
+            current_old_line += 1;
+        } else if let Some(content) = line.strip_prefix('+') {
+            push_band(
+                &mut out,
+                tokens.added,
+                tokens.added_background,
+                '+',
+                current_new_line,
+                content,
+            );
+            current_new_line += 1;
+        } else {
+            let content = line.strip_prefix(' ').unwrap_or(line);
+            let mut spans = vec![Span::raw("  ")];
+            if has_hunks {
+                spans.push(Span::styled(
+                    format!("{:>5}   ", current_new_line),
+                    Style::default().fg(tokens.muted),
+                ));
+            } else {
+                spans.push(Span::raw("  "));
+            }
+            spans.push(Span::styled(
+                content.to_owned(),
+                Style::default().fg(tokens.text),
+            ));
+            current_old_line += 1;
+            current_new_line += 1;
+            out.push(Line::from(spans));
+        }
     }
+    out
 }
 
 pub(super) fn print_colored_diff(diff: &str) {

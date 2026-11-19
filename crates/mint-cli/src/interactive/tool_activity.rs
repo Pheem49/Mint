@@ -19,6 +19,7 @@ pub(super) struct ToolActivity {
     pub elapsed: Option<Duration>,
     pub result: Option<String>,
     pub status: Option<ToolStatus>,
+    pub diff: Option<String>,
 }
 
 impl ToolActivity {
@@ -77,30 +78,25 @@ impl ToolActivity {
             }
         }));
     }
+    fn semantic_verbs(&self) -> Option<(&'static str, &'static str)> {
+        if self.shell() || matches!(self.action.as_str(), "run_command" | "bash") {
+            return Some(("Running", "Ran"));
+        }
+        match self.action.as_str() {
+            "read_file" => Some(("Analyzing", "Analyzed")),
+            "list_files" | "list_directory" | "list_dir" => Some(("Exploring", "Explored")),
+            "edit_file" | "apply_patch" | "apply_code_edits" => Some(("Editing", "Edited")),
+            "write_file" | "note_write" => Some(("Creating", "Created")),
+            "calculation" | "calculator" => Some(("Calculating", "Calculated")),
+            "view_image" => Some(("Viewing", "Viewed")),
+            "create_plan" | "update_plan" => Some(("Planning", "Planned")),
+            "ask_user" => Some(("Asking", "Asked")),
+            a if a.contains("search") => Some(("Searching", "Searched")),
+            _ => None,
+        }
+    }
+
     pub fn heading(&self) -> String {
-        let name = if self.shell() {
-            "run_shell".to_owned()
-        } else {
-            self.action.replace('_', " ")
-        };
-        let (icon, status) = match self.status {
-            None => ("●", "running"),
-            Some(ToolStatus::Success) => ("●", "completed"),
-            Some(ToolStatus::Failed) => ("●", "failed"),
-            Some(ToolStatus::TimedOut) => ("●", "timed out"),
-            Some(ToolStatus::Cancelled)
-                if self
-                    .result
-                    .as_deref()
-                    .is_some_and(|text| text.starts_with("Interrupted")) =>
-            {
-                ("○", "interrupted")
-            }
-            Some(ToolStatus::Cancelled) => ("○", "cancelled"),
-            Some(ToolStatus::Running) => ("◌", "running"),
-            Some(ToolStatus::Unknown) => ("?", "unconfirmed"),
-            Some(ToolStatus::Skipped) => ("○", "skipped"),
-        };
         let elapsed = if self.running() {
             Some(self.started.elapsed())
         } else {
@@ -109,7 +105,50 @@ impl ToolActivity {
         let duration = elapsed
             .map(|elapsed| format!("{:.1}s", elapsed.as_secs_f64()))
             .unwrap_or_else(|| "time unavailable".into());
-        let mut title = format!("{icon} {name} {status} · {duration}");
+
+        let (icon, title) = if let Some((running_verb, past_verb)) = self.semantic_verbs() {
+            match self.status {
+                None => ("●", format!("{running_verb} · {duration}")),
+                Some(ToolStatus::Running) => ("◌", format!("{running_verb} · {duration}")),
+                Some(ToolStatus::Success) => ("●", format!("{past_verb} · {duration}")),
+                Some(ToolStatus::Failed) => ("●", format!("{past_verb} failed · {duration}")),
+                Some(ToolStatus::TimedOut) => ("●", format!("{past_verb} timed out · {duration}")),
+                Some(ToolStatus::Cancelled)
+                    if self
+                        .result
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("Interrupted")) =>
+                {
+                    ("○", format!("{past_verb} interrupted · {duration}"))
+                }
+                Some(ToolStatus::Cancelled) => ("○", format!("{past_verb} cancelled · {duration}")),
+                Some(ToolStatus::Unknown) => ("?", format!("{past_verb} unconfirmed · {duration}")),
+                Some(ToolStatus::Skipped) => ("○", format!("{past_verb} skipped · {duration}")),
+            }
+        } else {
+            let name = self.action.replace('_', " ");
+            let (icon, status) = match self.status {
+                None => ("●", "running"),
+                Some(ToolStatus::Success) => ("●", "completed"),
+                Some(ToolStatus::Failed) => ("●", "failed"),
+                Some(ToolStatus::TimedOut) => ("●", "timed out"),
+                Some(ToolStatus::Cancelled)
+                    if self
+                        .result
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("Interrupted")) =>
+                {
+                    ("○", "interrupted")
+                }
+                Some(ToolStatus::Cancelled) => ("○", "cancelled"),
+                Some(ToolStatus::Running) => ("◌", "running"),
+                Some(ToolStatus::Unknown) => ("?", "unconfirmed"),
+                Some(ToolStatus::Skipped) => ("○", "skipped"),
+            };
+            (icon, format!("{name} {status} · {duration}"))
+        };
+
+        let mut title = format!("{icon} {title}");
         if let Some(result) = &self.result {
             let codes: Vec<_> = result
                 .lines()
@@ -181,6 +220,30 @@ impl ToolActivity {
             self.action.as_str(),
             "read_file" | "write_file" | "view_image"
         ) {
+            if let Some(p) = extract_field(&["path"]) {
+                return p;
+            }
+        } else if self.action == "apply_patch" {
+            if let Some(path) = self
+                .input
+                .get("patch")
+                .and_then(|p| p.get("path"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !mint_core::is_dummy_value(s))
+            {
+                return path.to_owned();
+            }
+            if let Some(patch_str) = self.input.get("patch").and_then(Value::as_str)
+                && let Ok(parsed) = serde_json::from_str::<Value>(patch_str)
+                && let Some(path) = parsed
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !mint_core::is_dummy_value(s))
+            {
+                return path.to_owned();
+            }
             if let Some(p) = extract_field(&["path"]) {
                 return p;
             }
@@ -286,7 +349,81 @@ impl ToolActivity {
         }
         action.replace('_', " ")
     }
+    pub fn diff_text(&self) -> Option<String> {
+        if let Some(diff) = &self.diff
+            && !diff.trim().is_empty()
+        {
+            return Some(diff.clone());
+        }
+        match self.action.as_str() {
+            "apply_patch" => {
+                let patch_val = self.input.get("patch").and_then(|p| {
+                    if p.is_object() {
+                        Some(p.clone())
+                    } else {
+                        p.as_str()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    }
+                });
+                let hunks = patch_val
+                    .as_ref()
+                    .and_then(|p| p.get("hunks"))
+                    .or_else(|| self.input.get("hunks"))
+                    .and_then(Value::as_array)?;
+                let mut out = Vec::new();
+                for hunk in hunks {
+                    let old_text = hunk
+                        .get("oldText")
+                        .or_else(|| hunk.get("old_text"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let new_text = hunk
+                        .get("newText")
+                        .or_else(|| hunk.get("new_text"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    for line in old_text.lines() {
+                        out.push(format!("-{line}"));
+                    }
+                    for line in new_text.lines() {
+                        out.push(format!("+{line}"));
+                    }
+                }
+                if out.is_empty() {
+                    None
+                } else {
+                    Some(out.join("\n"))
+                }
+            }
+            "write_file" => {
+                let content = self
+                    .input
+                    .get("fileContent")
+                    .or_else(|| self.input.get("file_content"))
+                    .and_then(Value::as_str)?;
+                let lines: Vec<String> = content.lines().map(|l| format!("+{l}")).collect();
+                if lines.is_empty() {
+                    None
+                } else {
+                    Some(lines.join("\n"))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        let tokens = crate::terminal_theme::theme_tokens(crate::terminal_theme::TuiTheme::Auto);
+        self.lines_with_theme(width, tokens)
+    }
+
+    pub fn lines_with_theme(
+        &self,
+        width: u16,
+        tokens: crate::terminal_theme::ThemeTokens,
+    ) -> Vec<Line<'static>> {
+        const MAX_INLINE_DIFF_LINES: usize = 8;
         let output = self
             .result
             .as_ref()
@@ -306,6 +443,67 @@ impl ToolActivity {
             .is_some()
             || self.shell();
         let mut lines = vec![self.heading_line(width as usize)];
+        let is_file_edit = matches!(self.action.as_str(), "apply_patch" | "write_file");
+        let diff_preview = if is_file_edit && self.status == Some(ToolStatus::Success) {
+            self.diff_text()
+        } else {
+            None
+        };
+
+        if let Some(diff) = diff_preview {
+            let (additions, deletions) = crate::agent::diff_render::diff_stats(&diff);
+            if !subject.is_empty() {
+                let mut subject_spans = vec![Span::styled(
+                    clip(&format!("  {subject}"), (width as usize).saturating_sub(14)),
+                    Style::default().fg(tokens.text),
+                )];
+                if additions > 0 || deletions > 0 {
+                    subject_spans.push(Span::raw("  "));
+                    if additions > 0 {
+                        subject_spans.push(Span::styled(
+                            format!("+{additions}"),
+                            Style::default().fg(tokens.added),
+                        ));
+                    }
+                    if additions > 0 && deletions > 0 {
+                        subject_spans.push(Span::raw(" "));
+                    }
+                    if deletions > 0 {
+                        subject_spans.push(Span::styled(
+                            format!("-{deletions}"),
+                            Style::default().fg(tokens.removed),
+                        ));
+                    }
+                }
+                lines.push(Line::from(subject_spans));
+            }
+            let diff_lines = crate::agent::diff_render::render_diff_to_ratatui_lines_themed(
+                &diff,
+                width as usize,
+                tokens,
+            );
+            let total_diff_lines = diff_lines.len();
+            let shown = total_diff_lines.min(MAX_INLINE_DIFF_LINES);
+            lines.extend(diff_lines.into_iter().take(shown));
+            if total_diff_lines > MAX_INLINE_DIFF_LINES {
+                let remaining = total_diff_lines - MAX_INLINE_DIFF_LINES;
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("  ... (+{remaining} more lines · "),
+                        Style::default().fg(tokens.muted),
+                    ),
+                    Span::styled("Ctrl+O details", Style::default().fg(tokens.blue)),
+                    Span::styled(")", Style::default().fg(tokens.muted)),
+                ]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("  {output}"), Style::default().fg(tokens.muted)),
+                    Span::styled("Ctrl+O details", Style::default().fg(tokens.blue)),
+                ]));
+            }
+            return lines;
+        }
+
         if !subject.is_empty() {
             let color = if is_command {
                 crate::terminal_theme::ACCENT
@@ -358,18 +556,60 @@ impl ToolActivity {
             .unwrap_or_else(|| serde_json::to_string_pretty(&self.input).unwrap_or_default());
         (command.is_some(), input)
     }
+    #[cfg(test)]
     pub fn detail_lines(&self) -> Vec<Line<'static>> {
+        let tokens = crate::terminal_theme::theme_tokens(crate::terminal_theme::TuiTheme::Auto);
+        self.detail_lines_with_theme(tokens)
+    }
+
+    pub fn detail_lines_with_theme(
+        &self,
+        tokens: crate::terminal_theme::ThemeTokens,
+    ) -> Vec<Line<'static>> {
         use crate::terminal_theme::{ACCENT, BLUE, TEXT};
         let (command, input) = self.detail_input();
         let mut lines = vec![
             self.heading_line(usize::MAX),
             Line::styled(format!("Tool: {}", self.action), Style::default().fg(TEXT)),
             Line::default(),
-            Line::styled(
-                if command { "Command" } else { "Input" },
-                Style::default().fg(BLUE),
-            ),
         ];
+        if matches!(self.action.as_str(), "apply_patch" | "write_file")
+            && let Some(diff) = self.diff_text()
+        {
+            let (additions, deletions) = crate::agent::diff_render::diff_stats(&diff);
+            let mut header_spans = vec![Span::styled("Diff", Style::default().fg(tokens.blue))];
+            if additions > 0 || deletions > 0 {
+                header_spans.push(Span::raw("  "));
+                if additions > 0 {
+                    header_spans.push(Span::styled(
+                        format!("+{additions}"),
+                        Style::default().fg(tokens.added),
+                    ));
+                }
+                if additions > 0 && deletions > 0 {
+                    header_spans.push(Span::raw(" "));
+                }
+                if deletions > 0 {
+                    header_spans.push(Span::styled(
+                        format!("-{deletions}"),
+                        Style::default().fg(tokens.removed),
+                    ));
+                }
+            }
+            lines.push(Line::from(header_spans));
+            lines.extend(
+                crate::agent::diff_render::render_diff_to_ratatui_lines_themed(
+                    &diff,
+                    usize::MAX,
+                    tokens,
+                ),
+            );
+            lines.push(Line::default());
+        }
+        lines.push(Line::styled(
+            if command { "Command" } else { "Input" },
+            Style::default().fg(BLUE),
+        ));
         lines.extend(input.lines().map(|line| {
             Line::styled(
                 line.to_owned(),
@@ -523,6 +763,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         let first = running_lines(std::slice::from_ref(&tool), 60, 0);
         let next = running_lines(std::slice::from_ref(&tool), 60, 1);
@@ -547,6 +788,7 @@ mod tests {
                 elapsed: None,
                 result: None,
                 status: None,
+                diff: None,
             };
             tool.finish(result, None);
             assert!(matches!(tool.status, Some(ToolStatus::Failed)), "{result}");
@@ -566,6 +808,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         tool.finish("User denied shell command: echo example", None);
         assert!(matches!(tool.status, Some(ToolStatus::Cancelled)));
@@ -587,6 +830,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         let lines = tool.lines(80);
         assert_eq!(lines[1].style.fg, Some(crate::terminal_theme::ACCENT));
@@ -601,6 +845,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         let non_cmd_lines = non_command.lines(80);
         assert_eq!(non_cmd_lines[1].style.fg, Some(crate::terminal_theme::TEXT));
@@ -618,6 +863,7 @@ mod tests {
             elapsed: None,
             result: Some("1. Cosplay Site\n   URL: https://example.com/cosplay\n   Image: https://example.com/img.jpg\n   High quality cosplay photos".into()),
             status: Some(ToolStatus::Success),
+            diff: None,
         };
         let detail_lines = tool.detail_lines();
         // Title line should have bold styling
@@ -655,6 +901,7 @@ mod tests {
             elapsed: None,
             result: Some("No web search results found.".into()),
             status: Some(ToolStatus::Success),
+            diff: None,
         };
         let (is_command, input) = tool.detail_input();
         assert!(!is_command);
@@ -682,6 +929,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         assert_eq!(shell_tool.subject(), "cd /tmp && ls");
 
@@ -699,6 +947,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         assert_eq!(search_tool.subject(), "Kuuko W");
 
@@ -712,6 +961,7 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         assert_eq!(dummy_only.subject(), "");
 
@@ -731,10 +981,112 @@ mod tests {
             elapsed: None,
             result: None,
             status: None,
+            diff: None,
         };
         assert_eq!(
             create_plan_tool.subject(),
             "Fix streaming and plan rendering (2 steps)"
         );
+    }
+
+    #[test]
+    fn apply_patch_shows_colored_inline_diff_preview_and_truncation() {
+        let tokens = crate::terminal_theme::theme_tokens(crate::terminal_theme::TuiTheme::Dark);
+        let tool = ToolActivity {
+            entry: 0,
+            call_id: None,
+            action: "apply_patch".into(),
+            input: serde_json::json!({
+                "patch": {
+                    "path": "style.css",
+                    "hunks": [{
+                        "oldText": "a\nb\nc\nd\ne",
+                        "newText": "1\n2\n3\n4\n5"
+                    }]
+                }
+            }),
+            subagent: None,
+            started: Instant::now(),
+            elapsed: Some(std::time::Duration::from_millis(200)),
+            result: Some("[\n  {\n    \"path\": \"style.css\"\n  }\n]".into()),
+            status: Some(ToolStatus::Success),
+            diff: Some("--- a/style.css\n+++ b/style.css\n@@ -10,5 +10,5 @@\n-a\n-b\n-c\n-d\n-e\n+1\n+2\n+3\n+4\n+5".into()),
+        };
+
+        let card_lines = tool.lines_with_theme(80, tokens);
+        let rendered: Vec<String> = card_lines.iter().map(|l| l.to_string()).collect();
+        assert!(
+            rendered
+                .iter()
+                .any(|l| l.contains("style.css") && l.contains("+5") && l.contains("-5")),
+            "expected subject with +5 -5 stats, got: {rendered:#?}"
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|l| l.contains("... (+2 more lines · Ctrl+O details)")),
+            "expected truncation hint for 10 diff lines, got: {rendered:#?}"
+        );
+        let removed_line = card_lines
+            .iter()
+            .find(|l| l.to_string().contains("- a"))
+            .expect("removed diff line");
+        assert!(
+            removed_line
+                .spans
+                .iter()
+                .any(|s| s.style.fg == Some(tokens.removed)
+                    && s.style.bg == Some(tokens.removed_background)),
+            "expected red diff styling on removed line"
+        );
+        let added_line = card_lines
+            .iter()
+            .find(|l| l.to_string().contains("+ 3"))
+            .expect("added diff line");
+        assert!(
+            added_line
+                .spans
+                .iter()
+                .any(|s| s.style.fg == Some(tokens.added)
+                    && s.style.bg == Some(tokens.added_background)),
+            "expected green diff styling on added line"
+        );
+
+        let detail = tool.detail_lines_with_theme(tokens);
+        assert!(
+            detail
+                .iter()
+                .any(|l| l.to_string().contains("Diff") && l.to_string().contains("+5")),
+            "expected Diff header in detail_lines"
+        );
+        assert!(
+            detail.iter().any(|l| l.to_string().contains("+ 5")),
+            "expected full diff in detail_lines"
+        );
+        assert!(
+            rendered.iter().any(|l| l.contains("Edited · ")),
+            "expected semantic Edited heading, got: {rendered:#?}"
+        );
+
+        let running_create = ToolActivity {
+            entry: 0,
+            call_id: None,
+            action: "write_file".into(),
+            input: serde_json::json!({"path": "new.css", "fileContent": "body {}"}),
+            subagent: None,
+            started: Instant::now(),
+            elapsed: None,
+            result: None,
+            status: None,
+            diff: None,
+        };
+        assert!(running_create.heading().contains("Creating · "));
+
+        let done_create = ToolActivity {
+            status: Some(ToolStatus::Success),
+            result: Some("[{\"path\":\"new.css\",\"created\":true}]".into()),
+            ..running_create
+        };
+        assert!(done_create.heading().contains("Created · "));
     }
 }
