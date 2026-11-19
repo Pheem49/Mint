@@ -303,7 +303,9 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
           : isFileAction
             ? activity.action === 'read_file'
               ? 'Analyzed'
-              : 'Edited'
+              : activity.action === 'write_file' || activity.action === 'note_write'
+                ? 'Created'
+                : 'Edited'
             : activity.label || activity.action || 'Executed')
 
     return (

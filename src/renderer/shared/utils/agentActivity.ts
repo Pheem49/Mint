@@ -307,7 +307,7 @@ export function describeTool(action: string, input: Record<string, unknown>): Ag
   } else if (action === 'edit_file' || action === 'apply_patch' || action === 'apply_code_edits') {
     semanticVerb = 'Edited'
   } else if (action === 'write_file' || action === 'note_write') {
-    semanticVerb = 'Edited'
+    semanticVerb = 'Created'
   } else if (action === 'run_shell' || action === 'run_command' || action === 'bash') {
     semanticVerb = 'Ran'
   } else if (action?.includes('search')) {
@@ -788,7 +788,10 @@ function finalizeGroup(group: AgentActivityGroup): AgentActivityGroup {
   } else if (action === 'read_file') {
     group.semanticVerb = 'Analyzed'
     group.title = group.state === 'active' ? `reading files (${doneCount}/${count})` : `${count} files`
-  } else if (action === 'write_file' || action === 'edit_file' || action === 'apply_patch') {
+  } else if (action === 'write_file' || action === 'note_write') {
+    group.semanticVerb = 'Created'
+    group.title = group.state === 'active' ? `creating files (${doneCount}/${count})` : `${count} files`
+  } else if (action === 'edit_file' || action === 'apply_patch') {
     group.semanticVerb = 'Edited'
     group.title = group.state === 'active' ? `writing files (${doneCount}/${count})` : `${count} files`
   } else if (action === 'run_shell' || action === 'run_command' || action === 'bash') {

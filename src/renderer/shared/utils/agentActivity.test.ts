@@ -265,6 +265,11 @@ describe('modern semantic activity timeline metadata', () => {
     expect(tool.diffStats).toEqual({ additions: 4, deletions: 2 })
   })
 
+  it('extracts Created verb for write_file and note_write', () => {
+    expect(describeTool('write_file', { path: 'src/New.tsx', fileContent: 'export {}' }).semanticVerb).toBe('Created')
+    expect(describeTool('note_write', { path: 'todo.md', fileContent: '# Todo' }).semanticVerb).toBe('Created')
+  })
+
   it('classifies edit_file, write_file, read_file and apply_code_edits as file kind', () => {
     expect(activityKind('edit_file', 'src/main.py')).toBe('file')
     expect(activityKind('write_file', 'src/main.py')).toBe('file')
