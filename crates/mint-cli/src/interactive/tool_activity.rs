@@ -8,6 +8,30 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
+fn diff_stat_spans(
+    additions: usize,
+    deletions: usize,
+    tokens: crate::terminal_theme::ThemeTokens,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    if additions > 0 {
+        spans.push(Span::styled(
+            format!("+{additions}"),
+            Style::default().fg(tokens.added),
+        ));
+    }
+    if additions > 0 && deletions > 0 {
+        spans.push(Span::raw(" "));
+    }
+    if deletions > 0 {
+        spans.push(Span::styled(
+            format!("-{deletions}"),
+            Style::default().fg(tokens.removed),
+        ));
+    }
+    spans
+}
+
 #[derive(Debug)]
 pub(super) struct ToolActivity {
     pub entry: usize,
@@ -225,22 +249,12 @@ impl ToolActivity {
             }
         } else if self.action == "apply_patch" {
             if let Some(path) = self
-                .input
-                .get("patch")
+                .patch_object()
+                .as_ref()
                 .and_then(|p| p.get("path"))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !mint_core::is_dummy_value(s))
-            {
-                return path.to_owned();
-            }
-            if let Some(patch_str) = self.input.get("patch").and_then(Value::as_str)
-                && let Ok(parsed) = serde_json::from_str::<Value>(patch_str)
-                && let Some(path) = parsed
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && !mint_core::is_dummy_value(s))
             {
                 return path.to_owned();
             }
@@ -349,6 +363,17 @@ impl ToolActivity {
         }
         action.replace('_', " ")
     }
+    fn patch_object(&self) -> Option<Value> {
+        self.input.get("patch").and_then(|p| {
+            if p.is_object() {
+                Some(p.clone())
+            } else {
+                p.as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            }
+        })
+    }
+
     pub fn diff_text(&self) -> Option<String> {
         if let Some(diff) = &self.diff
             && !diff.trim().is_empty()
@@ -357,14 +382,7 @@ impl ToolActivity {
         }
         match self.action.as_str() {
             "apply_patch" => {
-                let patch_val = self.input.get("patch").and_then(|p| {
-                    if p.is_object() {
-                        Some(p.clone())
-                    } else {
-                        p.as_str()
-                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                    }
-                });
+                let patch_val = self.patch_object();
                 let hunks = patch_val
                     .as_ref()
                     .and_then(|p| p.get("hunks"))
@@ -452,29 +470,19 @@ impl ToolActivity {
 
         if let Some(diff) = diff_preview {
             let (additions, deletions) = crate::agent::diff_render::diff_stats(&diff);
+            let mut subject_spans = Vec::new();
             if !subject.is_empty() {
-                let mut subject_spans = vec![Span::styled(
+                subject_spans.push(Span::styled(
                     clip(&format!("  {subject}"), (width as usize).saturating_sub(14)),
                     Style::default().fg(tokens.text),
-                )];
-                if additions > 0 || deletions > 0 {
-                    subject_spans.push(Span::raw("  "));
-                    if additions > 0 {
-                        subject_spans.push(Span::styled(
-                            format!("+{additions}"),
-                            Style::default().fg(tokens.added),
-                        ));
-                    }
-                    if additions > 0 && deletions > 0 {
-                        subject_spans.push(Span::raw(" "));
-                    }
-                    if deletions > 0 {
-                        subject_spans.push(Span::styled(
-                            format!("-{deletions}"),
-                            Style::default().fg(tokens.removed),
-                        ));
-                    }
-                }
+                ));
+            }
+            let stat_spans = diff_stat_spans(additions, deletions, tokens);
+            if !stat_spans.is_empty() {
+                subject_spans.push(Span::raw("  "));
+                subject_spans.extend(stat_spans);
+            }
+            if !subject_spans.is_empty() {
                 lines.push(Line::from(subject_spans));
             }
             let diff_lines = crate::agent::diff_render::render_diff_to_ratatui_lines_themed(
@@ -578,23 +586,10 @@ impl ToolActivity {
         {
             let (additions, deletions) = crate::agent::diff_render::diff_stats(&diff);
             let mut header_spans = vec![Span::styled("Diff", Style::default().fg(tokens.blue))];
-            if additions > 0 || deletions > 0 {
+            let stat_spans = diff_stat_spans(additions, deletions, tokens);
+            if !stat_spans.is_empty() {
                 header_spans.push(Span::raw("  "));
-                if additions > 0 {
-                    header_spans.push(Span::styled(
-                        format!("+{additions}"),
-                        Style::default().fg(tokens.added),
-                    ));
-                }
-                if additions > 0 && deletions > 0 {
-                    header_spans.push(Span::raw(" "));
-                }
-                if deletions > 0 {
-                    header_spans.push(Span::styled(
-                        format!("-{deletions}"),
-                        Style::default().fg(tokens.removed),
-                    ));
-                }
+                header_spans.extend(stat_spans);
             }
             lines.push(Line::from(header_spans));
             lines.extend(
