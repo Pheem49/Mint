@@ -42,6 +42,8 @@ struct Ledger {
     executions: Vec<ExecutionEvidence>,
     attempts: BTreeMap<String, Attempt>,
     viewed_images: std::collections::BTreeSet<String>,
+    /// Canonicalized file paths read via `read_file` in this turn.
+    read_files: std::collections::BTreeSet<std::path::PathBuf>,
     /// Headless-Chrome captures made this turn: capture key -> file written, if any.
     captures: BTreeMap<String, Option<String>>,
 }
@@ -50,6 +52,27 @@ tokio::task_local! { static LEDGER: Mutex<Ledger>; }
 
 pub(super) async fn scope<F: Future>(future: F) -> F::Output {
     LEDGER.scope(Mutex::new(Ledger::default()), future).await
+}
+
+fn canonical_or_raw(path: &std::path::Path) -> std::path::PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Records that `path` was inspected via `read_file` in the current turn,
+/// unlocking safe overwrite via `write_file` (Claude Code Read-Before-Edit guard).
+pub(super) fn record_file_read(path: &std::path::Path) {
+    let key = canonical_or_raw(path);
+    let _ = LEDGER.try_with(|l| {
+        l.lock().unwrap().read_files.insert(key);
+    });
+}
+
+/// Returns `true` if `path` was read in the current turn, or if no turn scope is active.
+pub(super) fn has_read_file(path: &std::path::Path) -> bool {
+    let key = canonical_or_raw(path);
+    LEDGER
+        .try_with(|l| l.lock().unwrap().read_files.contains(&key))
+        .unwrap_or(true)
 }
 
 /// True the first time an image identity (content hash or artifact id) is shown

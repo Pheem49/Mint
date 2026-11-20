@@ -816,6 +816,7 @@ where
     execute_tool(root, config, &decision, chat_id, approve_cb, &mut |_| {}).await
 }
 
+#[cfg(test)]
 pub(crate) fn append_native_tool_results(
     messages: &mut Vec<ChatMessage>,
     response_text: &str,
@@ -823,7 +824,33 @@ pub(crate) fn append_native_tool_results(
     signatures: &std::collections::HashMap<String, String>,
     images: &std::collections::HashMap<String, Vec<String>>,
 ) {
+    append_native_tool_results_with_thinking(
+        messages,
+        &[],
+        response_text,
+        results,
+        signatures,
+        images,
+    );
+}
+
+pub(crate) fn append_native_tool_results_with_thinking(
+    messages: &mut Vec<ChatMessage>,
+    thinking_blocks: &[ContentBlock],
+    response_text: &str,
+    results: &[ToolResultEntry],
+    signatures: &std::collections::HashMap<String, String>,
+    images: &std::collections::HashMap<String, Vec<String>>,
+) {
     let mut assistant_content: Vec<ContentBlock> = Vec::new();
+    for block in thinking_blocks {
+        if matches!(
+            block,
+            ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. }
+        ) {
+            assistant_content.push(block.clone());
+        }
+    }
     if !response_text.is_empty() {
         assistant_content.push(ContentBlock::Text {
             text: response_text.to_string(),
@@ -881,35 +908,33 @@ pub(crate) fn append_native_tool_results(
     }
 }
 
+/// Extracts modified file paths from tool execution results or a tool call name + input JSON.
+pub(crate) fn extract_modified_path_from_call(name: &str, input: &Value) -> Option<String> {
+    let path_opt = match name {
+        "apply_patch" => input
+            .get("patch")
+            .and_then(|p| p.get("path"))
+            .and_then(|p| p.as_str())
+            .or_else(|| input.get("path").and_then(|p| p.as_str())),
+        "write_file" | "apply_code_edits" | "patch_file" | "delete_file" => {
+            input.get("path").and_then(|p| p.as_str())
+        }
+        _ => None,
+    };
+    path_opt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
 pub(crate) fn extract_modified_paths(results: &[ToolResultEntry]) -> Vec<String> {
     let mut paths = Vec::new();
     for entry in results {
-        if matches!(entry.status, crate::mcp_result::ToolStatus::Success) {
-            match entry.action.as_str() {
-                "apply_patch" => {
-                    let path_opt = entry
-                        .input
-                        .get("patch")
-                        .and_then(|p| p.get("path"))
-                        .and_then(|p| p.as_str())
-                        .or_else(|| entry.input.get("path").and_then(|p| p.as_str()));
-                    if let Some(path) = path_opt {
-                        let trimmed = path.trim();
-                        if !trimmed.is_empty() {
-                            paths.push(trimmed.to_string());
-                        }
-                    }
-                }
-                "write_file" | "apply_code_edits" | "patch_file" | "delete_file" => {
-                    if let Some(path) = entry.input.get("path").and_then(|p| p.as_str()) {
-                        let trimmed = path.trim();
-                        if !trimmed.is_empty() {
-                            paths.push(trimmed.to_string());
-                        }
-                    }
-                }
-                _ => {}
-            }
+        if matches!(entry.status, crate::mcp_result::ToolStatus::Success)
+            && let Some(path) = extract_modified_path_from_call(&entry.action, &entry.input)
+        {
+            paths.push(path);
         }
     }
     paths

@@ -30,7 +30,11 @@ pub(super) fn render_messages_as_text(messages: &[ChatMessage]) -> String {
                     ContentBlock::Image { .. } => "[image]".to_string(),
                     ContentBlock::Audio { .. } => "[audio]".to_string(),
                     ContentBlock::Video { .. } => "[video]".to_string(),
+                    ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {
+                        String::new()
+                    }
                 })
+                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n");
             format!("{:?}: {rendered}", message.role)
@@ -72,9 +76,11 @@ pub(super) async fn compact_native_messages(
     }
     let compact_pairs = step_pairs - COMPACTION_KEEP_RECENT_STEPS;
     let compact_message_count = compact_pairs * 2;
-    let compacted_range = &messages[step_start..step_start + compact_message_count];
+    let mut compacted_slice = messages[step_start..step_start + compact_message_count].to_vec();
+    let trailing_slice = &messages[step_start + compact_message_count..];
+    pre_prune_compaction_slice_with_trailing(&mut compacted_slice, trailing_slice);
 
-    let transcript = render_messages_as_text(compacted_range);
+    let transcript = render_messages_as_text(&compacted_slice);
     let summary_prompt = format!(
         "Compress the following execution log of an autonomous coding agent into a high-density, \
          structured milestone summary. Format your summary strictly under these markdown headings:\n\
@@ -153,6 +159,78 @@ pub(super) async fn compact_native_messages(
             )))
         }
     }
+}
+
+/// Pre-prunes a slice of older `ChatMessage` pairs right before compaction
+/// summarization (rather than mutating `native_messages` on every step, which
+/// would invalidate the provider's KV/prompt cache prefix).
+///
+/// 1. Supersedes any `read_file` outputs for files that were later modified within
+///    the slice, so the summarizer doesn't treat stale pre-edit file bodies as current.
+/// 2. Applies three-tier progressive aging (`prune_historic_tool_results_from_native_messages`)
+///    to keep the summarization prompt compact and focused on recent observations.
+#[cfg(test)]
+fn pre_prune_compaction_slice(compacted_slice: &mut [ChatMessage]) {
+    pre_prune_compaction_slice_with_trailing(compacted_slice, &[]);
+}
+
+fn pre_prune_compaction_slice_with_trailing(
+    compacted_slice: &mut [ChatMessage],
+    trailing_slice: &[ChatMessage],
+) {
+    let mut step_idx = 0usize;
+    let mut edits_by_step: Vec<(usize, Vec<String>)> = Vec::new();
+
+    for chunk in compacted_slice
+        .chunks(2)
+        .chain(trailing_slice.chunks(2))
+    {
+        step_idx += 1;
+        let Some(assistant_msg) = chunk.first() else {
+            continue;
+        };
+        let Some(tool_msg) = chunk.get(1) else {
+            continue;
+        };
+
+        let mut succeeded_ids = std::collections::HashSet::new();
+        for block in &tool_msg.content {
+            if let ContentBlock::ToolResult {
+                tool_use_id,
+                is_error,
+                ..
+            } = block
+                && !*is_error
+            {
+                succeeded_ids.insert(tool_use_id.as_str());
+            }
+        }
+
+        let mut modified_paths = Vec::new();
+        for block in &assistant_msg.content {
+            if let ContentBlock::ToolUse {
+                id, name, input, ..
+            } = block
+                && succeeded_ids.contains(id.as_str())
+                && let Some(path) =
+                    super::tools::dispatch::extract_modified_path_from_call(name, input)
+            {
+                modified_paths.push(path);
+            }
+        }
+        if !modified_paths.is_empty() {
+            edits_by_step.push((step_idx, modified_paths));
+        }
+    }
+
+    for (edit_step, paths) in edits_by_step {
+        let earlier_end = ((edit_step - 1) * 2).min(compacted_slice.len());
+        if earlier_end > 0 {
+            supersede_stale_file_reads(&mut compacted_slice[..earlier_end], &paths, edit_step);
+        }
+    }
+
+    prune_historic_tool_results_from_native_messages(compacted_slice, 3, 7);
 }
 
 pub(super) fn hard_truncate_native_messages(
@@ -1150,5 +1228,89 @@ mod compaction_progress_tests {
         assert!(buffer.contains("details collapsed for earlier step"));
         // Step 8 is recent -> full observation intact
         assert!(buffer.contains("Long compiler output line for step 8"));
+    }
+
+    #[test]
+    fn test_pre_prune_compaction_slice_supersedes_edited_reads_without_mutating_caller_history() {
+        let original_messages = vec![
+            // Step 1: read_file "src/main.rs"
+            ChatMessage {
+                role: ChatRole::Assistant,
+                content: vec![ContentBlock::ToolUse {
+                    id: "call_1".into(),
+                    name: "read_file".into(),
+                    input: serde_json::json!({"path": "src/main.rs"}),
+                    thought_signature: None,
+                }],
+            },
+            ChatMessage {
+                role: ChatRole::Tool,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: "call_1".into(),
+                    content: "fn main() { println!(\"obsolete body\"); }".into(),
+                    is_error: false,
+                }],
+            },
+            // Step 2: apply_patch "src/main.rs"
+            ChatMessage {
+                role: ChatRole::Assistant,
+                content: vec![ContentBlock::ToolUse {
+                    id: "call_2".into(),
+                    name: "apply_patch".into(),
+                    input: serde_json::json!({
+                        "patch": {
+                            "path": "src/main.rs",
+                            "hunks": [{"oldText": "obsolete body", "newText": "updated body"}]
+                        }
+                    }),
+                    thought_signature: None,
+                }],
+            },
+            ChatMessage {
+                role: ChatRole::Tool,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: "call_2".into(),
+                    content: "Applied 1 hunk".into(),
+                    is_error: false,
+                }],
+            },
+        ];
+
+        let mut working_slice = original_messages.clone();
+        pre_prune_compaction_slice(&mut working_slice);
+
+        // Caller's original messages remain 100% untouched (append-only prefix preserved)
+        if let ContentBlock::ToolResult { content, .. } = &original_messages[1].content[0] {
+            assert!(content.contains("obsolete body"));
+        } else {
+            panic!("Expected ToolResult");
+        }
+
+        // Compaction slice has Step 1's stale read superseded by Step 2's edit
+        if let ContentBlock::ToolResult { content, .. } = &working_slice[1].content[0] {
+            assert!(content.contains("Content superseded by file modifications at Step 2"));
+            assert!(!content.contains("obsolete body"));
+        } else {
+            panic!("Expected ToolResult");
+        }
+
+        // Also verify that an edit in the trailing uncompacted slice supersedes an older read in the compacted slice
+        let mut read_only_slice = original_messages[..2].to_vec();
+        let trailing_edit_slice = &original_messages[2..];
+        pre_prune_compaction_slice_with_trailing(&mut read_only_slice, trailing_edit_slice);
+        if let ContentBlock::ToolResult { content, .. } = &read_only_slice[1].content[0] {
+            assert!(content.contains("Content superseded by file modifications at Step 2"));
+        } else {
+            panic!("Expected ToolResult");
+        }
+    }
+
+    #[test]
+    fn test_adaptive_compaction_ceiling_is_140k() {
+        assert_eq!(
+            super::agent_loop::ADAPTIVE_COMPACTION_TOKEN_CEILING,
+            140_000
+        );
+        assert_eq!(super::agent_loop::ADAPTIVE_COMPACTION_MIN_STEPS, 20);
     }
 }

@@ -23,8 +23,8 @@ pub(super) const COMPACTION_KEEP_RECENT_STEPS: usize = 3;
 pub(super) const MAX_RETAINED_IMAGE_STEPS: usize = 2;
 /// Adaptive token threshold to compact context in long-running agent tasks (>= 20 steps),
 /// preventing cumulative prompt cache and token bloat before hitting the full window ratio.
-const ADAPTIVE_COMPACTION_TOKEN_CEILING: u32 = 40_000;
-const ADAPTIVE_COMPACTION_MIN_STEPS: usize = 20;
+pub(super) const ADAPTIVE_COMPACTION_TOKEN_CEILING: u32 = 140_000;
+pub(super) const ADAPTIVE_COMPACTION_MIN_STEPS: usize = 20;
 
 /// Returns a boxed `dyn Future` trait object rather than being a plain
 /// `async fn` (whose return type would otherwise be an opaque, compiler-
@@ -348,7 +348,11 @@ where
                 ));
             }
 
-            if step >= warning_threshold {
+            let tool_mode = active_config.tool_calling_mode();
+            // Keep `active_system_prompt` byte-for-byte static in Native mode so the
+            // provider's KV/prompt cache prefix stays valid across all steps; Native
+            // mode delivers the step budget warning inside the latest `ToolResult`.
+            if tool_mode != ToolCallingMode::Native && step >= warning_threshold {
                 let remaining = max_steps.saturating_sub(step);
                 if remaining == 0 {
                     active_system_prompt.push_str(&format!(
@@ -368,8 +372,6 @@ where
                     ));
                 }
             }
-
-            let tool_mode = active_config.tool_calling_mode();
             // A finish can still be rejected after the provider finishes
             // streaming when edited files have not been verified. Don't show
             // that provisional summary to the user as if the run were done.
@@ -1157,17 +1159,6 @@ where
                                         if let loop_guard::LoopGuardDecision::WarnConsecutiveRepeat { ref notice, .. } = loop_decision {
                                             tool_result.push_str(&format!("\n\n{notice}"));
                                         }
-                                        if step >= warning_threshold {
-                                            let remaining = max_steps.saturating_sub(step);
-                                            if remaining == 0 {
-                                                tool_result.push_str("\n\n[CRITICAL STEP LIMIT REACHED - FINAL STEP]: Step budget exhausted. Do not call more tools. Call 'finish' now with your summary.");
-                                            } else {
-                                                tool_result.push_str(&format!(
-                                                    "\n\n[Step Budget Warning]: Step {}/{} ({} step{} remaining). Please begin consolidating your findings and call 'finish'.",
-                                                    step, max_steps, remaining, if remaining == 1 { "" } else { "s" }
-                                                ));
-                                            }
-                                        }
                                         let hook_messages = crate::hooks::run_post_tool_hooks(
                                             &hooks,
                                             &decision.action,
@@ -1376,6 +1367,15 @@ where
                 } // end `for (call_id, decision) in decisions`
             } // end `else` (sequential path)
 
+            if let Some(notice) = format_step_budget_warning(step, max_steps, warning_threshold)
+                && let Some(last_entry) = step_tool_results.last_mut()
+            {
+                last_entry.text.push_str(&notice);
+                if let Some(last_traj) = trajectory.last_mut() {
+                    last_traj.push_str(&notice);
+                }
+            }
+
             if run_control::cancelled() { turn.interrupt(); return Err(OrchestrationError::Agent("Agent turn canceled by user".into())); }
 
             // All interfaces and both native/JSON tool modes share this guard.
@@ -1398,25 +1398,22 @@ where
                 pending_image = Some(step_images.values().flatten().cloned().collect::<Vec<_>>().join(" "));
             }
             if tool_mode == ToolCallingMode::Native {
-                append_native_tool_results(
+                append_native_tool_results_with_thinking(
                     &mut native_messages,
+                    response.thinking_blocks.as_deref().unwrap_or(&[]),
                     response.text.trim(),
                     &step_tool_results,
                     &step_thought_signatures,
                     &step_images,
                 );
+                // Keep historical text blocks in `native_messages` strictly append-only
+                // between compaction events so the provider's KV/prompt cache prefix
+                // remains byte-for-byte identical from step to step. Only multi-step
+                // raw base64 image payloads are pruned when more than
+                // `MAX_RETAINED_IMAGE_STEPS` image turns accumulate.
                 prune_historic_images_from_native_messages(
                     &mut native_messages,
                     MAX_RETAINED_IMAGE_STEPS,
-                );
-                let modified = extract_modified_paths(&step_tool_results);
-                if !modified.is_empty() {
-                    supersede_stale_file_reads(&mut native_messages, &modified, step);
-                }
-                prune_historic_tool_results_from_native_messages(
-                    &mut native_messages,
-                    3,
-                    7,
                 );
 
                 if let Some(total_tokens) = response.total_tokens {
@@ -1635,6 +1632,28 @@ where
 /// local_openai), `"max_tokens"` (Anthropic), `"MAX_TOKENS"` (Gemini).
 /// Providers that don't report a stop reason at all (huggingface, ollama)
 /// can't be checked this way and are treated as not truncated.
+pub(super) fn format_step_budget_warning(
+    step: usize,
+    max_steps: usize,
+    warning_threshold: usize,
+) -> Option<String> {
+    if step < warning_threshold {
+        return None;
+    }
+    let remaining = max_steps.saturating_sub(step);
+    Some(if remaining == 0 {
+        "\n\n[CRITICAL STEP LIMIT REACHED - FINAL STEP]: Step budget exhausted. Do not call more tools. Call 'finish' now with your summary.".to_string()
+    } else {
+        format!(
+            "\n\n[Step Budget Warning]: Step {}/{} ({} step{} remaining). Please begin consolidating your findings and call 'finish'.",
+            step,
+            max_steps,
+            remaining,
+            if remaining == 1 { "" } else { "s" }
+        )
+    })
+}
+
 pub(super) fn provider_truncated_response(stop_reason: Option<&str>) -> bool {
     matches!(
         stop_reason,

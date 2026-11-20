@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 
-pub(super) fn validate_new_workspace_file(
+pub(super) fn validate_workspace_file_write(
     root: &Path,
     config: &MintConfig,
     path: &Path,
@@ -18,10 +18,20 @@ pub(super) fn validate_new_workspace_file(
         )));
     }
     if target.exists() {
-        return Err(OrchestrationError::Agent(format!(
-            "write_file can only create new files. Use apply_patch for existing file: {}",
-            target.display()
-        )));
+        if target.is_dir() {
+            return Err(OrchestrationError::Agent(format!(
+                "write_file target is a directory: {}",
+                target.display()
+            )));
+        }
+        if !reliability::has_read_file(&target) {
+            return Err(OrchestrationError::Agent(format!(
+                "Cannot overwrite existing file '{}' with write_file before reading it in this turn. \
+                 Call read_file on '{}' first to inspect its current contents, or use apply_patch for targeted edits.",
+                target.display(),
+                path.display()
+            )));
+        }
     }
     Ok(())
 }

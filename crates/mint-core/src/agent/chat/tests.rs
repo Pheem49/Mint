@@ -1501,3 +1501,228 @@ fn payloads_enable_kv_and_prompt_caching_for_local_openai_openai_and_ollama() {
     let ollama_payload = ollama_stream_payload(&ollama_cfg, &req, "qwen3.5:2b").unwrap();
     assert_eq!(ollama_payload["keep_alive"], json!("15m"));
 }
+
+#[test]
+fn parses_anthropic_reply_captures_thinking_signature_and_redacted_thinking() {
+    let response = json!({
+        "content": [
+            {
+                "type": "thinking",
+                "thinking": "Let me inspect the main module first.",
+                "signature": "sig-cryptographic-123"
+            },
+            {
+                "type": "redacted_thinking",
+                "data": "encrypted-blob-xyz"
+            },
+            {
+                "type": "text",
+                "text": "I will read src/main.rs."
+            },
+            {
+                "type": "tool_use",
+                "id": "toolu_01",
+                "name": "read_file",
+                "input": { "path": "src/main.rs" }
+            }
+        ],
+        "stop_reason": "tool_use",
+        "usage": { "input_tokens": 120, "output_tokens": 45 }
+    });
+
+    let reply = parse_anthropic_reply("claude-sonnet-4-5".into(), &response).unwrap();
+    assert_eq!(
+        reply.thought.as_deref(),
+        Some("Let me inspect the main module first.")
+    );
+    assert_eq!(reply.text, "I will read src/main.rs.");
+    let blocks = reply.thinking_blocks.expect("should capture thinking_blocks");
+    assert_eq!(
+        blocks,
+        vec![
+            ContentBlock::Thinking {
+                thinking: "Let me inspect the main module first.".into(),
+                signature: Some("sig-cryptographic-123".into()),
+            },
+            ContentBlock::RedactedThinking {
+                data: "encrypted-blob-xyz".into(),
+            },
+        ]
+    );
+    assert_eq!(reply.tool_calls.unwrap()[0].name, "read_file");
+}
+
+#[test]
+fn anthropic_stream_accumulator_captures_thinking_delta_and_signature_delta() {
+    let mut acc = StreamReplyAccumulator::default();
+    let mut streamed_reasoning = String::new();
+    let mut on_event = |event: ChatStreamEvent| {
+        if let ChatStreamEvent::ReasoningDelta { delta } = event {
+            streamed_reasoning.push_str(&delta);
+        }
+    };
+
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": { "type": "thinking", "thinking": "" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "thinking_delta", "thinking": "Analyzing edge cases..." }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "signature_delta", "signature": "sig-part-1-" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "signature_delta", "signature": "sig-part-2" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": { "type": "redacted_thinking", "data": "redacted-payload-99" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_start",
+            "index": 2,
+            "content_block": {
+                "type": "tool_use",
+                "id": "toolu_02",
+                "name": "read_file",
+                "input": {}
+            }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 2,
+            "delta": { "type": "input_json_delta", "partial_json": "{\"path\":\"Cargo.toml\"}" }
+        }),
+        &mut on_event,
+    );
+
+    let reply = acc.finish("claude-sonnet-4-5".into()).unwrap();
+    assert_eq!(streamed_reasoning, "Analyzing edge cases...");
+    assert_eq!(reply.thought.as_deref(), Some("Analyzing edge cases..."));
+    let blocks = reply.thinking_blocks.expect("should capture streamed thinking_blocks");
+    assert_eq!(
+        blocks,
+        vec![
+            ContentBlock::Thinking {
+                thinking: "Analyzing edge cases...".into(),
+                signature: Some("sig-part-1-sig-part-2".into()),
+            },
+            ContentBlock::RedactedThinking {
+                data: "redacted-payload-99".into(),
+            },
+        ]
+    );
+    let calls = reply.tool_calls.unwrap();
+    assert_eq!(calls[0].id, "toolu_02");
+    assert_eq!(calls[0].input["path"], "Cargo.toml");
+}
+
+#[test]
+fn anthropic_payload_replays_signed_thinking_blocks_before_tool_use_and_filters_unsigned() {
+    let messages = vec![
+        ChatMessage::text(ChatRole::User, "Read Cargo.toml"),
+        ChatMessage {
+            role: ChatRole::Assistant,
+            content: vec![
+                ContentBlock::Thinking {
+                    thinking: "Signed thinking block".into(),
+                    signature: Some("valid-sig-abc".into()),
+                },
+                ContentBlock::Thinking {
+                    thinking: "Unsigned thinking from non-Anthropic provider".into(),
+                    signature: None,
+                },
+                ContentBlock::RedactedThinking {
+                    data: "redacted-bytes".into(),
+                },
+                ContentBlock::Text {
+                    text: "Reading Cargo.toml now.".into(),
+                },
+                ContentBlock::ToolUse {
+                    id: "toolu_1".into(),
+                    name: "read_file".into(),
+                    input: json!({"path": "Cargo.toml"}),
+                    thought_signature: None,
+                },
+            ],
+        },
+        ChatMessage {
+            role: ChatRole::Tool,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "toolu_1".into(),
+                content: "[package]\nname = \"mint\"".into(),
+                is_error: false,
+            }],
+        },
+    ];
+
+    let built = anthropic_messages(&messages).unwrap();
+    let assistant_blocks = built[1]["content"].as_array().unwrap();
+    // Unsigned thinking block is filtered out; order is [thinking, redacted_thinking, text, tool_use]
+    assert_eq!(assistant_blocks.len(), 4);
+    assert_eq!(assistant_blocks[0]["type"], "thinking");
+    assert_eq!(assistant_blocks[0]["thinking"], "Signed thinking block");
+    assert_eq!(assistant_blocks[0]["signature"], "valid-sig-abc");
+    assert_eq!(assistant_blocks[1]["type"], "redacted_thinking");
+    assert_eq!(assistant_blocks[1]["data"], "redacted-bytes");
+    assert_eq!(assistant_blocks[2]["type"], "text");
+    assert_eq!(assistant_blocks[3]["type"], "tool_use");
+
+    // Cross-provider safety: Gemini filters Thinking/RedactedThinking blocks cleanly
+    let gemini_built = gemini_native_contents(&messages).unwrap();
+    let gemini_parts = gemini_built[1]["parts"].as_array().unwrap();
+    assert_eq!(gemini_parts.len(), 2);
+    assert_eq!(gemini_parts[0]["text"], "Reading Cargo.toml now.");
+    assert_eq!(gemini_parts[1]["functionCall"]["name"], "read_file");
+
+    // Disabled thinking filters out thinking/redacted_thinking blocks in anthropic_messages_with_thinking
+    let disabled_built = anthropic_messages_with_thinking(&messages, false).unwrap();
+    let disabled_blocks = disabled_built[1]["content"].as_array().unwrap();
+    assert_eq!(disabled_blocks.len(), 2);
+    assert_eq!(disabled_blocks[0]["type"], "text");
+    assert_eq!(disabled_blocks[1]["type"], "tool_use");
+
+    // OpenAI / DeepSeek forwards thinking into reasoning_content on the assistant turn
+    let openai_built = openai_native_messages(&messages).unwrap();
+    assert!(
+        openai_built[1]["reasoning_content"]
+            .as_str()
+            .unwrap()
+            .contains("Signed thinking block")
+    );
+}

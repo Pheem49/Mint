@@ -293,6 +293,17 @@ pub enum ContentBlock {
     Text {
         text: String,
     },
+    /// Anthropic Extended Thinking block (with opaque cryptographic `signature`)
+    /// replayed at the start of the Assistant message during multi-step tool loops.
+    Thinking {
+        thinking: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<String>,
+    },
+    /// Anthropic encrypted `redacted_thinking` block replayed verbatim during tool loops.
+    RedactedThinking {
+        data: String,
+    },
     ToolUse {
         id: String,
         name: String,
@@ -503,6 +514,10 @@ pub struct ChatResponse {
     /// (e.g. DeepSeek Reasoner, Claude 3.7 Thinking, Gemini Thinking, or <think> tags).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought: Option<String>,
+    /// Structured thinking / redacted_thinking content blocks (with cryptographic signatures)
+    /// to replay verbatim in multi-step native tool-calling loops (Anthropic Extended Thinking).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_blocks: Option<Vec<ContentBlock>>,
 }
 
 /// Internal, provider-agnostic result of a single non-streaming provider call.
@@ -511,6 +526,7 @@ pub(super) struct ProviderReply {
     pub(super) model: String,
     pub(super) text: String,
     pub(super) thought: Option<String>,
+    pub(super) thinking_blocks: Option<Vec<ContentBlock>>,
     pub(super) tool_calls: Option<Vec<ToolCall>>,
     pub(super) stop_reason: Option<String>,
     /// Prompt/context tokens processed for this call, when the provider reports
@@ -575,6 +591,7 @@ pub async fn send_chat(
         model: reply.model,
         text: reply.text,
         thought: reply.thought,
+        thinking_blocks: reply.thinking_blocks,
         fallback_provider: None,
         fallback_reason: None,
         tool_calls: reply.tool_calls,
@@ -633,6 +650,7 @@ where
         model: reply.model,
         text: reply.text,
         thought: reply.thought,
+        thinking_blocks: reply.thinking_blocks,
         fallback_provider: None,
         fallback_reason: None,
         tool_calls: reply.tool_calls,

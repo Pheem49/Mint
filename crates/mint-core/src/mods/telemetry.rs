@@ -226,6 +226,7 @@ mod tests {
             input_tokens: input,
             output_tokens: output,
             thought: None,
+            thinking_blocks: None,
         }
     }
     #[test]

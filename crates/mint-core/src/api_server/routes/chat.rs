@@ -484,6 +484,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                                             input_tokens: None,
                                             output_tokens: None,
                                             thought: None,
+                                            thinking_blocks: None,
                                         };
                                         if let Ok(json_val) =
                                             serde_json::to_string(&serde_json::json!({
