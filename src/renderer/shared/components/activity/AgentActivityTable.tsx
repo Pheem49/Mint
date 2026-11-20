@@ -35,6 +35,7 @@ export function InlineThoughtNote({ thought }: { thought: string }) {
 import {
   Brain,
   Calculator,
+  CircleDot,
   FileCode,
   Folder,
   Search,
@@ -52,6 +53,7 @@ interface Props {
   workspacePath?: string
   onReferenceFile?: (filePath: string) => void
   onOpenArtifact?: (artifact: ArtifactFile) => void
+  onInspectSubagent?: (subagentName: string) => void
 }
 
 function getFilename(target: string): string {
@@ -231,7 +233,7 @@ function DirectoryListingView({
   )
 }
 
-export function AgentActivityTable({ activityView, progress, chatId, workspacePath, onReferenceFile, onOpenArtifact }: Props) {
+export function AgentActivityTable({ activityView, progress, chatId, workspacePath, onReferenceFile, onOpenArtifact, onInspectSubagent }: Props) {
   const groups: AgentActivityGroup[] = activityView.groups || groupActivities(activityView.items)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [expandedIndices, setExpandedIndices] = useState<Record<string, boolean>>({})
@@ -274,6 +276,49 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
     const isItemExpanded = Boolean(expandedIndices[itemKey])
     const output = activity.result?.trim()
     const inlineResult = extractResultPreview(activity.action, output)
+    const isSubagentSpawn = activity.action === 'subagent_spawn'
+    if (isSubagentSpawn) {
+      const subName = activity.subagentName || activity.target
+      return (
+        <Fragment key={itemKey}>
+          <div
+            className={`agent-activity-item modern-timeline-row modern-timeline-subagent-row ${isItemExpanded ? 'is-expanded' : ''}`}
+            data-kind="subagent"
+            data-state={activity.state}
+            style={{ cursor: onInspectSubagent || output ? 'pointer' : 'default' }}
+            onClick={() => {
+              if (onInspectSubagent) {
+                onInspectSubagent(subName)
+              } else if (output) {
+                toggleExpandItem(itemKey)
+              }
+            }}
+          >
+            <span className="modern-timeline-verb">Started</span>
+            <span className="modern-timeline-icon-wrap modern-timeline-subagent-icon" aria-hidden="true">
+              <CircleDot size={14} className="agent-activity-subagent-dot-icon" />
+            </span>
+            <span
+              className="agent-activity-text modern-timeline-target modern-timeline-subagent-target"
+              title={`Inspect subagent: ${subName}`}
+            >
+              <span className="agent-activity-target-text modern-timeline-subagent-name">
+                {subName}
+              </span>
+            </span>
+            <span className="agent-activity-status-col modern-timeline-status-col">
+              {renderStatusIndicator(activity.state)}
+            </span>
+          </div>
+          {!onInspectSubagent && isItemExpanded && output && (
+            <div className="agent-activity-thought-body modern-thought-body modern-timeline-prose">
+              {renderFormattedMessage(cleanMarkdownOutput(output)) ?? output}
+            </div>
+          )}
+        </Fragment>
+      )
+    }
+
     const isFileAction =
       activity.kind === 'file' ||
       activity.action === 'write_file' ||

@@ -744,12 +744,19 @@ h1 {
   grid-column: auto;
 }
 
-.chat-panel-split-wrapper.has-preview .artifact-preview-panel {
+.chat-panel-split-wrapper.has-preview .artifact-preview-panel,
+.chat-panel-split-wrapper.has-preview .code-review-page,
+.chat-panel-split-wrapper.has-preview .subagent-inspector-panel {
   flex: 0 0 var(--preview-width, 50%);
   width: var(--preview-width, 50%);
   min-width: 280px;
   max-width: none;
   height: 100%;
+}
+
+.chat-panel-split-wrapper.has-preview .code-review-page,
+.chat-panel-split-wrapper.has-preview .subagent-inspector-panel {
+  border-left: 1px solid var(--border);
 }
 
 .preview-split-resizer {

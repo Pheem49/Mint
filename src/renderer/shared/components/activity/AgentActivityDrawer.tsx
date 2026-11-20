@@ -34,6 +34,7 @@ export interface AgentActivityDrawerProps {
   workspacePath?: string
   onReferenceFile?: (filePath: string) => void
   onOpenArtifact?: (artifact: ArtifactFile) => void
+  onInspectSubagent?: (subagentName: string) => void
   key?: any
 }
 
@@ -52,6 +53,7 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
   workspacePath,
   onReferenceFile,
   onOpenArtifact,
+  onInspectSubagent,
 }: AgentActivityDrawerProps) {
   const effectiveProgress = progress ?? rawProgress ?? []
   const isHistorical = historical ?? isHistoricalProp ?? false
@@ -185,6 +187,7 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
           workspacePath={workspacePath}
           onReferenceFile={onReferenceFile}
           onOpenArtifact={onOpenArtifact}
+          onInspectSubagent={onInspectSubagent}
         />
       ) : null}
     </>

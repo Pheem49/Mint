@@ -346,7 +346,51 @@ impl ChatViewState {
                         summary_preview: None,
                     });
                 }
-                return None;
+                let call_id = Some(format!("subagent:{subagent}"));
+                let action = "subagent_spawn".to_string();
+                let input = serde_json::json!({
+                    "subagent": subagent,
+                    "profile": profile,
+                    "task": task,
+                });
+                let entry = if let Some(idx) = self.active_assistant_entry
+                    && idx <= self.transcript.len()
+                {
+                    self.transcript
+                        .insert(idx, TranscriptEntry::new(TranscriptRole::Notice, ""));
+                    self.active_assistant_entry = Some(idx + 1);
+                    if let Some(plan_idx) = &mut self.active_plan_entry
+                        && *plan_idx >= idx
+                    {
+                        *plan_idx += 1;
+                    }
+                    for tool in &mut self.tools {
+                        if tool.entry >= idx {
+                            tool.entry += 1;
+                        }
+                    }
+                    idx
+                } else {
+                    let entry = self.transcript.len();
+                    self.transcript
+                        .push(TranscriptEntry::new(TranscriptRole::Notice, ""));
+                    entry
+                };
+                self.tools.push(super::tool_activity::ToolActivity {
+                    entry,
+                    call_id,
+                    action,
+                    input,
+                    subagent: None,
+                    started: std::time::Instant::now(),
+                    elapsed: None,
+                    result: None,
+                    status: None,
+                    diff: None,
+                });
+                let index = self.tools.len() - 1;
+                self.refresh_tool_card(index);
+                return Some(index);
             }
             AgentProgress::SubagentFinished {
                 subagent,
@@ -382,6 +426,38 @@ impl ChatViewState {
                             Some(summary_preview.clone())
                         },
                     });
+                }
+                let expected_call_id = format!("subagent:{subagent}");
+                let active_match = self.tools.iter().position(|t| {
+                    t.action == "subagent_spawn"
+                        && t.running()
+                        && t.call_id.as_deref() == Some(expected_call_id.as_str())
+                });
+                let fallback_match = active_match.or_else(|| {
+                    self.tools.iter().rposition(|t| {
+                        t.action == "subagent_spawn"
+                            && t.call_id.as_deref() == Some(expected_call_id.as_str())
+                    })
+                });
+                if let Some(index) = fallback_match {
+                    let tool_status = if status == "failed" {
+                        Some(mint_core::integrations::mcp_result::ToolStatus::Failed)
+                    } else {
+                        Some(mint_core::integrations::mcp_result::ToolStatus::Success)
+                    };
+                    let result_text = if summary_preview.is_empty() {
+                        format!("Subagent {subagent} {status}")
+                    } else {
+                        summary_preview.clone()
+                    };
+                    self.tools[index].finish(&result_text, tool_status);
+                    self.tools[index].elapsed =
+                        Some(std::time::Duration::from_millis(*elapsed_ms));
+                    self.refresh_tool_card(index);
+                    if self.tool_viewer == Some(index) {
+                        self.refresh_tool_viewer(false);
+                    }
+                    return Some(index);
                 }
                 return None;
             }

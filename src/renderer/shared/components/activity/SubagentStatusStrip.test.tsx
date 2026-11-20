@@ -2,52 +2,53 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, it, expect } from 'vitest'
 import { SubagentStatusStrip } from './SubagentStatusStrip'
+import { SubagentInspectorPanel } from './SubagentInspectorPanel'
+import { activitiesFrom, subagentActivitiesFrom } from '../../utils/agentActivity'
 import type { AgentProgress } from '../../types'
 
-describe('SubagentStatusStrip', () => {
+describe('SubagentStatusStrip & Subagent Activity Pipeline', () => {
   it('renders nothing when there are no subagents', () => {
     const html = renderToStaticMarkup(createElement(SubagentStatusStrip, { progress: [] }))
     expect(html).toBe('')
   })
 
-  it('renders running and completed subagent cards', () => {
+  it('renders running and completed subagent cards in Antigravity style', () => {
     const progress: AgentProgress[] = [
       {
         type: 'SubagentStarted',
         data: {
-          subagent: 'recon',
+          subagent: 'Standards & Codebase-Design Reviewer',
           profile: 'explorer',
-          task: 'Searching for payment webhook endpoints...',
+          task: 'Review changes against AGENTS.md and codebase-design',
         },
       },
       {
         type: 'SubagentStarted',
         data: {
-          subagent: 'config',
+          subagent: 'Spec & Edge-Case Reviewer',
           profile: 'explorer',
-          task: 'Checking env files',
+          task: 'Verify Ranks 1-3 against specs',
         },
       },
       {
         type: 'SubagentFinished',
         data: {
-          subagent: 'config',
+          subagent: 'Spec & Edge-Case Reviewer',
           status: 'completed',
           elapsed_ms: 3000,
           steps: 2,
-          summary_preview: 'Checked stripe API keys in .env',
+          summary_preview: 'Checked all edge cases',
         },
       },
     ]
 
     const html = renderToStaticMarkup(createElement(SubagentStatusStrip, { progress }))
     expect(html).toContain('subagent-status-strip')
-    expect(html).toContain('Running Subagents (1/2 completed)')
-    expect(html).toContain('[recon]')
-    expect(html).toContain('Searching for payment webhook endpoints...')
-    expect(html).toContain('[config]')
-    expect(html).toContain('Checked stripe API keys in .env')
-    expect(html).toContain('done 3s')
+    expect(html).toContain('1 subagent running')
+    expect(html).toContain('Subagents')
+    expect(html).toContain('Standards &amp; Codebase-Design Reviewer')
+    expect(html).toContain('Spec &amp; Edge-Case Reviewer')
+    expect(html).toContain('3s')
   })
 
   it('renders failed subagents with failed status and count', () => {
@@ -74,9 +75,77 @@ describe('SubagentStatusStrip', () => {
 
     const html = renderToStaticMarkup(createElement(SubagentStatusStrip, { progress }))
     expect(html).toContain('subagent-status-strip')
-    expect(html).toContain('Subagents (0 completed, 1 failed)')
-    expect(html).toContain('[debugger]')
-    expect(html).toContain('Tests failed with panic')
-    expect(html).toContain('failed 2s')
+    expect(html).toContain('0 completed, 1 failed')
+    expect(html).toContain('debugger')
+    expect(html).toContain('2s')
+  })
+
+  it('emits Started ⊙ <Subagent> in parent timeline and scopes child tools to subagentActivitiesFrom', () => {
+    const progress: AgentProgress[] = [
+      {
+        type: 'SubagentStarted',
+        data: {
+          subagent: 'Standards & Codebase-Design Reviewer',
+          profile: 'research',
+          task: 'You are Axis 1 Reviewer. Read AGENTS.md first.',
+        },
+      },
+      {
+        type: 'ToolStart',
+        data: {
+          callId: 'c1',
+          action: 'read_file',
+          input: { path: '/repo/AGENTS.md', startLine: 1, endLine: 20 },
+          subagent: 'Standards & Codebase-Design Reviewer',
+        },
+      },
+      {
+        type: 'ToolEnd',
+        data: {
+          callId: 'c1',
+          action: 'read_file',
+          input: { path: '/repo/AGENTS.md', startLine: 1, endLine: 20 },
+          result: '# Workspace Rules',
+          status: 'success',
+          elapsed_ms: 45,
+          subagent: 'Standards & Codebase-Design Reviewer',
+        },
+      },
+      {
+        type: 'ToolStart',
+        data: {
+          callId: 'c2',
+          action: 'run_shell',
+          input: { command: 'git status --short', toolSummary: 'Check git status and diff stat' },
+          subagent: 'Standards & Codebase-Design Reviewer',
+        },
+      },
+    ]
+
+    const parentView = activitiesFrom(progress)
+    expect(parentView.items).toHaveLength(1)
+    expect(parentView.items[0].action).toBe('subagent_spawn')
+    expect(parentView.items[0].semanticVerb).toBe('Started')
+    expect(parentView.items[0].target).toBe('Standards & Codebase-Design Reviewer')
+    expect(parentView.items[0].state).toBe('active')
+
+    const subView = subagentActivitiesFrom(progress, 'Standards & Codebase-Design Reviewer')
+    expect(subView.items).toHaveLength(2)
+    expect(subView.items[0].semanticVerb).toBe('Analyzed')
+    expect(subView.items[0].lineRange).toBe('#L1-20')
+    expect(subView.items[1].intentTitle).toBe('Check git status and diff stat')
+
+    const inspectorHtml = renderToStaticMarkup(
+      createElement(SubagentInspectorPanel, {
+        progress,
+        subagentName: 'Standards & Codebase-Design Reviewer',
+        onClose: () => {},
+      }),
+    )
+    expect(inspectorHtml).toContain('Message from Parent Agent')
+    expect(inspectorHtml).toContain('AGENTS.md')
+    expect(inspectorHtml).toContain('#L1-20')
+    expect(inspectorHtml).toContain('Check git status and diff stat')
+    expect(inspectorHtml).toContain('Working')
   })
 })

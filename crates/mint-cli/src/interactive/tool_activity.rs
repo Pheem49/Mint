@@ -115,6 +115,7 @@ impl ToolActivity {
             "view_image" => Some(("Viewing", "Viewed")),
             "create_plan" | "update_plan" => Some(("Planning", "Planned")),
             "ask_user" => Some(("Asking", "Asked")),
+            "subagent_spawn" => Some(("Started", "Completed")),
             a if a.contains("search") => Some(("Searching", "Searched")),
             _ => None,
         }
@@ -216,6 +217,11 @@ impl ToolActivity {
             None
         };
 
+        if self.action == "subagent_spawn" {
+            if let Some(sub) = extract_field(&["subagent", "name"]) {
+                return format!("⊙ {sub}");
+            }
+        }
         if self.shell() {
             if let Some(summary) = extract_field(&["toolSummary", "summary"]) {
                 return summary;
@@ -350,10 +356,27 @@ impl ToolActivity {
                         "command" | "cmd" => format!("Running `{trimmed}`"),
                         "pattern" | "query" => format!("Searching for {trimmed}"),
                         "path" => {
-                            if action == "write_file" || action == "edit_file" {
-                                format!("Editing {trimmed}")
+                            if action == "write_file" || action == "note_write" {
+                                format!("Created {trimmed}")
+                            } else if action == "edit_file"
+                                || action == "apply_patch"
+                                || action == "apply_code_edits"
+                            {
+                                format!("Edited {trimmed}")
                             } else {
-                                format!("Reading {trimmed}")
+                                let start = input
+                                    .get("startLine")
+                                    .or_else(|| input.get("start_line"))
+                                    .and_then(Value::as_u64);
+                                let end = input
+                                    .get("endLine")
+                                    .or_else(|| input.get("end_line"))
+                                    .and_then(Value::as_u64);
+                                match (start, end) {
+                                    (Some(s), Some(e)) => format!("Analyzed {trimmed} #L{s}-{e}"),
+                                    (Some(s), None) => format!("Analyzed {trimmed} #L{s}"),
+                                    _ => format!("Analyzed {trimmed}"),
+                                }
                             }
                         }
                         _ => trimmed.to_string(),
@@ -1083,5 +1106,34 @@ mod tests {
             ..running_create
         };
         assert!(done_create.heading().contains("Created · "));
+
+        let subagent_spawn = ToolActivity {
+            entry: 0,
+            call_id: Some("subagent:Standards & Codebase-Design Reviewer".into()),
+            action: "subagent_spawn".into(),
+            input: serde_json::json!({
+                "subagent": "Standards & Codebase-Design Reviewer",
+                "profile": "research",
+                "task": "Review changes against AGENTS.md"
+            }),
+            subagent: None,
+            started: Instant::now(),
+            elapsed: None,
+            result: None,
+            status: None,
+            diff: None,
+        };
+        assert!(subagent_spawn.heading().contains("Started · "));
+        assert_eq!(
+            subagent_spawn.subject(),
+            "⊙ Standards & Codebase-Design Reviewer"
+        );
+        assert_eq!(
+            ToolActivity::subagent_action_summary(
+                "read_file",
+                &serde_json::json!({"path": "AGENTS.md", "startLine": 1, "endLine": 20})
+            ),
+            "Analyzed AGENTS.md #L1-20"
+        );
     }
 }

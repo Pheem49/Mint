@@ -35,6 +35,7 @@ import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
+import { SubagentInspectorPanel } from '../activity/SubagentInspectorPanel'
 import { VirtualChatHistory, type VirtualChatHistoryHandle } from './VirtualChatHistory'
 import type { ArtifactFile } from '../../utils/artifacts'
 import type { AgentProgress, ChatResponse, DiffHunk, FileChange, GitCheckpoint, QueuedPrompt, RuntimeStatus } from '../../types'
@@ -392,6 +393,11 @@ export default function ChatPanel({
   const [openActivityIds, setOpenActivityIds] = useState<Record<string, boolean>>({})
   const [reviewPage, setReviewPage] = useState<{ title: string; changes: FileChange[] } | null>(null)
   const [activeArtifact, setActiveArtifact] = useState<ArtifactFile | null>(null)
+  const [inspectedSubagent, setInspectedSubagent] = useState<{
+    turnId: string
+    subagentName: string
+    mode?: 'timeline' | 'dag'
+  } | null>(null)
   const [toolMenuOpen, setToolMenuOpen] = useState(false)
   const [worktreeMode, setWorktreeMode] = useState(false)
   const [worktreeNotice, setWorktreeNotice] = useState('')
@@ -400,7 +406,49 @@ export default function ChatPanel({
     setOpenActivityIds(current => ({ ...current, [id]: !(current[id] ?? (id === 'live')) }))
   }, [])
 
+  const handleInspectSubagent = useCallback(
+    (turnId: string, subagentName: string, mode: 'timeline' | 'dag' = 'timeline') => {
+      setInspectedSubagent({ turnId, subagentName, mode })
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!sending && inspectedSubagent?.turnId === 'live') {
+      const targetId =
+        sendingInteractionId != null
+          ? String(sendingInteractionId)
+          : interactions.length > 0
+            ? String(interactions[interactions.length - 1].id)
+            : null
+      if (targetId) {
+        setInspectedSubagent((prev) =>
+          prev && prev.turnId === 'live' ? { ...prev, turnId: targetId } : prev,
+        )
+      }
+    }
+  }, [sending, sendingInteractionId, interactions, inspectedSubagent?.turnId])
+
+  const inspectedSubagentProgress = useMemo(() => {
+    if (!inspectedSubagent) return EMPTY_AGENT_PROGRESS
+    if (inspectedSubagent.turnId === 'live') {
+      if (agentProgress.length > 0) return agentProgress
+      const latest = interactions[interactions.length - 1]
+      if (latest) {
+        return agentActivitySnapshots[String(latest.id)] ?? latest.agentActivity ?? EMPTY_AGENT_PROGRESS
+      }
+      return EMPTY_AGENT_PROGRESS
+    }
+    const found = interactions.find((it) => String(it.id) === inspectedSubagent.turnId)
+    return agentActivitySnapshots[inspectedSubagent.turnId] ?? found?.agentActivity ?? EMPTY_AGENT_PROGRESS
+  }, [inspectedSubagent, agentProgress, interactions, agentActivitySnapshots])
+
+  useEffect(() => {
+    setInspectedSubagent(null)
+  }, [chatId])
+
   const openArtifact = useLatestCallback((artifact: ArtifactFile) => {
+    setInspectedSubagent(null)
     if (onOpenArtifact) onOpenArtifact(artifact)
     else setActiveArtifact({ ...artifact, workspacePath: artifact.workspacePath ?? workspacePath })
   })
@@ -434,6 +482,7 @@ export default function ChatPanel({
   }, [interactions, sending, chatId, workspacePath, openArtifact])
 
   const openReview = useLatestCallback((title: string, changes: FileChange[]) => {
+    setInspectedSubagent(null)
     if (onOpenReview) {
       setReviewPage(null)
       onOpenReview({ id: `review:${Date.now()}`, kind: 'review', title: 'Review', reviewTitle: title, changes })
@@ -1376,8 +1425,15 @@ export default function ChatPanel({
               workspacePath={workspacePath}
               onReferenceFile={handleReferenceFile}
               onOpenArtifact={openArtifact}
+              onInspectSubagent={(name) => handleInspectSubagent('live', name)}
             />
           )}
+          <SubagentStatusStrip
+            progress={agentProgress}
+            activeSubagentName={inspectedSubagent?.turnId === 'live' ? inspectedSubagent.subagentName : null}
+            onSelectSubagent={(name) => handleInspectSubagent('live', name, 'timeline')}
+            onOpenDetails={() => handleInspectSubagent('live', '', 'dag')}
+          />
           <TurnFileChanges
             changes={composerChanges}
             isLive
@@ -1475,6 +1531,8 @@ export default function ChatPanel({
     </>
   ) : null
 
+  const hasSplitPreview = Boolean(activeArtifact || reviewPage || inspectedSubagent)
+
   const sectionContent = (
     <section
       className={`conversation-panel ${isEmptyChat ? 'is-empty' : ''}`}
@@ -1482,7 +1540,7 @@ export default function ChatPanel({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      style={activeArtifact || reviewPage ? { flex: '0 0 calc(100% - var(--preview-width, 50%))', width: 'calc(100% - var(--preview-width, 50%))', minWidth: '320px', maxWidth: 'none', margin: 0, position: 'relative' } : undefined}
+      style={hasSplitPreview ? { flex: '0 0 calc(100% - var(--preview-width, 50%))', width: 'calc(100% - var(--preview-width, 50%))', minWidth: '320px', maxWidth: 'none', margin: 0, position: 'relative' } : undefined}
     >
         {speechError && <p role="status" style={{ padding: '8px 16px', fontSize: '12px', color: 'var(--text-muted)' }}>{speechError} <button type="button" onClick={() => setSpeechError('')}>Dismiss</button></p>}
         {isDragging && (
@@ -1676,6 +1734,12 @@ export default function ChatPanel({
                   onOpenReview={openAllConversationReview}
                   onRewindRequest={handleRewindRequest}
                   onRewindError={handleRewindError}
+                  activeSubagentName={
+                    inspectedSubagent?.turnId === String(interaction.id)
+                      ? inspectedSubagent.subagentName
+                      : null
+                  }
+                  onInspectSubagent={handleInspectSubagent}
                 />
               </Fragment>
             )
@@ -1700,10 +1764,6 @@ export default function ChatPanel({
 
       <div className="input-area">
         <ModsPanel workspacePath={workspacePath} chatId={chatId} panelTarget={tools?.modsPanelTarget} onOpen={tools?.onOpenMods ?? (() => {})} />
-        <SubagentStatusStrip
-          progress={agentProgress}
-          onOpenDetails={() => toggleActivity('live')}
-        />
         {composerChanges.length > 0 && (
           <button
             type="button"
@@ -2233,13 +2293,13 @@ export default function ChatPanel({
   return (
     <div
       ref={wrapperRef}
-      className={`chat-panel-split-wrapper ${activeArtifact || reviewPage ? 'has-preview' : 'no-preview'}`}
+      className={`chat-panel-split-wrapper ${hasSplitPreview ? 'has-preview' : 'no-preview'}`}
       style={{
         '--preview-width': `${(splitRatio * 100).toFixed(2)}%`,
       } as React.CSSProperties}
     >
       {sectionContent}
-      {(activeArtifact || reviewPage) && (
+      {hasSplitPreview && (
         <>
           <div
             className="preview-split-resizer"
@@ -2250,7 +2310,23 @@ export default function ChatPanel({
             <div className="preview-split-resizer-grip" />
           </div>
           <Suspense fallback={null}>
-            {reviewPage ? (
+            {inspectedSubagent ? (
+              <SubagentInspectorPanel
+                progress={inspectedSubagentProgress}
+                subagentName={inspectedSubagent.subagentName}
+                initialMode={inspectedSubagent.mode}
+                onSelectSubagent={(name) =>
+                  setInspectedSubagent((prev) =>
+                    prev ? { ...prev, subagentName: name, mode: 'timeline' } : null,
+                  )
+                }
+                onClose={() => setInspectedSubagent(null)}
+                chatId={chatId}
+                workspacePath={workspacePath}
+                onReferenceFile={handleReferenceFile}
+                onOpenArtifact={openArtifact}
+              />
+            ) : reviewPage ? (
               <CodeReviewPage
                 title={reviewPage.title}
                 changes={reviewPage.changes}

@@ -3413,4 +3413,51 @@ mod swarm_panel_tests {
             "expected selected_text to preserve full path > 80 cols, got:\n{selected}"
         );
     }
+
+    #[test]
+    fn subagent_lifecycle_records_started_card_and_updates_to_completed_with_details() {
+        let mut state = ChatViewState::default();
+        let idx = state
+            .record_tool_progress(&mint_core::AgentProgress::SubagentStarted {
+                subagent: "Standards & Codebase-Design Reviewer".to_string(),
+                profile: "research".to_string(),
+                task: "Review changes against AGENTS.md".to_string(),
+            })
+            .expect("subagent start tool index");
+
+        assert!(state.tools[idx].running());
+        assert!(state.tools[idx].heading().contains("Started · "));
+        assert_eq!(
+            state.tools[idx].subject(),
+            "⊙ Standards & Codebase-Design Reviewer"
+        );
+
+        state.record_tool_progress(&mint_core::AgentProgress::ToolStart {
+            call_id: Some("sub-c1".to_string()),
+            action: "read_file".to_string(),
+            input: serde_json::json!({ "path": "AGENTS.md", "startLine": 1, "endLine": 20 }),
+            subagent: Some("Standards & Codebase-Design Reviewer".to_string()),
+        });
+        assert_eq!(
+            state.swarm_agents[0].current_action.as_deref(),
+            Some("Analyzed AGENTS.md #L1-20")
+        );
+
+        let fin_idx = state
+            .record_tool_progress(&mint_core::AgentProgress::SubagentFinished {
+                subagent: "Standards & Codebase-Design Reviewer".to_string(),
+                status: "completed".to_string(),
+                elapsed_ms: 4200,
+                steps: 3,
+                summary_preview: "0 Hard Violations found.".to_string(),
+            })
+            .expect("subagent finish tool index");
+
+        assert_eq!(idx, fin_idx);
+        assert!(!state.tools[fin_idx].running());
+        assert!(state.tools[fin_idx].heading().contains("Completed · 4.2s"));
+        let details = state.tools[fin_idx].details();
+        assert!(details.contains("Review changes against AGENTS.md"));
+        assert!(details.contains("0 Hard Violations found."));
+    }
 }
