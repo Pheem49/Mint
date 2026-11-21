@@ -1,4 +1,4 @@
-import type { ArtifactFile } from '../../utils/artifacts'
+import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
 import { Fragment, useState } from 'react'
 import type { AgentActivityView, AgentActivity, AgentActivityGroup, TimelineItem, DirectoryEntryItem } from '../../utils/agentActivity'
 import {
@@ -134,14 +134,30 @@ function renderStatusIndicator(state: AgentActivity['state']) {
   return <Check size={13} className="agent-activity-status-check" />
 }
 
+function resolveActivityFilePath(rawPath: string, workspacePath?: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed.startsWith('~/') || !workspacePath) return trimmed
+  const normWorkspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const rest = trimmed.slice(2)
+  const parts = normWorkspace.split('/').filter(Boolean)
+  for (let i = 0; i < parts.length; i += 1) {
+    const suffix = parts.slice(i).join('/')
+    if (rest === suffix) return '.'
+    if (rest.startsWith(`${suffix}/`)) return rest.slice(suffix.length + 1)
+  }
+  return trimmed
+}
+
 function DirectoryListingView({
   entries,
   workspacePath,
   onReferenceFile,
+  onOpenFile,
 }: {
   entries: DirectoryEntryItem[]
   workspacePath?: string
   onReferenceFile?: (filePath: string) => void
+  onOpenFile?: (filePath: string) => void
 }) {
   if (entries.length === 0) {
     return <div className="modern-directory-empty">(empty directory)</div>
@@ -193,6 +209,15 @@ function DirectoryListingView({
 
             <span
               className="modern-directory-item-name"
+              style={!isDir && onOpenFile ? { cursor: 'pointer' } : undefined}
+              onClick={
+                !isDir && onOpenFile
+                  ? (e) => {
+                      e.stopPropagation()
+                      onOpenFile(fullPath)
+                    }
+                  : undefined
+              }
               draggable={!isDir}
               onDragStart={
                 !isDir
@@ -250,6 +275,16 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
       ...prev,
       [key]: !(prev[key] ?? defaultExpanded),
     }))
+  }
+
+  const openFilePreview = (filePath: string) => {
+    if (!onOpenArtifact || !filePath) return
+    const resolved = resolveActivityFilePath(filePath, workspacePath)
+    onOpenArtifact({
+      path: resolved,
+      workspacePath: workspacePath || undefined,
+      type: detectArtifactType(resolved),
+    })
   }
 
   const renderSingleItem = (activity: AgentActivity, itemKey: string) => {
@@ -374,12 +409,21 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
             className={`agent-activity-text modern-timeline-target ${isFileAction ? 'is-file-target' : ''}`}
             title={
               isFileAction
-                ? `Drag file to chat or click @ to reference: ${cleanTarget}`
+                ? `${onOpenArtifact ? 'Click to preview, drag' : 'Drag file'} to chat or click @ to reference: ${cleanTarget}`
                 : activity.target
             }
           >
             <span
               className={`agent-activity-target-text ${isFileAction ? 'is-file-target' : ''}`}
+              style={isFileAction && cleanTarget && onOpenArtifact ? { cursor: 'pointer' } : undefined}
+              onClick={
+                isFileAction && cleanTarget && onOpenArtifact
+                  ? (e) => {
+                      e.stopPropagation()
+                      openFilePreview(cleanTarget)
+                    }
+                  : undefined
+              }
               draggable={isFileAction}
               onDragStart={
                 isFileAction
@@ -471,6 +515,7 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
                       entries={dirEntries}
                       workspacePath={workspacePath}
                       onReferenceFile={onReferenceFile}
+                      onOpenFile={onOpenArtifact ? openFilePreview : undefined}
                     />
                   )
                 }
