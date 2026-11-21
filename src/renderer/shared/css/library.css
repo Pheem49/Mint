@@ -111,9 +111,13 @@
   border-radius: var(--radius-md,8px);
 }
 .library-grid-sizes button.library-size-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   min-height: 28px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 0;
   border-radius: calc(var(--radius-md,8px) - 2px);
   background: transparent;
@@ -301,12 +305,12 @@
 }
 .library-items.is-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill,minmax(260px,1fr));
-  gap: 22px;
+  grid-template-columns: repeat(auto-fill,minmax(200px,1fr));
+  gap: 18px;
 }
 .library-items.is-grid.is-grid-large {
-  grid-template-columns: repeat(auto-fill,minmax(360px,1fr));
-  gap: 26px;
+  grid-template-columns: repeat(auto-fill,minmax(320px,1fr));
+  gap: 24px;
 }
 .is-grid .library-item {
   display: flex;
