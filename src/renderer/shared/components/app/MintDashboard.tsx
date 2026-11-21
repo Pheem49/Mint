@@ -850,19 +850,6 @@ export default function MintDashboard() {
     setActiveSurfaceId(id)
   }
 
-  const toggleTerminalSurface = () => {
-    setToolSurfaces((current) => {
-      const terminal = current.find((surface) => surface.kind === 'terminal')
-      if (!terminal) {
-        const id = `terminal:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`
-        setActiveSurfaceId(id)
-        return [...current, { id, kind: 'terminal' as const, title: 'Terminal' }]
-      }
-      setActiveSurfaceId((active) => active === terminal.id ? null : terminal.id)
-      return current
-    })
-  }
-
   const checkForUpdatesFromMenu = async () => {
     try {
       const update = await window.settingsApi.checkForUpdates()
@@ -1841,7 +1828,6 @@ export default function MintDashboard() {
           onOpenWorkspace={() => selectWorkspace(undefined, true)}
           onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
           onOpenTerminal={openTerminalSurface}
-          onToggleTerminal={toggleTerminalSurface}
           onOpenBrowser={() => openNativeBrowser()}
           toolsPanelOpen={toolsPanelOpen}
           backgroundTaskCount={backgroundTaskCount}
