@@ -627,7 +627,7 @@ function renderMessageLink(href: string | undefined, children: ReactNode, node: 
   }
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className="chat-link">
-      {highlightMentions(children)}
+      {children}
     </a>
   )
 }

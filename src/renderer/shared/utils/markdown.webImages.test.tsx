@@ -175,4 +175,13 @@ describe('web search image links', () => {
     expect(html).toContain('@web')
     expect(html).not.toContain('chat-file-mention')
   })
+
+  it('does not wrap @handle inside markdown links as a mention pill', () => {
+    const html = renderToStaticMarkup(
+      renderFormattedMessage('[@evawxsh Official: TikTok, Instagram | Linktree](https://linktr.ee/evawish)')
+    )
+    expect(html).toContain('class="chat-link"')
+    expect(html).toContain('@evawxsh Official: TikTok, Instagram | Linktree')
+    expect(html).not.toContain('chat-mention')
+  })
 })
