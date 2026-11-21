@@ -43,7 +43,7 @@ export const VirtualChatHistory = memo(forwardRef<VirtualChatHistoryHandle, Prop
     scrollMargin,
     anchorTo: 'end',
     followOnAppend: true,
-    scrollEndThreshold: 240,
+    scrollEndThreshold: 48,
     useAnimationFrameWithResizeObserver: true,
   })
 

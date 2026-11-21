@@ -24,6 +24,7 @@
   min-width: 0;
   padding: 20px;
   overflow-y: auto;
+  overflow-anchor: none;
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
@@ -1442,8 +1443,17 @@
 
 .agent-activity-target-text.is-file-target,
 .agent-activity-subitem-target.is-file-target {
-  cursor: grab;
+  cursor: pointer;
+  padding: 1px 6px;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
   text-decoration: underline dotted color-mix(in srgb, var(--text-muted) 50%, transparent);
+}
+
+.agent-activity-target-text.is-file-target:hover,
+.agent-activity-subitem-target.is-file-target:hover {
+  background: color-mix(in srgb, var(--text-main, #ffffff) 11%, transparent);
+  text-decoration: none;
 }
 
 .agent-activity-target-text.is-file-target:active,
@@ -5469,7 +5479,6 @@ input:checked + .slider:before {
 }
 
 .modern-directory-item:hover {
-  background: color-mix(in srgb, var(--accent, #38bdf8) 8%, transparent);
   color: var(--text-main, #fff);
 }
 
@@ -5498,6 +5507,16 @@ input:checked + .slider:before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.modern-directory-item.is-file .modern-directory-item-name {
+  padding: 1px 6px;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
+}
+
+.modern-directory-item.is-file .modern-directory-item-name:hover {
+  background: color-mix(in srgb, var(--text-main, #ffffff) 11%, transparent);
 }
 
 .modern-directory-item.is-directory .modern-directory-item-name {
