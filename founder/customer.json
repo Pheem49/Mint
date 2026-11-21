@@ -1,0 +1,33 @@
+{
+  "business": "Mint (Mint Agent)",
+  "target": "Software developers and solo builders, 21 to 45, who use AI coding tools weekly and care about local control or remote task handoff",
+  "where": "Online (global / remote developers, GitHub & developer communities)",
+  "age": [21, 45],
+  "segments": [
+    {"name": "Solo builder / Indie dev", "share": 0.40, "income": [25000, 85000]},
+    {"name": "Full-time software engineer", "share": 0.40, "income": [60000, 160000]},
+    {"name": "Tech lead / Privacy-bound team buyer", "share": 0.20, "income": [110000, 220000]}
+  ],
+  "behaviours": [
+    {"name": "Cursor / Claude Code loyalist", "share": 0.25, "how": "Already pays $20-$30/mo for an AI IDE or CLI and switches only if something is clearly safer or faster."},
+    {"name": "OSS tinkerer / Deal hunter", "share": 0.22, "how": "Prefers free open-source tools (Aider, Cline, Goose, Ollama) and hates monthly subscriptions unless zero-config saves real hours."},
+    {"name": "Safety-first reviewer", "share": 0.18, "how": "Distrusts autonomous agents that edit files silently; insists on diff review, approvals, and easy rollbacks."},
+    {"name": "Remote / mobile multitasker", "share": 0.15, "how": "Steps away from the desk and wants to kick off or approve coding tasks from Telegram, LINE, WhatsApp, or Slack."},
+    {"name": "Privacy / local-model user", "share": 0.10, "how": "Runs local models (Ollama / llama.cpp) for sensitive codebases and avoids cloud-locked editors."},
+    {"name": "Reads every GitHub issue first", "share": 0.10, "how": "Checks stars, signing status, and stability complaints before installing any desktop dev tool."}
+  ],
+  "objections": [
+    "I already pay $20-$30/mo for Cursor or Claude Code — why switch?",
+    "If the core is MIT open-source and BYOK, why would I pay $15/mo?",
+    "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+    "AI agents break working code or burn through API tokens in runaway loops.",
+    "Setting up API keys or local Ollama models takes too much effort.",
+    "Trying to do CLI, Desktop, Web, and 7 chat apps makes me worry the core editor/agent is half-baked."
+  ],
+  "habits": [
+    "you keep a terminal and code editor open all day",
+    "you have been burned once by an AI agent editing the wrong file",
+    "you sometimes check build or agent status from your phone while away from your desk",
+    "you compare tools by time-to-first-working-diff within 5 minutes"
+  ]
+}

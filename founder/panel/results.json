@@ -1,0 +1,163 @@
+{
+ "business": "Mint (Mint Agent)",
+ "seed": 1350,
+ "dealt": 20,
+ "answered": 20,
+ "skipped": [],
+ "buys": 0,
+ "passes": 20,
+ "buy_rate": 0.0,
+ "by_segment": [
+  [
+   "Solo builder / Indie dev",
+   8,
+   0.0
+  ],
+  [
+   "Full-time software engineer",
+   8,
+   0.0
+  ],
+  [
+   "Tech lead / Privacy-bound team buyer",
+   4,
+   0.0
+  ]
+ ],
+ "by_behaviour": [
+  [
+   "Cursor / Claude Code loyalist",
+   5,
+   0.0
+  ],
+  [
+   "Reads every GitHub issue first",
+   2,
+   0.0
+  ],
+  [
+   "Privacy / local-model user",
+   2,
+   0.0
+  ],
+  [
+   "OSS tinkerer / Deal hunter",
+   4,
+   0.0
+  ],
+  [
+   "Remote / mobile multitasker",
+   3,
+   0.0
+  ],
+  [
+   "Safety-first reviewer",
+   4,
+   0.0
+  ]
+ ],
+ "by_income": [
+  [
+   "$70,000 to $122,000",
+   9,
+   0.0
+  ],
+  [
+   "under $70,000",
+   4,
+   0.0
+  ],
+  [
+   "$122,000 and up",
+   7,
+   0.0
+  ]
+ ],
+ "why_not": [
+  [
+   "habit",
+   5,
+   [
+    "I already pay $20-$30/mo for Cursor and Claude Code and my workflow works, so I am not paying $15/mo on top for an unproven agent—especially when the core CLI is free anyway.",
+    "I already pay $20-$30/mo for Cursor and Claude Code and they fit my daily workflow. Even if I got curious about Mint's worktree isolation or diff checkpoints, I'd just test the free MIT CLI with my own API key instead of paying $15/mo for Pro."
+   ],
+   [
+    "P001",
+    "P009"
+   ]
+  ],
+  [
+   "trust",
+   5,
+   [
+    "I wouldn't pay $15 a month before reading the GitHub issues, checking the stars, and verifying stability—especially when the MIT-licensed CLI is free with my own keys. Putting signed desktop builds behind a paid tier also feels like a red flag since basic binary signing should be standard.",
+    "I would just use the free MIT CLI with Ollama rather than paying $15/month for Pro, because managed model routing and a hosted relay defeat why I keep sensitive codebases local. Even though I sometimes check status from my phone, I am not comfortable routing that through a hosted service."
+   ],
+   [
+    "P002",
+    "P003"
+   ]
+  ],
+  [
+   "price",
+   4,
+   [
+    "I hate adding another $15/month subscription when the MIT CLI version is free and I already rely on open-source tools like Aider, Cline, and Goose. Even though setting up API keys and local Ollama models is annoying, I only check agent status from my phone occasionally and won't pay monthly just to skip a one-time config.",
+    "On $28k a year I avoid monthly subscriptions whenever a free open-source option exists, and I can already grab the free MIT CLI or stick with Aider and Cline. The worktree isolation and approval flow sound great after getting burned before, so I might test the free CLI, not pay $15/month upfront."
+   ],
+   [
+    "P004",
+    "P007"
+   ]
+  ],
+  [
+   "quality",
+   3,
+   [
+    "I already pay for Cursor and Claude Code, and a brand-new tool trying to ship a CLI, desktop app, web UI, and five chat integrations at once sounds spread too thin to beat my daily driver on speed or reliability. Even if I wanted to test the git worktree isolation, the MIT CLI is free so there is no reason to pay $15/mo for Pro.",
+    "Shipping CLI, Desktop, Web, and five chat integrations at once makes me worry the core coding agent is half-baked, and the MIT CLI is free anyway. I wouldn't pay $15/month without reading through the GitHub issues, star history, and stability complaints first."
+   ],
+   [
+    "P005",
+    "P014"
+   ]
+  ],
+  [
+   "need",
+   3,
+   [
+    "I can test the MIT open-source CLI with my own API keys or Ollama and get the diff review, approvals, checkpoints, and git worktree isolation I actually care about without paying. The $15/month Pro tier mostly sells hosted chat relay and managed routing, which a privacy-bound lead like me actively wants to avoid.",
+    "The free MIT CLI already gives me Ollama support, diff approval, and worktree isolation, so I have no reason to pay $15/month for hosted chat relay or managed routing I don't want on sensitive codebases."
+   ],
+   [
+    "P010",
+    "P013"
+   ]
+  ]
+ ],
+ "why_yes": [],
+ "flip": [
+  "Head-to-head proof on real repos showing Mint finishes tasks faster with fewer broken edits than Claude Code, plus a free way to test the phone handoff before subscribing.",
+  "Free signed desktop builds by default, a transparent GitHub track record showing solid stability, and a compelling hosted feature I can't already get with the free BYOK CLI.",
+  "Shipping signed desktop binaries with the open-source release and offering a self-hosted or end-to-end encrypted option for the mobile chat relay.",
+  "Offering a one-time license or pay-as-you-go model credits with genuinely zero-config local/cloud setup and instant Telegram/Slack handoff that actually saves me hours each week.",
+  "Independent benchmarks or peer engineering reviews proving the core Rust agent is noticeably faster and more reliable than Claude Code, plus SOC 2 or self-hostable relay documentation for the remote handoff.",
+  "End-to-end encrypted or self-hostable remote chat relay with clear zero-retention security documentation and signed base desktop binaries.",
+  "A lower $5/month plan (or one-time desktop license) that includes real model routing credits without forcing me into a pricey monthly subscription.",
+  "Ship code-signed desktop builds in the free tier by default and make Pro clearly worth $15/month on its own—such as included cloud inference or verifiable security/audit features—after the CLI proves a fast, rollback-safe diff.",
+  "Benchmarks or a 5-minute side-by-side showing Mint landing verified multi-file diffs faster and with fewer broken edits than Claude Code.",
+  "Org-wide approval policies, verifiable local audit logs of every diff and rollback, and signed zero-warning desktop builds licensed for a privacy-bound team without requiring hosted relays.",
+  "If $15/mo bundled actual model usage credits, or Pro was around $5/mo just for a dead-simple hosted mobile relay for approving diffs on Telegram and Slack.",
+  "Benchmarks or a quick side-by-side showing Mint completes tasks faster than Claude Code with zero API setup and seamless phone check-ins.",
+  "Reliable, zero-config local llama.cpp/Ollama tool-calling reliability and hard loop/step caps with a self-hosted local-network relay option instead of a cloud relay.",
+  "A battle-tested GitHub repo with transparent issue resolution, solid stability feedback from real engineers, and proof the core Rust agent excels before the chat relay extras.",
+  "Benchmarks or a side-by-side demo showing the worktree checkpoints and Telegram/Slack handoff actually save me time over Claude Code without slowing down my edits.",
+  "Include signed desktop binaries in the free OSS release and price the hosted remote chat relay around $5/month (or offer a one-time license).",
+  "Running the free CLI and getting a clean, reliable, approval-gated diff with effortless worktree rollback in under 5 minutes, plus a local-only signed desktop build option without hosted relay bloat.",
+  "A free trial of the hosted Telegram/Slack approval relay or proof that Mint Pro replaces my current $20-$30/mo coding subscription with comparable output quality.",
+  "If the hosted remote chat relay and git worktree handoff let me reliably kick off and merge real multi-file tasks from Telegram on my phone without babysitting SSH or tmux, and saved me enough hours to replace my existing $20-$30 coding subscription.",
+  "Signed desktop binaries included by default alongside a clear, auditable security model for the hosted chat relay."
+ ],
+ "purchases_first_month_per_buyer": null,
+ "price_answers": 20
+}

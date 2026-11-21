@@ -1,0 +1,13 @@
+{
+  "id": "P003",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "I would just use the free MIT CLI with Ollama rather than paying $15/month for Pro, because managed model routing and a hosted relay defeat why I keep sensitive codebases local. Even though I sometimes check status from my phone, I am not comfortable routing that through a hosted service.",
+  "objection": "Gating signed zero-warning desktop builds behind a subscription while bundling cloud routing and a hosted chat relay makes me wary of trusting either an unsigned free binary or a hosted relay with sensitive code.",
+  "would_change_my_mind": "Shipping signed desktop binaries with the open-source release and offering a self-hosted or end-to-end encrypted option for the mobile chat relay.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P002",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "I wouldn't pay $15 a month before reading the GitHub issues, checking the stars, and verifying stability—especially when the MIT-licensed CLI is free with my own keys. Putting signed desktop builds behind a paid tier also feels like a red flag since basic binary signing should be standard.",
+  "objection": "Gating signed zero-warning builds behind Pro makes me uneasy about security hygiene, and without seeing real GitHub issue history I don't yet trust that its approval gates and worktree isolation won't still misfire on my files.",
+  "would_change_my_mind": "Free signed desktop builds by default, a transparent GitHub track record showing solid stability, and a compelling hosted feature I can't already get with the free BYOK CLI.",
+  "price_too_cheap": 3,
+  "price_cheap": 8,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

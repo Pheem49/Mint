@@ -1,0 +1,13 @@
+{
+  "id": "P006",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "I like the idea of approving coding tasks from Slack or Telegram when I'm away from my desk, and signed desktop builds matter to me, but as a privacy-bound tech lead I won't send work repo context through a third-party hosted relay I haven't vetted. Since the core CLI is MIT and free with my own keys, I have no reason to pay $15/month upfront before auditing it.",
+  "objection": "Routing code diffs, approvals, and prompts through a hosted remote chat relay and managed router creates a security and compliance blind spot, and paywalling basic OS code-signing behind Pro feels off.",
+  "would_change_my_mind": "End-to-end encrypted or self-hostable remote chat relay with clear zero-retention security documentation and signed base desktop binaries.",
+  "price_too_cheap": 4,
+  "price_cheap": 10,
+  "price_expensive": 25,
+  "price_too_expensive": 40
+}

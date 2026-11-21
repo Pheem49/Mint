@@ -1,0 +1,222 @@
+[
+ {
+  "id": "P001",
+  "name": "Tomas",
+  "age": 37,
+  "segment": "Solo builder / Indie dev",
+  "income": 76000,
+  "behaviour": "Cursor / Claude Code loyalist",
+  "behaviour_how": "Already pays $20-$30/mo for an AI IDE or CLI and switches only if something is clearly safer or faster.",
+  "objection": "I already pay $20-$30/mo for Cursor or Claude Code — why switch?",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P002",
+  "name": "Tariq",
+  "age": 31,
+  "segment": "Full-time software engineer",
+  "income": 69000,
+  "behaviour": "Reads every GitHub issue first",
+  "behaviour_how": "Checks stars, signing status, and stability complaints before installing any desktop dev tool.",
+  "objection": "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+  "habit": "you have been burned once by an AI agent editing the wrong file"
+ },
+ {
+  "id": "P003",
+  "name": "Esme",
+  "age": 28,
+  "segment": "Full-time software engineer",
+  "income": 70000,
+  "behaviour": "Privacy / local-model user",
+  "behaviour_how": "Runs local models (Ollama / llama.cpp) for sensitive codebases and avoids cloud-locked editors.",
+  "objection": "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P004",
+  "name": "Ada",
+  "age": 29,
+  "segment": "Full-time software engineer",
+  "income": 139000,
+  "behaviour": "OSS tinkerer / Deal hunter",
+  "behaviour_how": "Prefers free open-source tools (Aider, Cline, Goose, Ollama) and hates monthly subscriptions unless zero-config saves real hours.",
+  "objection": "Setting up API keys or local Ollama models takes too much effort.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P005",
+  "name": "Ethan",
+  "age": 41,
+  "segment": "Tech lead / Privacy-bound team buyer",
+  "income": 189000,
+  "behaviour": "Cursor / Claude Code loyalist",
+  "behaviour_how": "Already pays $20-$30/mo for an AI IDE or CLI and switches only if something is clearly safer or faster.",
+  "objection": "Trying to do CLI, Desktop, Web, and 7 chat apps makes me worry the core editor/agent is half-baked.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P006",
+  "name": "Ivy",
+  "age": 38,
+  "segment": "Tech lead / Privacy-bound team buyer",
+  "income": 162000,
+  "behaviour": "Remote / mobile multitasker",
+  "behaviour_how": "Steps away from the desk and wants to kick off or approve coding tasks from Telegram, LINE, WhatsApp, or Slack.",
+  "objection": "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P007",
+  "name": "Elena",
+  "age": 40,
+  "segment": "Solo builder / Indie dev",
+  "income": 28000,
+  "behaviour": "OSS tinkerer / Deal hunter",
+  "behaviour_how": "Prefers free open-source tools (Aider, Cline, Goose, Ollama) and hates monthly subscriptions unless zero-config saves real hours.",
+  "objection": "Setting up API keys or local Ollama models takes too much effort.",
+  "habit": "you have been burned once by an AI agent editing the wrong file"
+ },
+ {
+  "id": "P008",
+  "name": "Hugo",
+  "age": 27,
+  "segment": "Full-time software engineer",
+  "income": 106000,
+  "behaviour": "Safety-first reviewer",
+  "behaviour_how": "Distrusts autonomous agents that edit files silently; insists on diff review, approvals, and easy rollbacks.",
+  "objection": "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+  "habit": "you compare tools by time-to-first-working-diff within 5 minutes"
+ },
+ {
+  "id": "P009",
+  "name": "Ava",
+  "age": 29,
+  "segment": "Full-time software engineer",
+  "income": 70000,
+  "behaviour": "Cursor / Claude Code loyalist",
+  "behaviour_how": "Already pays $20-$30/mo for an AI IDE or CLI and switches only if something is clearly safer or faster.",
+  "objection": "I already pay $20-$30/mo for Cursor or Claude Code — why switch?",
+  "habit": "you compare tools by time-to-first-working-diff within 5 minutes"
+ },
+ {
+  "id": "P010",
+  "name": "Zoe",
+  "age": 44,
+  "segment": "Tech lead / Privacy-bound team buyer",
+  "income": 204000,
+  "behaviour": "Safety-first reviewer",
+  "behaviour_how": "Distrusts autonomous agents that edit files silently; insists on diff review, approvals, and easy rollbacks.",
+  "objection": "If the core is MIT open-source and BYOK, why would I pay $15/mo?",
+  "habit": "you compare tools by time-to-first-working-diff within 5 minutes"
+ },
+ {
+  "id": "P011",
+  "name": "Jade",
+  "age": 31,
+  "segment": "Solo builder / Indie dev",
+  "income": 35000,
+  "behaviour": "Remote / mobile multitasker",
+  "behaviour_how": "Steps away from the desk and wants to kick off or approve coding tasks from Telegram, LINE, WhatsApp, or Slack.",
+  "objection": "If the core is MIT open-source and BYOK, why would I pay $15/mo?",
+  "habit": "you have been burned once by an AI agent editing the wrong file"
+ },
+ {
+  "id": "P012",
+  "name": "June",
+  "age": 22,
+  "segment": "Full-time software engineer",
+  "income": 99000,
+  "behaviour": "Cursor / Claude Code loyalist",
+  "behaviour_how": "Already pays $20-$30/mo for an AI IDE or CLI and switches only if something is clearly safer or faster.",
+  "objection": "Setting up API keys or local Ollama models takes too much effort.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P013",
+  "name": "Tess",
+  "age": 22,
+  "segment": "Solo builder / Indie dev",
+  "income": 73000,
+  "behaviour": "Privacy / local-model user",
+  "behaviour_how": "Runs local models (Ollama / llama.cpp) for sensitive codebases and avoids cloud-locked editors.",
+  "objection": "AI agents break working code or burn through API tokens in runaway loops.",
+  "habit": "you compare tools by time-to-first-working-diff within 5 minutes"
+ },
+ {
+  "id": "P014",
+  "name": "Marcus",
+  "age": 32,
+  "segment": "Full-time software engineer",
+  "income": 122000,
+  "behaviour": "Reads every GitHub issue first",
+  "behaviour_how": "Checks stars, signing status, and stability complaints before installing any desktop dev tool.",
+  "objection": "Trying to do CLI, Desktop, Web, and 7 chat apps makes me worry the core editor/agent is half-baked.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P015",
+  "name": "Maeve",
+  "age": 28,
+  "segment": "Solo builder / Indie dev",
+  "income": 81000,
+  "behaviour": "Cursor / Claude Code loyalist",
+  "behaviour_how": "Already pays $20-$30/mo for an AI IDE or CLI and switches only if something is clearly safer or faster.",
+  "objection": "I already pay $20-$30/mo for Cursor or Claude Code — why switch?",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P016",
+  "name": "Victor",
+  "age": 34,
+  "segment": "Solo builder / Indie dev",
+  "income": 70000,
+  "behaviour": "OSS tinkerer / Deal hunter",
+  "behaviour_how": "Prefers free open-source tools (Aider, Cline, Goose, Ollama) and hates monthly subscriptions unless zero-config saves real hours.",
+  "objection": "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ },
+ {
+  "id": "P017",
+  "name": "Mateo",
+  "age": 26,
+  "segment": "Tech lead / Privacy-bound team buyer",
+  "income": 176000,
+  "behaviour": "Safety-first reviewer",
+  "behaviour_how": "Distrusts autonomous agents that edit files silently; insists on diff review, approvals, and easy rollbacks.",
+  "objection": "Trying to do CLI, Desktop, Web, and 7 chat apps makes me worry the core editor/agent is half-baked.",
+  "habit": "you compare tools by time-to-first-working-diff within 5 minutes"
+ },
+ {
+  "id": "P018",
+  "name": "Aria",
+  "age": 31,
+  "segment": "Solo builder / Indie dev",
+  "income": 31000,
+  "behaviour": "Remote / mobile multitasker",
+  "behaviour_how": "Steps away from the desk and wants to kick off or approve coding tasks from Telegram, LINE, WhatsApp, or Slack.",
+  "objection": "I already pay $20-$30/mo for Cursor or Claude Code — why switch?",
+  "habit": "you have been burned once by an AI agent editing the wrong file"
+ },
+ {
+  "id": "P019",
+  "name": "Bilal",
+  "age": 23,
+  "segment": "Solo builder / Indie dev",
+  "income": 80000,
+  "behaviour": "OSS tinkerer / Deal hunter",
+  "behaviour_how": "Prefers free open-source tools (Aider, Cline, Goose, Ollama) and hates monthly subscriptions unless zero-config saves real hours.",
+  "objection": "I already pay $20-$30/mo for Cursor or Claude Code — why switch?",
+  "habit": "you keep a terminal and code editor open all day"
+ },
+ {
+  "id": "P020",
+  "name": "Luis",
+  "age": 27,
+  "segment": "Full-time software engineer",
+  "income": 133000,
+  "behaviour": "Safety-first reviewer",
+  "behaviour_how": "Distrusts autonomous agents that edit files silently; insists on diff review, approvals, and easy rollbacks.",
+  "objection": "Unsigned desktop binaries trigger macOS/Windows security warnings and feel risky.",
+  "habit": "you sometimes check build or agent status from your phone while away from your desk"
+ }
+]

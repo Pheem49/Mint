@@ -1,0 +1,13 @@
+{
+  "id": "P018",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "The Telegram/Slack approval flow and worktree isolation speak directly to my workflow after getting burned by an agent editing the wrong file, but I already pay $20-$30/mo for Cursor or Claude Code and wouldn't add another $15/mo subscription before trying the free CLI.",
+  "objection": "I'm on a tight indie budget and already paying for Cursor/Claude Code, so I can't tell from this pitch if Mint Pro replaces that spend or just stacks $15/mo on top of my existing API and IDE bills.",
+  "would_change_my_mind": "A free trial of the hosted Telegram/Slack approval relay or proof that Mint Pro replaces my current $20-$30/mo coding subscription with comparable output quality.",
+  "price_too_cheap": 3,
+  "price_cheap": 7,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

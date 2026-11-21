@@ -1,0 +1,13 @@
+{
+  "id": "P014",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "quality",
+  "reason": "Shipping CLI, Desktop, Web, and five chat integrations at once makes me worry the core coding agent is half-baked, and the MIT CLI is free anyway. I wouldn't pay $15/month without reading through the GitHub issues, star history, and stability complaints first.",
+  "objection": "Trying to cover CLI, Desktop, Web, and every chat app usually means the core agent loop and stability suffer—plus I won't install a desktop dev tool or pay for Pro before auditing its GitHub issues and signing setup.",
+  "would_change_my_mind": "A battle-tested GitHub repo with transparent issue resolution, solid stability feedback from real engineers, and proof the core Rust agent excels before the chat relay extras.",
+  "price_too_cheap": 3,
+  "price_cheap": 8,
+  "price_expensive": 20,
+  "price_too_expensive": 35
+}

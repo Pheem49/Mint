@@ -1,0 +1,13 @@
+{
+  "id": "P012",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "I already pay $20-$30 a month for Cursor and Claude Code and they work fast enough for my daily workflow. Even though Mint Pro has zero-config model routing and phone relay, I am not adding or switching to a new tool unless I see it is clearly faster or safer in real use.",
+  "objection": "Local-first agents usually turn into an afternoon of fiddling with API keys or Ollama, and switching away from Cursor or Claude Code is not worth the friction without proof it beats them on speed and reliability.",
+  "would_change_my_mind": "Benchmarks or a quick side-by-side showing Mint completes tasks faster than Claude Code with zero API setup and seamless phone check-ins.",
+  "price_too_cheap": 5,
+  "price_cheap": 12,
+  "price_expensive": 25,
+  "price_too_expensive": 40
+}

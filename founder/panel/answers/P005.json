@@ -1,0 +1,13 @@
+{
+  "id": "P005",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "quality",
+  "reason": "I already pay for Cursor and Claude Code, and a brand-new tool trying to ship a CLI, desktop app, web UI, and five chat integrations at once sounds spread too thin to beat my daily driver on speed or reliability. Even if I wanted to test the git worktree isolation, the MIT CLI is free so there is no reason to pay $15/mo for Pro.",
+  "objection": "Trying to support CLI, Desktop, Web, and multiple messaging apps makes me worry the core coding agent is half-baked, and a hosted remote chat relay introduces security surface area my team won't approve without serious vetting.",
+  "would_change_my_mind": "Independent benchmarks or peer engineering reviews proving the core Rust agent is noticeably faster and more reliable than Claude Code, plus SOC 2 or self-hostable relay documentation for the remote handoff.",
+  "price_too_cheap": 5,
+  "price_cheap": 12,
+  "price_expensive": 25,
+  "price_too_expensive": 40
+}

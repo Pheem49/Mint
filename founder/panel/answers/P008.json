@@ -1,0 +1,13 @@
+{
+  "id": "P008",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "I'd start with the free MIT CLI and my own API keys to see if it produces a clean, reviewable diff in five minutes rather than paying $15/month upfront. Paying a subscription just to avoid unsigned desktop security warnings feels backwards, and I'm wary of adding a hosted chat relay to my local workflow.",
+  "objection": "Gating signed desktop binaries behind a $15/month paywall makes the free desktop option feel unsafe, and a hosted remote chat relay adds an external trust surface I don't want.",
+  "would_change_my_mind": "Ship code-signed desktop builds in the free tier by default and make Pro clearly worth $15/month on its own—such as included cloud inference or verifiable security/audit features—after the CLI proves a fast, rollback-safe diff.",
+  "price_too_cheap": 3,
+  "price_cheap": 8,
+  "price_expensive": 18,
+  "price_too_expensive": 30
+}
