@@ -15,6 +15,7 @@ export interface ArtifactFile {
   path: string
   workspacePath?: string
   url?: string
+  fallbackUrl?: string
   content?: string
   type?: ArtifactType
   mimeType?: string

@@ -123,6 +123,7 @@ export function ArtifactPreviewPanel({
   const history = useCanvasHistory(artifact?.content || '', `${filePath}::${artifact?.content?.length ?? 0}`)
   const [imageUrl, setImageUrl] = useState(artifact?.url || '')
   const [mediaUrl, setMediaUrl] = useState<string>(artifact?.url || '')
+  const [mediaFallbackUrl, setMediaFallbackUrl] = useState<string | undefined>(artifact?.fallbackUrl)
   const [mediaByteLength, setMediaByteLength] = useState<number | undefined>(artifact?.byteLength)
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
@@ -212,6 +213,7 @@ export function ArtifactPreviewPanel({
     if (mediaPreview) {
       if (artifact?.url) {
         setMediaUrl(artifact.url)
+        setMediaFallbackUrl(artifact.fallbackUrl)
         setLoading(false)
         return
       }
@@ -220,6 +222,7 @@ export function ArtifactPreviewPanel({
         const media = await runtimePlatform.readWorkspaceMedia(filePath, sourceWorkspace)
         if (requestRevision.current === revision) {
           setMediaUrl(media.url)
+          setMediaFallbackUrl(media.fallbackUrl)
           setMediaByteLength(media.byteLength)
         }
       } catch (reason) {
@@ -253,6 +256,7 @@ export function ArtifactPreviewPanel({
     setContent(artifact?.content ?? '')
     setImageUrl(artifact?.url ?? '')
     setMediaUrl(artifact?.url ?? '')
+    setMediaFallbackUrl(artifact?.fallbackUrl)
     setMediaByteLength(artifact?.byteLength)
     setImageDimensions(null)
     setError(null)
@@ -854,7 +858,7 @@ export function ArtifactPreviewPanel({
         ) : artifactType === 'pdf' && (artifact.url || mediaUrl) ? (
           <Suspense fallback={<p role="status">Loading PDF viewer…</p>}><WorkspacePdfPreview key={artifact.url || mediaUrl} url={artifact.url || mediaUrl} path={filePath} root={sourceWorkspace} byteLength={artifact.byteLength || mediaByteLength} range={artifact.range} /></Suspense>
         ) : (artifactType === 'audio' || artifactType === 'video') && (artifact.url || mediaUrl) ? (
-          <WorkspaceMediaPreview key={artifact.url || mediaUrl} kind={artifactType} url={artifact.url || mediaUrl} path={filePath} root={sourceWorkspace} mimeType={artifact.mimeType} />
+          <WorkspaceMediaPreview key={artifact.url || mediaUrl} kind={artifactType} url={artifact.url || mediaUrl} fallbackUrl={artifact.fallbackUrl || mediaFallbackUrl} path={filePath} root={sourceWorkspace} mimeType={artifact.mimeType} />
         ) : activeTab === 'code' ? (
           <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
             <ChatCodeBlock code={content} language={language} />
