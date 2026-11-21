@@ -217,6 +217,7 @@ pub(crate) async fn send_chat_message(
         input_tokens: None,
         output_tokens: None,
         thought: None,
+        thinking_blocks: None,
     })
 }
 
@@ -434,6 +435,7 @@ pub(crate) async fn stream_chat_message(
         input_tokens: None,
         output_tokens: None,
         thought: None,
+        thinking_blocks: None,
     })
 }
 
