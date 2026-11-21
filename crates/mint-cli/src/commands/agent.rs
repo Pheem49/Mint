@@ -269,56 +269,72 @@ pub(crate) async fn launch_mint_target(target: String, dev: bool) -> Result<()> 
         "web" => {
             let config = load_config()?;
             print_welcome_banner(&config);
-            let project_root = find_mint_root()?;
-            let dist_web_out = project_root.join("out").join("web").join("index-web.html");
-            let dist_web_legacy = project_root
-                .join("out")
-                .join("renderer")
-                .join("index-web.html");
-            let web_cmd = if dev {
-                "dev:web"
-            } else if dist_web_out.exists() || dist_web_legacy.exists() {
-                "preview:web"
-            } else {
-                "dev:web"
-            };
-            let frontend = mint_core::bg_shell::start_web_frontend(&project_root, &config, web_cmd)
-                .map_err(|e| anyhow::anyhow!("Failed to launch web app: {e}"))?;
-            mint_core::bg_shell::watch_web_owner();
-            mint_core::companion::navigation::configure_web("http://localhost:9000/".into());
+            if dev {
+                let project_root = find_mint_root()?;
+                let frontend =
+                    mint_core::bg_shell::start_web_frontend(&project_root, &config, "dev:web")
+                        .map_err(|e| anyhow::anyhow!("Failed to launch web app: {e}"))?;
+                mint_core::bg_shell::watch_web_owner();
+                mint_core::companion::navigation::configure_web("http://localhost:9000/".into());
 
-            println!("\n{MINT}✔ Mint Web is running!{RESET}\n");
-            println!("    {BLUE}Web UI:{RESET}     {MINT}http://localhost:9000{RESET}");
-            if let Some(ip) = mint_core::api_server::get_local_ip() {
-                println!(
-                    "    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}",
-                    ip
-                );
-            }
-            println!("    {BLUE}API Server:{RESET} {MINT}http://localhost:3000{RESET}\n");
-
-            println!("Point your browser to:");
-            println!("{MINT}http://localhost:9000{RESET}\n");
-            println!("{DIM}(API Requests & Error logs will be displayed below){RESET}\n");
-
-            println!("{DIM}Press Ctrl+C to stop{RESET}\n");
-            tokio::select! {
-                _ = wait_for_shutdown_signal() => {
-                    let _ = mint_core::bg_shell::kill_job(&frontend.id);
-                    println!("\n{MINT}✔ Mint Web stopped.{RESET}");
+                println!("\n{MINT}✔ Mint Web is running (dev)!{RESET}\n");
+                println!("    {BLUE}Web UI:{RESET}     {MINT}http://localhost:9000{RESET}");
+                if let Some(ip) = mint_core::api_server::get_local_ip() {
+                    println!("    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}", ip);
                 }
-                result = mint_core::start_api_server(3000) => result?,
-                result = async {
-                    loop {
-                        let job = mint_core::bg_shell::snapshot(&frontend.id)?;
-                        if !matches!(job.status, mint_core::bg_shell::JobStatus::Running | mint_core::bg_shell::JobStatus::Stopping) {
-                            anyhow::bail!("Mint Web frontend stopped ({:?}):\n{}\n{}", job.status, job.stdout, job.stderr);
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                println!("    {BLUE}API Server:{RESET} {MINT}http://localhost:3000{RESET}\n");
+                println!("Point your browser to:");
+                println!("{MINT}http://localhost:9000{RESET}\n");
+                println!("{DIM}(API Requests & Error logs will be displayed below){RESET}\n");
+                println!("{DIM}Press Ctrl+C to stop{RESET}\n");
+
+                tokio::select! {
+                    _ = wait_for_shutdown_signal() => {
+                        let _ = mint_core::bg_shell::kill_job(&frontend.id);
+                        println!("\n{MINT}✔ Mint Web stopped.{RESET}");
                     }
-                    #[allow(unreachable_code)]
-                    Ok::<(), anyhow::Error>(())
-                } => result?,
+                    result = mint_core::start_api_server(3000) => result?,
+                    result = async {
+                        loop {
+                            let job = mint_core::bg_shell::snapshot(&frontend.id)?;
+                            if !matches!(job.status, mint_core::bg_shell::JobStatus::Running | mint_core::bg_shell::JobStatus::Stopping) {
+                                anyhow::bail!("Mint Web frontend stopped ({:?}):\n{}\n{}", job.status, job.stdout, job.stderr);
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
+                        #[allow(unreachable_code)]
+                        Ok::<(), anyhow::Error>(())
+                    } => result?,
+                }
+            } else {
+                let disk_root = find_mint_root()
+                    .ok()
+                    .map(|r| r.join("out").join("web"))
+                    .filter(|p| p.join("index-web.html").is_file() || p.join("index.html").is_file());
+                if !crate::web_server::has_web_assets(disk_root.as_deref()) {
+                    anyhow::bail!("Build the production Web UI first: npm run build:web");
+                }
+                mint_core::companion::navigation::configure_web("http://localhost:9000/".into());
+
+                println!("\n{MINT}✔ Mint Web is running!{RESET}\n");
+                println!("    {BLUE}Web UI:{RESET}     {MINT}http://localhost:9000{RESET}");
+                if let Some(ip) = mint_core::api_server::get_local_ip() {
+                    println!("    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}", ip);
+                }
+                println!("    {BLUE}API Server:{RESET} {MINT}http://localhost:3000{RESET}\n");
+                println!("Point your browser to:");
+                println!("{MINT}http://localhost:9000{RESET}\n");
+                println!("{DIM}(API Requests & Error logs will be displayed below){RESET}\n");
+                println!("{DIM}Press Ctrl+C to stop{RESET}\n");
+
+                let web_addr = std::net::SocketAddr::from(([0, 0, 0, 0], 9000));
+                tokio::select! {
+                    _ = wait_for_shutdown_signal() => {
+                        println!("\n{MINT}✔ Mint Web stopped.{RESET}");
+                    }
+                    result = mint_core::start_api_server(3000) => result?,
+                    result = crate::web_server::start_web_server(web_addr, 3000, disk_root) => result?,
+                }
             }
         }
         _ => {}
