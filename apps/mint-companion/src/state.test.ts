@@ -60,3 +60,28 @@ it('only enables conversation handoff for an online, existing session and suppor
   expect(handoffState(true, true, undefined)).toBe('unsupported')
   expect(handoffState(true, true, 'tui')).toBe('ready')
 })
+
+it('groups general chats separately from workspace projects', async () => {
+  const { groupSessions } = await import('./state')
+  const groups = groupSessions([
+    { chatId: '1', title: 'Code chat', workspace: '/home/user/Mint-CLI' },
+    { chatId: '2', title: 'Casual chat', workspace: null },
+    { chatId: '3', title: 'Another code chat', workspace: '/home/user/Mint-CLI' },
+    { chatId: '4', title: 'Empty ws', workspace: '   ' },
+  ])
+  expect(groups.map(g => g.label)).toEqual(['General Chat', 'Project · Mint-CLI'])
+  expect(groups[0].sessions.map(s => s.chatId)).toEqual(['2', '4'])
+  expect(groups[1].sessions.map(s => s.chatId)).toEqual(['1', '3'])
+})
+
+it('infers facial expression from reply text when set to Auto', async () => {
+  const { inferReplyExpression, modelExpression } = await import('./state')
+  expect(inferReplyExpression('งื้อ ขอบคุณนะคะพี่ภีม! เขินแย่เลย')).toBe(6)
+  expect(inferReplyExpression('โกรธแล้วนะ!')).toBe(7)
+  expect(inferReplyExpression('เหมียว~')).toBe(5)
+  expect(inferReplyExpression('Thank you! I am so glad to help.')).toBe(4)
+  expect(inferReplyExpression('I am a bit confused about that.')).toBe(1)
+  expect(inferReplyExpression('That makes me blush!')).toBe(6)
+  expect(modelExpression(-1, 'completed', 6)).toBe(6)
+  expect(modelExpression(2, 'completed', 6)).toBe(2)
+})

@@ -20,7 +20,7 @@ pub struct CompactWindow {
 
 fn restore(window: &tauri::WebviewWindow, saved: &SavedWindow) -> tauri::Result<()> {
     window.set_size(saved.size)?;
-    window.set_min_size(Some(tauri::LogicalSize::new(340.0, 560.0)))?;
+    window.set_min_size(Some(tauri::LogicalSize::new(260.0, 360.0)))?;
     window.set_decorations(saved.decorated)?;
     window.set_resizable(saved.resizable)?;
     if saved.maximized {
