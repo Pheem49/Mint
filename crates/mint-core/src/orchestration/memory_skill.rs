@@ -99,43 +99,6 @@ pub(crate) fn render_memory_facts(
     (!out.is_empty()).then(|| out.to_string())
 }
 
-/// Combined budget for the recall block, matching [`MAX_FACTS_CHARS`]'s intent.
-const MAX_RECALL_CHARS: usize = 1500;
-
-/// Full-text-searches `chat_id`'s history for turns relevant to `query` and
-/// formats the top few as a labelled block, oldest first. The `CONTEXT_LIMIT`
-/// newest turns are skipped — they're already injected verbatim as "Recent
-/// conversation context". Returns `None` when nothing relevant turns up (or the
-/// query has no searchable token).
-pub(crate) fn render_recalled_messages(
-    memory: &MemoryStore,
-    chat_id: &str,
-    query: &str,
-) -> Option<String> {
-    let hits = memory
-        .recall_interactions(chat_id, query, CONTEXT_LIMIT, 5)
-        .ok()?;
-    if hits.is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    for item in hits.iter().rev() {
-        let block = format!(
-            "User: {}\nAssistant: {}\n\n",
-            truncate_for_context(&item.user_text, MAX_CONTEXT_MESSAGE_CHARS),
-            truncate_for_context(&item.ai_text, MAX_CONTEXT_MESSAGE_CHARS)
-        );
-        if out.chars().count() + block.chars().count() > MAX_RECALL_CHARS {
-            break;
-        }
-        out.push_str(&block);
-    }
-    let out = out.trim_end();
-    (!out.is_empty()).then(|| {
-        format!("Possibly relevant earlier messages (from this conversation's history):\n{out}")
-    })
-}
-
 /// Renders the recent completed conversation history for `chat_id` into a formatted transcript
 /// string, oldest turn first. Returns `None` if there is no prior history.
 pub(crate) fn render_conversation_transcript(
@@ -209,15 +172,10 @@ pub(crate) fn build_conversation_history_messages(
 /// When `include_transcript` is false (e.g. native tool calling with structured
 /// `native_messages`), the raw text transcript is omitted to avoid duplicating
 /// context tokens.
-pub(crate) fn append_memory_context(
-    system_prompt: &mut String,
-    memory: &MemoryStore,
-    chat_id: &str,
-    workspace: Option<&str>,
-    query: Option<&str>,
-    semantic_fact_recall: bool,
-    include_transcript: bool,
-) {
+/// Renders only the compact, static user profile block (`User Name` and `User Preferences & Profile`)
+/// suitable for placing in the static system prompt without breaking provider KV/prompt caches
+/// or leaking topic-specific facts across chat sessions.
+pub(crate) fn render_static_profile_context(memory: &MemoryStore) -> Option<String> {
     let mut profile_instructions = String::new();
     if let Ok(Some(name)) = memory.get_profile("name")
         && !name.trim().is_empty()
@@ -232,12 +190,21 @@ pub(crate) fn append_memory_context(
             preferences.trim()
         ));
     }
-    if !profile_instructions.is_empty() {
-        *system_prompt = format!(
-            "{}\n\nUser Profile Information:\n{}",
-            system_prompt.trim(),
-            profile_instructions.trim()
-        );
+    let trimmed = profile_instructions.trim();
+    (!trimmed.is_empty()).then(|| format!("User Profile Information:\n{trimmed}"))
+}
+
+pub(crate) fn append_memory_context(
+    system_prompt: &mut String,
+    memory: &MemoryStore,
+    chat_id: &str,
+    workspace: Option<&str>,
+    query: Option<&str>,
+    semantic_fact_recall: bool,
+    include_transcript: bool,
+) {
+    if let Some(profile_block) = render_static_profile_context(memory) {
+        *system_prompt = format!("{}\n\n{}", system_prompt.trim(), profile_block);
     }
 
     if let Some(facts) = render_memory_facts(
@@ -266,6 +233,50 @@ pub(crate) fn append_memory_context(
     }
 }
 
+/// Returns true if `user_text` looks like it might contain a user name introduction
+/// or profile/preference update worth running `auto_extract_and_update_memory` on.
+/// Skips trivial greetings and small talk (`"hi"`, `"ok"`, `"what you name"`) so a
+/// background LLM call isn't fired on every single conversational turn.
+pub(super) fn looks_profile_worthy(user_text: &str) -> bool {
+    let trimmed = user_text.trim();
+    if trimmed.chars().count() < 10 {
+        return false;
+    }
+    if looks_fact_worthy(trimmed) {
+        return true;
+    }
+    let lowered = trimmed.to_lowercase();
+    const PROFILE_MARKERS: &[&str] = &[
+        "my name",
+        "i am ",
+        "i'm ",
+        "call me",
+        "prefer",
+        "language",
+        "style",
+        "tone",
+        "hobby",
+        "hobbies",
+        "ชื่อ",
+        "เรียกฉัน",
+        "เรียกผม",
+        "เรียกพี่",
+        "แทนตัวเอง",
+        "ชอบ",
+        "ไม่ชอบ",
+        "ภาษา",
+        "สไตล์",
+    ];
+    PROFILE_MARKERS.iter().any(|m| lowered.contains(m))
+}
+
+pub(super) fn should_run_background_profile_extraction(
+    config: &MintConfig,
+    user_text: &str,
+) -> bool {
+    !config.is_small_local_model() && looks_profile_worthy(user_text)
+}
+
 pub fn spawn_auto_memory_update(
     config: MintConfig,
     user_text: String,
@@ -273,8 +284,18 @@ pub fn spawn_auto_memory_update(
     workspace: Option<String>,
     chat_id: String,
 ) {
+    if config.is_small_local_model() {
+        return;
+    }
+    let run_profile = should_run_background_profile_extraction(&config, &user_text);
+    let run_facts = config.auto_fact_extraction && looks_fact_worthy(&user_text);
+    if !run_profile && !run_facts {
+        return;
+    }
     tokio::spawn(async move {
-        if let Err(e) = auto_extract_and_update_memory(&config, &user_text, &ai_text).await {
+        if run_profile
+            && let Err(e) = auto_extract_and_update_memory(&config, &user_text, &ai_text).await
+        {
             eprintln!("Auto memory update failed: {:?}", e);
         }
         // Second, independent background pass: pull any durable fact/preference/
@@ -283,7 +304,7 @@ pub fn spawn_auto_memory_update(
         // config toggle and a cheap keyword pre-filter so it doesn't add an LLM
         // call to every single turn — only ones that look like they carry
         // something worth remembering. See `looks_fact_worthy`.
-        if !config.auto_fact_extraction || !looks_fact_worthy(&user_text) {
+        if !run_facts {
             return;
         }
         if let Err(e) = auto_extract_facts(
@@ -619,6 +640,7 @@ Example response:
         messages: None,
         tools: None,
         temperature: config.temperature,
+        max_tokens: Some(512),
         ..Default::default()
     };
 
@@ -979,6 +1001,7 @@ Emit at most {MAX_FACT_OPS_PER_TURN} ops."#
         messages: None,
         tools: None,
         temperature: config.temperature,
+        max_tokens: Some(512),
         ..Default::default()
     };
 
@@ -1098,6 +1121,36 @@ mod fact_extraction_tests {
         assert!(!looks_fact_worthy("fix this failing test for me"));
         assert!(!looks_fact_worthy("run the build"));
         assert!(!looks_fact_worthy("prefer")); // too short even with a marker
+    }
+
+    #[test]
+    fn looks_profile_worthy_skips_small_talk_and_small_local_models() {
+        assert!(!looks_profile_worthy("hi"));
+        assert!(!looks_profile_worthy("what you name"));
+        assert!(!looks_profile_worthy("สวัสดีครับ"));
+        assert!(!looks_profile_worthy("ok thanks"));
+        assert!(looks_profile_worthy("My name is Pheem"));
+        assert!(looks_profile_worthy("ฉันชื่อภีมนะ ชอบเขียน TypeScript"));
+        assert!(looks_profile_worthy(
+            "I prefer concise explanations in Thai"
+        ));
+
+        let mut small_cfg = MintConfig::default();
+        small_cfg.ai_provider = "ollama".into();
+        small_cfg.ollama_model = "luna:270m".into();
+        assert!(!should_run_background_profile_extraction(
+            &small_cfg,
+            "My name is Pheem and I prefer TypeScript"
+        ));
+
+        let mut large_cfg = MintConfig::default();
+        large_cfg.ai_provider = "gemini".into();
+        large_cfg.gemini_model = "gemini-2.5-flash".into();
+        assert!(should_run_background_profile_extraction(
+            &large_cfg,
+            "My name is Pheem and I prefer TypeScript"
+        ));
+        assert!(!should_run_background_profile_extraction(&large_cfg, "hi"));
     }
 
     #[test]

@@ -19,6 +19,10 @@ use custom::*;
 pub(crate) use gemini::gemini_sanitize_schema;
 use gemini::*;
 use ollama::*;
+pub use ollama::{
+    OllamaModelMetadata, inspect_ollama_modelfile, inspect_ollama_modelfile_in,
+    parse_parameter_size_millions,
+};
 use openai::*;
 
 /// Provider-neutral pieces produced while a model response is still arriving.
@@ -260,6 +264,9 @@ pub struct ChatRequest {
     /// Optional per-request thinking effort override ("low", "medium", "high", "extra_high").
     #[serde(default)]
     pub thinking_effort: Option<String>,
+    /// Optional per-request maximum output tokens (`max_tokens` / `num_predict`).
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

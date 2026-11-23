@@ -697,6 +697,24 @@ impl MintConfig {
         }
     }
 
+    /// Returns true if the active model is a local model (`ollama` or `local_openai`)
+    /// with fewer than 1.5B parameters (`< 1500` million, e.g. `270m`, `360m`, `0.5b`, `0.6b`, `1b`).
+    pub fn is_small_local_model(&self) -> bool {
+        match self.ai_provider.as_str() {
+            "ollama" => crate::chat::inspect_ollama_modelfile(&self.ollama_model).is_small_model(),
+            "local_openai" => crate::chat::parse_parameter_size_millions(&self.local_model_name)
+                .is_some_and(|m| m > 0 && m < 1500),
+            _ => false,
+        }
+    }
+
+    /// Returns true if the active provider is `"ollama"` and the active Ollama model defines
+    /// a custom `SYSTEM` layer in its `Modelfile`.
+    pub fn active_ollama_has_custom_system(&self) -> bool {
+        self.ai_provider == "ollama"
+            && crate::chat::inspect_ollama_modelfile(&self.ollama_model).has_custom_system
+    }
+
     /// Returns whether the active model supports the `temperature` parameter.
     ///
     /// OpenAI reasoning models (`o1`, `o3`, etc.) reject explicit `temperature`

@@ -1313,30 +1313,10 @@ async fn multi_turn_conversation_continuity_propagates_into_native_messages_and_
 
     // System prompt in native mode must NOT contain duplicate text transcript
     let config = MintConfig::default();
-    let root = std::path::PathBuf::from("/tmp");
-    let system_prompt = construct_system_prompt(
-        &config,
-        &store,
-        chat_id,
-        &root,
-        current_task,
-        false,
-        true,
-        None,
-        None,
-    );
+    let system_prompt = construct_system_prompt(&config, &store, chat_id, false, true, None, None);
     assert!(!system_prompt.contains("Recent conversation context:"));
-    let system_prompt_other_query = construct_system_prompt(
-        &config,
-        &store,
-        chat_id,
-        &root,
-        "completely different follow-up query",
-        false,
-        true,
-        None,
-        None,
-    );
+    let system_prompt_other_query =
+        construct_system_prompt(&config, &store, chat_id, false, true, None, None);
     assert_eq!(system_prompt, system_prompt_other_query);
 
     // Verify compaction boundary preserves all 4 historical turns + initial task

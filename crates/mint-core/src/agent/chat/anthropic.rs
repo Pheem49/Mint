@@ -71,6 +71,7 @@ pub(super) fn anthropic_chat_payload(
     let is_thinking_supported = MintConfig::has_native_thinking_api("anthropic", model);
     let use_thinking = thinking_enabled && is_thinking_supported;
 
+    let base_max = request.max_tokens.unwrap_or(8192);
     let (budget, max_tokens, temp) = if use_thinking {
         let b = match thinking_effort.as_str() {
             "low" => 1024,
@@ -79,9 +80,9 @@ pub(super) fn anthropic_chat_payload(
             "extra_high" => 32768,
             _ => 4096,
         };
-        (Some(b), b + 8192, 1.0)
+        (Some(b), b + base_max, 1.0)
     } else {
-        (None, 8192, effective_temperature(config, request))
+        (None, base_max, effective_temperature(config, request))
     };
 
     let mut payload = if let Some(messages) = &request.messages {

@@ -1568,10 +1568,6 @@ async fn run_web_agent_loop(
     })
 }
 
-fn default_chat_system_instruction() -> String {
-    crate::prompts::chat::default_chat_system_instruction()
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApiAction {

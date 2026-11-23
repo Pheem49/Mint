@@ -480,6 +480,72 @@ impl MemoryStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Searches past completed interactions across ALL chat sessions (BM25 FTS5 ranked,
+    /// falling back to Unicode-aware case-insensitive substring matching for Thai/CJK
+    /// or punctuation-heavy queries).
+    pub fn recall_interactions_global(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<InteractionMemory>, MemoryError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let connection = self.connection()?;
+        let mut results = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+
+        if let Some(match_query) = fts_match_query(trimmed)
+            && let Ok(mut statement) = connection.prepare(
+                "SELECT m.id, m.chat_id, m.user_text, m.ai_text, m.provider, m.model,
+                        m.fallback_provider, m.created_at, m.agent_activity_json, m.status
+                 FROM interaction_fts
+                 JOIN interaction_memories m ON m.id = interaction_fts.rowid
+                 WHERE interaction_fts MATCH ?1
+                   AND m.status = 'completed'
+                 ORDER BY bm25(interaction_fts)
+                 LIMIT ?2",
+            )
+            && let Ok(rows) =
+                statement.query_map(params![match_query, limit as i64], interaction_row)
+        {
+            for item in rows.flatten() {
+                if seen_ids.insert(item.id) {
+                    results.push(item);
+                }
+            }
+        }
+
+        if results.len() < limit {
+            let query_lower = trimmed.to_lowercase();
+            let mut stmt = connection.prepare(
+                "SELECT id, chat_id, user_text, ai_text, provider, model,
+                        fallback_provider, created_at, agent_activity_json, status
+                 FROM interaction_memories
+                 WHERE status = 'completed'
+                 ORDER BY id DESC
+                 LIMIT 200",
+            )?;
+            let rows = stmt.query_map([], interaction_row)?;
+            for item in rows.flatten() {
+                if results.len() >= limit {
+                    break;
+                }
+                if seen_ids.contains(&item.id) {
+                    continue;
+                }
+                if item.user_text.to_lowercase().contains(&query_lower)
+                    || item.ai_text.to_lowercase().contains(&query_lower)
+                {
+                    seen_ids.insert(item.id);
+                    results.push(item);
+                }
+            }
+        }
+
+        Ok(results)
+    }
 
     pub fn set_interaction_agent_activity_json(
         &self,
@@ -534,8 +600,6 @@ impl MemoryStore {
             params![chat_id, from_id],
         )?)
     }
-
-
 }
 
 pub fn normalize_sqlite_utc_timestamp(raw: &str) -> String {
@@ -562,7 +626,9 @@ pub fn normalize_sqlite_utc_timestamp(raw: &str) -> String {
     trimmed.to_string()
 }
 
-pub(super) fn interaction_row(row: &rusqlite::Row<'_>) -> Result<InteractionMemory, rusqlite::Error> {
+pub(super) fn interaction_row(
+    row: &rusqlite::Row<'_>,
+) -> Result<InteractionMemory, rusqlite::Error> {
     let agent_activity = row
         .get::<_, Option<String>>(8)?
         .and_then(|raw| serde_json::from_str(&raw).ok());
@@ -580,5 +646,3 @@ pub(super) fn interaction_row(row: &rusqlite::Row<'_>) -> Result<InteractionMemo
         agent_activity,
     })
 }
-
-

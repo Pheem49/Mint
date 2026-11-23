@@ -355,7 +355,7 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "memory_recall",
-            "Search past interactions/memory before asking the user to repeat context.",
+            "Search long-term remembered facts, user preferences, and past conversations (across this chat and previous sessions) on demand.",
             schema(json!({ "query": { "type": "string" } }), &["query"]),
         ),
         tool(

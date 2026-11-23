@@ -77,6 +77,11 @@ pub(crate) async fn send_chat_message(
     if request.message.starts_with("/chat ") {
         let mut clean_request = request.clone();
         clean_request.message = request.message.strip_prefix("/chat ").unwrap().to_owned();
+        clean_request.system_instruction =
+            mint_core::prompts::chat::resolve_plain_chat_system_instruction(
+                &config,
+                &clean_request.system_instruction,
+            );
         let config_clone = config.clone();
         let chat_id_str = request.chat_id.clone().unwrap_or_default();
 
@@ -252,6 +257,11 @@ pub(crate) async fn stream_chat_message(
     if request.message.starts_with("/chat ") {
         let mut clean_request = request.clone();
         clean_request.message = request.message.strip_prefix("/chat ").unwrap().to_owned();
+        clean_request.system_instruction =
+            mint_core::prompts::chat::resolve_plain_chat_system_instruction(
+                &config,
+                &clean_request.system_instruction,
+            );
         let config_clone = config.clone();
         let on_event_progress = on_event.clone();
         let on_event_clone = on_event.clone();

@@ -248,6 +248,9 @@ pub(super) fn gemini_chat_payload(
     } else {
         json!({ "temperature": temp })
     };
+    if let Some(max_tok) = request.max_tokens {
+        gen_cfg["maxOutputTokens"] = json!(max_tok);
+    }
     gemini_apply_thinking_config(&mut gen_cfg, config, request, &config.gemini_model);
     payload["generationConfig"] = gen_cfg;
     Ok(payload)

@@ -1536,7 +1536,9 @@ fn parses_anthropic_reply_captures_thinking_signature_and_redacted_thinking() {
         Some("Let me inspect the main module first.")
     );
     assert_eq!(reply.text, "I will read src/main.rs.");
-    let blocks = reply.thinking_blocks.expect("should capture thinking_blocks");
+    let blocks = reply
+        .thinking_blocks
+        .expect("should capture thinking_blocks");
     assert_eq!(
         blocks,
         vec![
@@ -1634,7 +1636,9 @@ fn anthropic_stream_accumulator_captures_thinking_delta_and_signature_delta() {
     let reply = acc.finish("claude-sonnet-4-5".into()).unwrap();
     assert_eq!(streamed_reasoning, "Analyzing edge cases...");
     assert_eq!(reply.thought.as_deref(), Some("Analyzing edge cases..."));
-    let blocks = reply.thinking_blocks.expect("should capture streamed thinking_blocks");
+    let blocks = reply
+        .thinking_blocks
+        .expect("should capture streamed thinking_blocks");
     assert_eq!(
         blocks,
         vec![
@@ -1725,4 +1729,91 @@ fn anthropic_payload_replays_signed_thinking_blocks_before_tool_use_and_filters_
             .unwrap()
             .contains("Signed thinking block")
     );
+}
+
+#[test]
+fn ollama_payload_omits_empty_system_message_and_respects_modelfile_metadata_and_max_tokens() {
+    let dir = std::env::temp_dir().join(format!(
+        "mint-ollama-test-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let manifest_dir = dir.join("manifests/registry.ollama.ai/library/custom-luna");
+    let blobs_dir = dir.join("blobs");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    std::fs::create_dir_all(&blobs_dir).unwrap();
+
+    let cfg_digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    let sys_digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    let prm_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
+
+    std::fs::write(
+        blobs_dir.join(cfg_digest.replace(':', "-")),
+        r#"{"model_format":"gguf","model_family":"gemma3","model_type":"268.10M"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        blobs_dir.join(sys_digest.replace(':', "-")),
+        "You are Luna, a friendly female conversational companion.",
+    )
+    .unwrap();
+    std::fs::write(
+        blobs_dir.join(prm_digest.replace(':', "-")),
+        r#"{"num_ctx":1024,"temperature":0.5,"top_k":20,"top_p":0.8}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        manifest_dir.join("270m"),
+        serde_json::to_string(&json!({
+            "schemaVersion": 2,
+            "config": { "digest": cfg_digest },
+            "layers": [
+                { "mediaType": "application/vnd.ollama.image.system", "digest": sys_digest },
+                { "mediaType": "application/vnd.ollama.image.params", "digest": prm_digest }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let meta = inspect_ollama_modelfile_in(&dir, "custom-luna:270m");
+    assert!(meta.has_custom_system);
+    assert_eq!(meta.modelfile_num_ctx, Some(1024));
+    assert_eq!(meta.modelfile_temperature, Some(0.5));
+    assert_eq!(meta.parameter_size_millions, Some(268));
+
+    // When system_instruction is empty, non-native payload must NOT emit { "role": "system", "content": "" }
+    let mut cfg = MintConfig::default();
+    cfg.ai_provider = "ollama".into();
+    cfg.ollama_model = "custom-luna:270m".into();
+    cfg.thinking_enabled = false;
+
+    let mut req = ChatRequest::default();
+    req.message = "what you name".into();
+    req.system_instruction = String::new();
+
+    let payload = ollama_stream_payload_with_meta(&cfg, &req, "custom-luna:270m", &meta).unwrap();
+    let msgs = payload["messages"].as_array().unwrap();
+    assert_eq!(
+        msgs.len(),
+        1,
+        "must omit empty system message so Modelfile SYSTEM survives: {msgs:?}"
+    );
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs[0]["content"], "what you name");
+    assert_eq!(payload["options"]["num_ctx"], json!(1024));
+    assert_eq!(payload["options"]["temperature"], json!(0.5));
+    assert!(
+        payload["options"]["num_predict"].as_u64().unwrap() <= 1024,
+        "small model num_predict must be bounded: {:?}",
+        payload["options"]
+    );
+
+    // Explicit request.max_tokens overrides num_predict
+    req.max_tokens = Some(256);
+    let payload_max =
+        ollama_stream_payload_with_meta(&cfg, &req, "custom-luna:270m", &meta).unwrap();
+    assert_eq!(payload_max["options"]["num_predict"], json!(256));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

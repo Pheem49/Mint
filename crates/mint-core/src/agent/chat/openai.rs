@@ -351,7 +351,9 @@ pub(super) fn openai_chat_payload(
             }),
         ]
     };
-    let max_tokens = {
+    let max_tokens = if let Some(explicit) = request.max_tokens {
+        explicit
+    } else {
         let is_groq = config
             .resolve_custom_provider(&config.ai_provider)
             .map(|cp| cp.base_url.contains("groq.com"))
@@ -374,7 +376,11 @@ pub(super) fn openai_chat_payload(
     if provider == "local_openai" {
         payload["cache_prompt"] = json!(true);
     } else if provider == "openai"
-        && let Some(chat_id) = request.chat_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && let Some(chat_id) = request
+            .chat_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
         payload["prompt_cache_key"] = json!(format!("mint:{chat_id}"));
     }

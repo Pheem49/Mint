@@ -155,9 +155,11 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                             chat_req.message.strip_prefix("/chat ").map(str::to_owned)
                         {
                             chat_req.message = clean_message;
-                            if chat_req.system_instruction.trim().is_empty() {
-                                chat_req.system_instruction = default_chat_system_instruction();
-                            }
+                            chat_req.system_instruction =
+                                crate::prompts::chat::resolve_plain_chat_system_instruction(
+                                    &config,
+                                    &chat_req.system_instruction,
+                                );
                             orchestrate_chat_with_fallback(&config, &chat_req)
                                 .await
                                 .map(|(response, _)| response)
@@ -273,9 +275,11 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                     chat_req.message.strip_prefix("/chat ").map(str::to_owned)
                 {
                     chat_req.message = clean_message;
-                    if chat_req.system_instruction.trim().is_empty() {
-                        chat_req.system_instruction = default_chat_system_instruction();
-                    }
+                    chat_req.system_instruction =
+                        crate::prompts::chat::resolve_plain_chat_system_instruction(
+                            &config,
+                            &chat_req.system_instruction,
+                        );
                     true
                 } else {
                     false
