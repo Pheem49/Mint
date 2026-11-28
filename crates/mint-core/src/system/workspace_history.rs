@@ -413,6 +413,10 @@ pub fn undo(root: &Path, expected_id: Option<&str>) -> Result<Option<HistoryEntr
             if !backup_path.exists() {
                 return Err("Undo backup is missing".into());
             }
+            #[cfg_attr(
+                not(any(target_os = "linux", target_os = "windows")),
+                allow(unused_mut)
+            )]
             let mut restored = false;
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             if let Some(trash_id) = &entry.trash_id {
