@@ -401,7 +401,10 @@ mod tests {
         assert!(err.contains("conflict") || err.contains("Merge"));
         // Worktree preserved and main repo is not stuck in MERGE_HEAD
         assert!(wt.worktree_path.exists());
-        assert_eq!(fs::read_to_string(root.join("README.md")).unwrap(), "main edit\n");
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "main edit\n"
+        );
 
         remove_worktree(&root, &wt.worktree_path, &wt.branch_name).unwrap();
         assert!(!wt.worktree_path.exists());

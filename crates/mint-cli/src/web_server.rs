@@ -189,7 +189,10 @@ mod tests {
 
     #[test]
     fn sanitize_rejects_parent_traversal() {
-        assert_eq!(sanitize_rel_path("/assets/app.js"), Some("assets/app.js".to_string()));
+        assert_eq!(
+            sanitize_rel_path("/assets/app.js"),
+            Some("assets/app.js".to_string())
+        );
         assert_eq!(sanitize_rel_path("/"), Some(String::new()));
         assert_eq!(sanitize_rel_path("/../etc/passwd"), None);
     }

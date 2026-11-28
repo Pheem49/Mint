@@ -449,7 +449,6 @@ fn drop_column_if_exists(
     Ok(())
 }
 
-
 pub(super) fn ensure_builtin_chat_sessions(connection: &Connection) -> Result<(), rusqlite::Error> {
     connection.execute(
         "INSERT OR IGNORE INTO chat_sessions (id, title, kind)
@@ -470,7 +469,10 @@ pub(super) fn ensure_builtin_chat_sessions(connection: &Connection) -> Result<()
     Ok(())
 }
 
-pub(super) fn ensure_chat_session_row(connection: &Connection, chat_id: &str) -> Result<(), rusqlite::Error> {
+pub(super) fn ensure_chat_session_row(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<(), rusqlite::Error> {
     let (title, kind) = if chat_id == CHAT_CLI_ID {
         ("Chat CLI", "cli")
     } else if is_cli_chat_id(chat_id) {
@@ -485,4 +487,3 @@ pub(super) fn ensure_chat_session_row(connection: &Connection, chat_id: &str) ->
     )?;
     Ok(())
 }
-

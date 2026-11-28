@@ -157,7 +157,6 @@ impl MemoryStore {
         Self { path: path.into() }
     }
 
-
     pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -216,5 +215,3 @@ pub fn memory_path() -> Result<PathBuf, MemoryError> {
         .map(|directory| directory.join("mint-knowledge.sqlite"))
         .ok_or(MemoryError::ConfigDirectoryUnavailable)
 }
-
-

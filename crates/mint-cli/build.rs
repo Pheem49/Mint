@@ -36,7 +36,11 @@ fn main() {
         collect_files(web_dir, web_dir, &mut assets);
     }
 
-    writeln!(file, "pub fn get_embedded_web_asset(path: &str) -> Option<&'static [u8]> {{").unwrap();
+    writeln!(
+        file,
+        "pub fn get_embedded_web_asset(path: &str) -> Option<&'static [u8]> {{"
+    )
+    .unwrap();
     if assets.is_empty() {
         writeln!(file, "    let _ = path;").unwrap();
         writeln!(file, "    None").unwrap();

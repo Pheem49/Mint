@@ -15,13 +15,14 @@ use serde_json::{Value, json};
 
 use crate::{MintConfig, load_config};
 
-use super::{calls, catalog};
 use super::calls::{PROGRESS_SUBSCRIBERS, call_mcp_tool_async};
-use super::config_store::mcp_tool_allowed;
 use super::config_store::configured_mcp_servers;
+use super::config_store::mcp_tool_allowed;
 use super::{
-    MCP_ASYNC_RUNTIME, MCP_OAUTH_TIMEOUT, MCP_TIMEOUT, MAX_BUFFERED_NOTIFICATIONS, McpError, McpServer, block_on_mcp,
+    MAX_BUFFERED_NOTIFICATIONS, MCP_ASYNC_RUNTIME, MCP_OAUTH_TIMEOUT, MCP_TIMEOUT, McpError,
+    McpServer, block_on_mcp,
 };
+use super::{calls, catalog};
 
 /// Live MCP server sessions, keyed by server name. Held as `Arc<Mutex<_>>` per
 /// session (rather than one lock guarding the whole map for a call's full
@@ -1126,5 +1127,3 @@ pub(super) fn with_session<T>(
     let mut guard = session.lock().unwrap();
     f(&mut guard)
 }
-
-

@@ -22,13 +22,8 @@ pub(super) struct StreamToolCall {
 }
 
 pub(super) enum StreamThinkingEntry {
-    Thinking {
-        thinking: String,
-        signature: String,
-    },
-    RedactedThinking {
-        data: String,
-    },
+    Thinking { thinking: String, signature: String },
+    RedactedThinking { data: String },
 }
 
 #[derive(Default)]
@@ -504,7 +499,11 @@ impl StreamReplyAccumulator {
             })
             .collect();
         let thinking_blocks = (!thinking_blocks.is_empty()).then_some(thinking_blocks);
-        if clean_text.is_empty() && calls.is_empty() && thought.is_none() && thinking_blocks.is_none() {
+        if clean_text.is_empty()
+            && calls.is_empty()
+            && thought.is_none()
+            && thinking_blocks.is_none()
+        {
             return Err(ChatError::MissingResponseText);
         }
         Ok(ProviderReply {

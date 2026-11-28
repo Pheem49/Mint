@@ -289,7 +289,6 @@ impl MemoryStore {
             params![identifier],
         )?)
     }
-
 }
 
 fn learned_skill_row(row: &rusqlite::Row<'_>) -> Result<LearnedSkill, rusqlite::Error> {
@@ -364,5 +363,3 @@ fn fact_with_embedding_row(row: &rusqlite::Row<'_>) -> Result<(Fact, Vec<f32>), 
         .unwrap_or_else(|| backend.embed(&fact.body));
     Ok((fact, vector))
 }
-
-

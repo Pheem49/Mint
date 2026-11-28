@@ -171,11 +171,11 @@ pub use mic_transcribe::{
 pub use orchestration::{
     ActivePlan, AgentApproval, AgentProgress, AgentResult, ApprovalOutcome, AskUserOption,
     ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError, PlanTaskItem,
-    cancel_worktree_task, discard_worktree_task, get_worktree_task_diff, list_worktree_tasks,
-    merge_worktree_task, start_worktree_task,
-    RunTelemetrySummary, ToolExecutionRecord, compact_agent_progress, is_dummy_value,
-    orchestrate_agent_loop, orchestrate_chat, orchestrate_chat_events_with_fallback,
-    orchestrate_chat_stream, orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback,
+    RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task, compact_agent_progress,
+    discard_worktree_task, get_worktree_task_diff, is_dummy_value, list_worktree_tasks,
+    merge_worktree_task, orchestrate_agent_loop, orchestrate_chat,
+    orchestrate_chat_events_with_fallback, orchestrate_chat_stream,
+    orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback, start_worktree_task,
     with_turn_start_listener,
 };
 pub use pictures::{

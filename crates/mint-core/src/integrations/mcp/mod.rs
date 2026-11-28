@@ -1,12 +1,12 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
+    process::ChildStdin,
     sync::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    process::ChildStdin,
     time::Duration,
 };
 
@@ -22,9 +22,9 @@ use session::{McpSessionBackend, get_or_start_session};
 mod calls;
 #[path = "../mcp_catalog.rs"]
 pub mod catalog;
+mod config_store;
 #[path = "../mcp_device.rs"]
 pub mod device;
-mod config_store;
 mod registry;
 mod session;
 #[cfg(test)]
@@ -41,16 +41,16 @@ pub use config_store::{
     upsert_server_in,
 };
 pub use registry::{
-    McpRegistryArgInput, McpRegistryEntry, McpRegistryEnvVar, expand_registry_entry,
-    mcp_registry, mcp_registry_entry,
+    McpRegistryArgInput, McpRegistryEntry, McpRegistryEnvVar, expand_registry_entry, mcp_registry,
+    mcp_registry_entry,
 };
+pub(crate) use session::SessionBinding;
 pub use session::{
     call_configured_mcp_tool, call_mcp_tool, close_all_mcp_sessions, close_mcp_session,
     drain_mcp_notifications, get_server_prompt, list_server_prompts, list_server_resources,
     list_server_tools, mcp_server_tool_names, read_server_resource, reauth_mcp_server,
     test_remote_mcp_connection,
 };
-pub(crate) use session::SessionBinding;
 
 const MCP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -178,5 +178,3 @@ pub enum McpError {
     #[error("MCP preflight failed; no tool was executed: {0}")]
     Preflight(String),
 }
-
-

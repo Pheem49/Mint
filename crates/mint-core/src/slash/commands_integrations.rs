@@ -36,7 +36,6 @@ pub(super) fn cmd_browser(rest: &str, config: &mut MintConfig) -> SlashResponse 
     }
 }
 
-
 pub(super) fn cmd_memory(rest: &str) -> SlashResponse {
     let store = match crate::MemoryStore::open_default() {
         Ok(s) => s,
@@ -140,7 +139,6 @@ pub(super) fn cmd_remember(rest: &str, workspace: &Path) -> SlashResponse {
         Err(e) => error(e),
     }
 }
-
 
 pub(super) fn cmd_cron(rest: &str, workspace: &Path) -> SlashResponse {
     let store = match crate::CronStore::open_default() {

@@ -181,10 +181,7 @@ fn pre_prune_compaction_slice_with_trailing(
     let mut step_idx = 0usize;
     let mut edits_by_step: Vec<(usize, Vec<String>)> = Vec::new();
 
-    for chunk in compacted_slice
-        .chunks(2)
-        .chain(trailing_slice.chunks(2))
-    {
+    for chunk in compacted_slice.chunks(2).chain(trailing_slice.chunks(2)) {
         step_idx += 1;
         let Some(assistant_msg) = chunk.first() else {
             continue;

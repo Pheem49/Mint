@@ -128,7 +128,9 @@ pub async fn run() -> Result<()> {
     print_welcome_banner(&config);
 
     let web_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9000);
-    let mut web = tokio::spawn(crate::web_server::start_web_server(web_addr, 3000, disk_root));
+    let mut web = tokio::spawn(crate::web_server::start_web_server(
+        web_addr, 3000, disk_root,
+    ));
     if let Err(error) = wait_for_port(9000).await {
         web.abort();
         return Err(error);

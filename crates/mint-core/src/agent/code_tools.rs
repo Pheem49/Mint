@@ -534,7 +534,9 @@ fn split_file_line_spans(content: &str) -> Vec<FileLineSpan<'_>> {
 }
 
 fn split_patch_lines(text: &str) -> (Vec<&str>, bool) {
-    let stripped = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n'));
+    let stripped = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'));
     let has_trailing_newline = stripped.is_some();
     let body = stripped.unwrap_or(text);
     if body.is_empty() {
@@ -709,7 +711,11 @@ fn apply_patch_hunk(
     }
 
     let (new_lines, new_has_trailing_nl) = split_patch_lines(&hunk.new_text);
-    let line_sep = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let line_sep = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let window_len = old_lines.len();
 
     // Tier 2: Line-trimmed & CRLF-normalized match (exact leading whitespace preserved)
@@ -1466,7 +1472,8 @@ mod tests {
             PathBuf::from("service.rs"),
             &[CodePatchHunk {
                 old_text: "  if self.ready {\n      self.execute();\n  }".into(),
-                new_text: "  if self.ready {\n      self.prepare();\n      self.execute();\n  }".into(),
+                new_text: "  if self.ready {\n      self.prepare();\n      self.execute();\n  }"
+                    .into(),
                 replace_all: false,
             }],
             &config_for(&root),

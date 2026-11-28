@@ -93,7 +93,6 @@ pub(super) fn format_plan_meta(path: &Path) -> String {
         .to_string()
 }
 
-
 pub(super) fn handle_branch_slash(
     session: &mut InteractiveSession,
     ui: &mut dyn CommandUi,
@@ -225,4 +224,3 @@ pub(super) fn handle_branch_slash(
 }
 
 // ── /mcp interactive handling ────────────────────────────────────────────────
-

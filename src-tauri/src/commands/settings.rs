@@ -59,9 +59,7 @@ pub(crate) async fn discover_environment() -> Result<mint_core::EnvironmentDisco
 }
 
 #[tauri::command]
-pub(crate) async fn test_bridge_connection(
-    channel: String,
-) -> Result<serde_json::Value, String> {
+pub(crate) async fn test_bridge_connection(channel: String) -> Result<serde_json::Value, String> {
     let config = load_config().map_err(|error| error.to_string())?;
     match mint_core::integrations::remote_session::test_bridge_connection(&channel, &config).await {
         Ok(detail) => Ok(serde_json::json!({ "ok": true, "detail": detail })),

@@ -240,8 +240,8 @@ async fn telegram_loop() -> Result<(), String> {
                 let prompt_client = client_task.clone();
                 let prompt_token = token_task.clone();
                 let prompt_key = session_key.clone();
-                let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> =
-                    std::sync::Arc::new(move |prompt_text: String| {
+                let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(
+                    move |prompt_text: String| {
                         let c = prompt_client.clone();
                         let t = prompt_token.clone();
                         let k = prompt_key.clone();
@@ -263,7 +263,8 @@ async fn telegram_loop() -> Result<(), String> {
                                 .send()
                                 .await;
                         });
-                    });
+                    },
+                );
 
                 let (answer, has_changes) = answer_channel_with_remote(
                     &text_task,
@@ -282,7 +283,9 @@ async fn telegram_loop() -> Result<(), String> {
                     });
                 }
                 let _ = client_task
-                    .post(format!("https://api.telegram.org/bot{token_task}/sendMessage"))
+                    .post(format!(
+                        "https://api.telegram.org/bot{token_task}/sendMessage"
+                    ))
                     .json(&body)
                     .send()
                     .await;
@@ -455,8 +458,8 @@ async fn slack_loop() -> Result<(), String> {
             let prompt_token = bot_token_task.clone();
             let prompt_channel = channel_task.clone();
             let prompt_key = session_key.clone();
-            let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> =
-                std::sync::Arc::new(move |prompt_text: String| {
+            let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(
+                move |prompt_text: String| {
                     let t = prompt_token.clone();
                     let ch = prompt_channel.clone();
                     let k = prompt_key.clone();
@@ -480,7 +483,8 @@ async fn slack_loop() -> Result<(), String> {
                             .send()
                             .await;
                     });
-                });
+                },
+            );
             let (reply, has_changes) = answer_channel_with_remote(
                 &text_task,
                 "Reply concisely for a Slack chat.",

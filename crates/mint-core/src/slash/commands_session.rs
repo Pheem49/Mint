@@ -246,7 +246,11 @@ pub(super) fn cmd_bool_toggle(
     }
 }
 
-pub(super) fn cmd_workspace_history(req: &SlashRequest, undo: bool, config: &MintConfig) -> SlashResponse {
+pub(super) fn cmd_workspace_history(
+    req: &SlashRequest,
+    undo: bool,
+    config: &MintConfig,
+) -> SlashResponse {
     let capability = if undo {
         crate::Capability::Write
     } else {
@@ -330,7 +334,6 @@ pub(super) fn cmd_rewind(req: &SlashRequest, rest: &str) -> SlashResponse {
     }
 }
 
-
 pub(super) fn cmd_cd(rest: &str) -> SlashResponse {
     if rest.is_empty() {
         return error("Usage: /cd <path>");
@@ -380,5 +383,3 @@ pub(super) fn cmd_stats(config: &MintConfig, workspace: &Path) -> SlashResponse 
     ]));
     message(md)
 }
-
-

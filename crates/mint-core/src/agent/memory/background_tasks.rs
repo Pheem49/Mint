@@ -122,7 +122,10 @@ impl MemoryStore {
         Ok(affected > 0)
     }
 
-    pub fn get_background_task(&self, id: &str) -> Result<Option<BackgroundTaskRecord>, MemoryError> {
+    pub fn get_background_task(
+        &self,
+        id: &str,
+    ) -> Result<Option<BackgroundTaskRecord>, MemoryError> {
         let connection = self.connection()?;
         let row = connection
             .query_row(
@@ -172,7 +175,8 @@ impl MemoryStore {
 
     pub fn delete_background_task(&self, id: &str) -> Result<bool, MemoryError> {
         let connection = self.connection()?;
-        let affected = connection.execute("DELETE FROM background_tasks WHERE id = ?1", params![id])?;
+        let affected =
+            connection.execute("DELETE FROM background_tasks WHERE id = ?1", params![id])?;
         Ok(affected > 0)
     }
 }

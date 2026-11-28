@@ -62,10 +62,9 @@ async fn execute_for(ctx: RequestCtx<'_>, socket: TcpStream, config: &MintConfig
             None
         };
 
-        let tasks = tokio::task::spawn_blocking(move || {
-            crate::list_worktree_tasks(resolved_ws.as_deref())
-        })
-        .await;
+        let tasks =
+            tokio::task::spawn_blocking(move || crate::list_worktree_tasks(resolved_ws.as_deref()))
+                .await;
         match tasks {
             Ok(Ok(items)) => {
                 send_json_response(socket, "200 OK", &json!({ "tasks": items }).to_string()).await;
@@ -160,8 +159,12 @@ async fn execute_for(ctx: RequestCtx<'_>, socket: TcpStream, config: &MintConfig
                 tokio::task::spawn_blocking(move || crate::get_worktree_task_diff(&task_id)).await;
             match res {
                 Ok(Ok(changes)) => {
-                    send_json_response(socket, "200 OK", &json!({ "changes": changes }).to_string())
-                        .await;
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &json!({ "changes": changes }).to_string(),
+                    )
+                    .await;
                 }
                 Ok(Err(err)) => {
                     send_json_response(

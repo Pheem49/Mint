@@ -76,7 +76,6 @@ pub(super) fn make_choice_field(
 // Wizard State & Engine
 // ─────────────────────────────────────────────────────────────────────────────
 
-
 pub(crate) fn prompt_choice(label: &str, options: &[String], default_idx: usize) -> Result<String> {
     let mut cursor = default_idx.min(options.len().saturating_sub(1));
 

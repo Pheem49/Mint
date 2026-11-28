@@ -2160,25 +2160,77 @@ mod tests {
         let mut seen = HashSet::new();
 
         // First GET to polling/repetitive read routes should be logged once
-        assert!(should_log_api_request_with_cache("GET", "/api/worktree-tasks", &mut seen));
-        assert!(!should_log_api_request_with_cache("GET", "/api/worktree-tasks", &mut seen));
-        assert!(!should_log_api_request_with_cache("GET", "/api/worktree-tasks?workspace=/tmp/a", &mut seen));
+        assert!(should_log_api_request_with_cache(
+            "GET",
+            "/api/worktree-tasks",
+            &mut seen
+        ));
+        assert!(!should_log_api_request_with_cache(
+            "GET",
+            "/api/worktree-tasks",
+            &mut seen
+        ));
+        assert!(!should_log_api_request_with_cache(
+            "GET",
+            "/api/worktree-tasks?workspace=/tmp/a",
+            &mut seen
+        ));
 
-        assert!(should_log_api_request_with_cache("GET", "/api/image-models", &mut seen));
-        assert!(!should_log_api_request_with_cache("GET", "/api/image-models", &mut seen));
+        assert!(should_log_api_request_with_cache(
+            "GET",
+            "/api/image-models",
+            &mut seen
+        ));
+        assert!(!should_log_api_request_with_cache(
+            "GET",
+            "/api/image-models",
+            &mut seen
+        ));
 
-        assert!(should_log_api_request_with_cache("GET", "/api/file/read?path=foo.rs", &mut seen));
-        assert!(!should_log_api_request_with_cache("GET", "/api/file/read?path=bar.rs", &mut seen));
+        assert!(should_log_api_request_with_cache(
+            "GET",
+            "/api/file/read?path=foo.rs",
+            &mut seen
+        ));
+        assert!(!should_log_api_request_with_cache(
+            "GET",
+            "/api/file/read?path=bar.rs",
+            &mut seen
+        ));
 
         // Mutating requests on the same routes must still log every time
-        assert!(should_log_api_request_with_cache("POST", "/api/worktree-tasks", &mut seen));
-        assert!(should_log_api_request_with_cache("POST", "/api/worktree-tasks", &mut seen));
-        assert!(should_log_api_request_with_cache("POST", "/api/profile", &mut seen));
-        assert!(should_log_api_request_with_cache("PUT", "/api/auth/profile", &mut seen));
+        assert!(should_log_api_request_with_cache(
+            "POST",
+            "/api/worktree-tasks",
+            &mut seen
+        ));
+        assert!(should_log_api_request_with_cache(
+            "POST",
+            "/api/worktree-tasks",
+            &mut seen
+        ));
+        assert!(should_log_api_request_with_cache(
+            "POST",
+            "/api/profile",
+            &mut seen
+        ));
+        assert!(should_log_api_request_with_cache(
+            "PUT",
+            "/api/auth/profile",
+            &mut seen
+        ));
 
         // Normal operational GET routes still log every time
-        assert!(should_log_api_request_with_cache("GET", "/api/library", &mut seen));
-        assert!(should_log_api_request_with_cache("GET", "/api/library", &mut seen));
+        assert!(should_log_api_request_with_cache(
+            "GET",
+            "/api/library",
+            &mut seen
+        ));
+        assert!(should_log_api_request_with_cache(
+            "GET",
+            "/api/library",
+            &mut seen
+        ));
     }
 
     #[test]

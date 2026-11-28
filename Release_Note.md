@@ -1,4 +1,4 @@
-# Release Notes - Mint Agent v1.19.0
+# Release Notes - Mint Agent v1.18.1
 
 ## Modular Architecture Refactoring (`mint-core` and `mint-cli`)
 - **Decomposed 6 Monolithic Modules into Cohesive Submodules**: Split ~19,500 lines of large single-file modules into focused, maintainable submodules while preserving 100% public API compatibility through parent re-exports:
@@ -9,9 +9,9 @@
   - **Interactive CLI Slash Commands (`crates/mint-cli/src/interactive/slash_commands/`)**: Separated `slash_commands.rs` into `mod.rs`, `companion.rs`, `branch_plan.rs`, `mcp_ui.rs`, `handlers.rs`, and `tests.rs`.
   - **Onboarding Wizard (`crates/mint-cli/src/onboard/`)**: Separated `onboard.rs` into `mod.rs`, `wizard.rs`, `providers.rs`, `prompts.rs`, and `tests.rs`.
 
-## Version Bump to `v1.19.0` (Workspace-Wide)
-- **Unified Package & App Metadata**: Updated all workspace and app manifests from `1.18.0` to `1.19.0` across `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `apps/mint-companion/package.json`, `apps/mint-companion/src-tauri/tauri.conf.json`, and `BUILD_AND_RELEASE.md`.
-- **CLI TUI Version Labels**: Updated displayed version strings to `Mint v1.19.0` in `crates/mint-cli/src/onboard/wizard.rs` and `crates/mint-cli/src/setup.rs`.
+## Version Bump to `v1.18.1` (Workspace-Wide)
+- **Unified Package & App Metadata**: Updated all workspace and app manifests from `1.18.0` to `1.18.1` across `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `apps/mint-companion/package.json`, `apps/mint-companion/src-tauri/tauri.conf.json`, and `BUILD_AND_RELEASE.md`.
+- **CLI TUI Version Labels**: Updated displayed version strings to `Mint v1.18.1` in `crates/mint-cli/src/onboard/wizard.rs` and `crates/mint-cli/src/setup.rs`.
 
 ## Small Local Models & Custom Ollama Modelfile Support
 - **Ollama Modelfile Metadata Inspector (`crates/mint-core/src/agent/chat/ollama.rs`)**: Automatically inspects local Ollama model manifests (`~/.ollama/models/manifests` and referenced layer blobs) to detect custom `SYSTEM` blocks, `PARAMETER num_ctx`, `PARAMETER temperature`, and parameter counts (`parameter_size_millions`).

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod conversation_sync_tests {
-    use rusqlite::{Connection, params};
     use super::super::*;
+    use rusqlite::{Connection, params};
     #[test]
     fn concurrent_first_reads_wait_for_database_schema_initialization() {
         use std::sync::{Arc, Barrier};
@@ -32,7 +32,6 @@ mod conversation_sync_tests {
             }
         }
     }
-
 
     fn store() -> MemoryStore {
         MemoryStore::open(std::env::temp_dir().join(format!(

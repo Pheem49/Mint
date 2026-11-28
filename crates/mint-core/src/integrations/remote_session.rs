@@ -150,7 +150,10 @@ pub fn format_approval_prompt(approval: &AgentApproval) -> String {
             vec![format!("🔐 Mint wants to call MCP `{server}/{tool}`")]
         }
         AgentApproval::UserApproval { title, prompt } => {
-            vec![format!("🔐 {title}\n{}", prompt.chars().take(240).collect::<String>())]
+            vec![format!(
+                "🔐 {title}\n{}",
+                prompt.chars().take(240).collect::<String>()
+            )]
         }
         AgentApproval::AskUser { question, .. } => {
             vec![format!("❓ {question}")]
@@ -427,7 +430,8 @@ mod tests {
 
     #[test]
     fn formats_mobile_result_with_changes() {
-        let out = format_mobile_result("Fixed login.", &["src/auth.rs".into(), "src/lib.rs".into()]);
+        let out =
+            format_mobile_result("Fixed login.", &["src/auth.rs".into(), "src/lib.rs".into()]);
         assert!(out.contains("Fixed login."));
         assert!(out.contains("📁 Changes:"));
         assert!(out.contains("• src/auth.rs"));

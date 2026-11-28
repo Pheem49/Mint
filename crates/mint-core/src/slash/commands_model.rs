@@ -693,7 +693,6 @@ pub(super) fn cmd_steps(rest: &str, config: &mut MintConfig) -> SlashResponse {
     }
 }
 
-
 pub(super) async fn cmd_temperature_async(rest: &str, config: &mut MintConfig) -> SlashResponse {
     let tokens: Vec<&str> = rest.split_whitespace().collect();
     if tokens.len() == 1 {
@@ -1280,7 +1279,11 @@ pub(super) fn cmd_video_models_sync(rest: &str, config: &mut MintConfig) -> Slas
 
 /// Set `config.ai_provider` and the provider-specific model field. Pure
 /// mutation, no persistence — the non-saving half of `MintConfig::set_active_model`.
-pub(super) fn set_active_provider_model(config: &mut MintConfig, provider: &str, model: Option<&str>) {
+pub(super) fn set_active_provider_model(
+    config: &mut MintConfig,
+    provider: &str,
+    model: Option<&str>,
+) {
     config.ai_provider = provider.to_string();
     if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
         match provider {
@@ -1330,7 +1333,6 @@ pub(super) fn cmd_multi_agent_status(config: &MintConfig) -> SlashResponse {
     message(md)
 }
 
-
 pub(super) fn cmd_extra_provider(
     command: &str,
     rest: &str,
@@ -1354,5 +1356,3 @@ pub(super) fn cmd_extra_provider(
         effects: vec![SlashEffect::ConfigChanged],
     }
 }
-
-

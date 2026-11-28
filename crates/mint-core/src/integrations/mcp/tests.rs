@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, VecDeque};
     use super::super::registry::parse_env;
-    use serde_json::json;
-    use super::super::*;
     use super::super::session::*;
+    use super::super::*;
+    use serde_json::json;
+    use std::collections::{BTreeMap, VecDeque};
 
     #[cfg(unix)]
     #[test]

@@ -141,7 +141,11 @@ impl FinishSummaryStream {
         }
     }
 
-    pub(super) fn push_json_prompt(&mut self, delta: &str, on_chunk: &mut (dyn FnMut(String) + Send)) {
+    pub(super) fn push_json_prompt(
+        &mut self,
+        delta: &str,
+        on_chunk: &mut (dyn FnMut(String) + Send),
+    ) {
         self.json_prompt.push_str(delta);
         if json_string_field_prefix(&self.json_prompt, "action").as_deref() == Some("finish")
             && let Some(summary) = json_string_field_prefix(&self.json_prompt, "summary")
@@ -179,7 +183,11 @@ impl FinishSummaryStream {
         }
     }
 
-    pub(super) fn finish_native_text(&mut self, full_text: &str, on_chunk: &mut (dyn FnMut(String) + Send)) {
+    pub(super) fn finish_native_text(
+        &mut self,
+        full_text: &str,
+        on_chunk: &mut (dyn FnMut(String) + Send),
+    ) {
         let trimmed = full_text.trim_start();
         if !self.tool_names.is_empty() || trimmed.is_empty() {
             return;
@@ -196,7 +204,11 @@ impl FinishSummaryStream {
         on_chunk(delta);
     }
 
-    pub(super) fn emit_new_native_text(&mut self, text: &str, on_chunk: &mut (dyn FnMut(String) + Send)) {
+    pub(super) fn emit_new_native_text(
+        &mut self,
+        text: &str,
+        on_chunk: &mut (dyn FnMut(String) + Send),
+    ) {
         if !text.starts_with(&self.native_emitted) || text.len() == self.native_emitted.len() {
             return;
         }
@@ -301,4 +313,3 @@ pub(super) fn json_string_field_prefix(input: &str, field: &str) -> Option<Strin
     }
     None
 }
-

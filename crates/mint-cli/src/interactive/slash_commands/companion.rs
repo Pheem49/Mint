@@ -103,5 +103,3 @@ pub(super) fn render_companion_status_panel() {
     let _ = terminal.clear();
     println!();
 }
-
-

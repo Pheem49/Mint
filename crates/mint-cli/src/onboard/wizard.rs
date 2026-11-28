@@ -3614,7 +3614,7 @@ impl OnboardWizard {
             chunks[0],
         );
         frame.render_widget(
-            Paragraph::new("Mint v1.19.0  ")
+            Paragraph::new("Mint v1.18.1  ")
                 .style(Style::default().fg(SUBTLE))
                 .alignment(Alignment::Right),
             chunks[1],
@@ -3647,5 +3647,3 @@ impl OnboardWizard {
         }
     }
 }
-
-

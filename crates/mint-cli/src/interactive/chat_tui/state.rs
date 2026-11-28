@@ -451,8 +451,7 @@ impl ChatViewState {
                         summary_preview.clone()
                     };
                     self.tools[index].finish(&result_text, tool_status);
-                    self.tools[index].elapsed =
-                        Some(std::time::Duration::from_millis(*elapsed_ms));
+                    self.tools[index].elapsed = Some(std::time::Duration::from_millis(*elapsed_ms));
                     self.refresh_tool_card(index);
                     if self.tool_viewer == Some(index) {
                         self.refresh_tool_viewer(false);

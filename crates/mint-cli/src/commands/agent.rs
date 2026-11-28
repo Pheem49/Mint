@@ -280,7 +280,10 @@ pub(crate) async fn launch_mint_target(target: String, dev: bool) -> Result<()> 
                 println!("\n{MINT}✔ Mint Web is running (dev)!{RESET}\n");
                 println!("    {BLUE}Web UI:{RESET}     {MINT}http://localhost:9000{RESET}");
                 if let Some(ip) = mint_core::api_server::get_local_ip() {
-                    println!("    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}", ip);
+                    println!(
+                        "    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}",
+                        ip
+                    );
                 }
                 println!("    {BLUE}API Server:{RESET} {MINT}http://localhost:3000{RESET}\n");
                 println!("Point your browser to:");
@@ -310,7 +313,9 @@ pub(crate) async fn launch_mint_target(target: String, dev: bool) -> Result<()> 
                 let disk_root = find_mint_root()
                     .ok()
                     .map(|r| r.join("out").join("web"))
-                    .filter(|p| p.join("index-web.html").is_file() || p.join("index.html").is_file());
+                    .filter(|p| {
+                        p.join("index-web.html").is_file() || p.join("index.html").is_file()
+                    });
                 if !crate::web_server::has_web_assets(disk_root.as_deref()) {
                     anyhow::bail!("Build the production Web UI first: npm run build:web");
                 }
@@ -319,7 +324,10 @@ pub(crate) async fn launch_mint_target(target: String, dev: bool) -> Result<()> 
                 println!("\n{MINT}✔ Mint Web is running!{RESET}\n");
                 println!("    {BLUE}Web UI:{RESET}     {MINT}http://localhost:9000{RESET}");
                 if let Some(ip) = mint_core::api_server::get_local_ip() {
-                    println!("    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}", ip);
+                    println!(
+                        "    {BLUE}Mobile:{RESET}     {MINT}http://{}:9000{RESET}",
+                        ip
+                    );
                 }
                 println!("    {BLUE}API Server:{RESET} {MINT}http://localhost:3000{RESET}\n");
                 println!("Point your browser to:");

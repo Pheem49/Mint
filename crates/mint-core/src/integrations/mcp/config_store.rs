@@ -239,7 +239,6 @@ pub fn update_mcp_server(
     Ok(existed)
 }
 
-
 pub fn is_mcp_tool_allowed(config: &MintConfig, server_name: &str, tool_name: &str) -> bool {
     mcp_tool_allowed(config, server_name, tool_name)
 }
@@ -271,7 +270,6 @@ fn tool_allowed(tools: &Value, tool_name: &str) -> bool {
         })
         .unwrap_or(false)
 }
-
 
 fn write_servers(
     config: &mut MintConfig,
@@ -377,5 +375,3 @@ pub fn disallow_mcp_tool(server: &str, tool: &str) -> Result<bool, McpError> {
     }
     Ok(removed)
 }
-
-

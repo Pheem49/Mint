@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) async fn fetch_models_for_provider_async(config: &MintConfig, provider: &str) -> Vec<String> {
+pub(super) async fn fetch_models_for_provider_async(
+    config: &MintConfig,
+    provider: &str,
+) -> Vec<String> {
     match provider {
         "anthropic" | "openai" | "deepseek" | "openrouter" | "local_openai" => {
             mint_core::slash::models::model_options_for_provider_async(config, provider).await

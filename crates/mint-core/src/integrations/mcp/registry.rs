@@ -101,5 +101,3 @@ pub fn expand_registry_entry(
         timeout_secs: None,
     }
 }
-
-

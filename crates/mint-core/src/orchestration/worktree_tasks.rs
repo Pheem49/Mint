@@ -26,7 +26,9 @@ pub fn active_count_for(repo_root: &Path) -> usize {
         .lock()
         .map(|map| {
             map.values()
-                .filter(|root| *root == &target || root.starts_with(&target) || target.starts_with(root))
+                .filter(|root| {
+                    *root == &target || root.starts_with(&target) || target.starts_with(root)
+                })
                 .count()
         })
         .unwrap_or(0)
@@ -70,7 +72,10 @@ fn path_inside_worktree(worktree_root: &Path, target_path: &str) -> bool {
     canonical_target.starts_with(&canonical_root)
 }
 
-fn worktree_approval(worktree_root: &Path, approval: &AgentApproval) -> Result<ApprovalOutcome, String> {
+fn worktree_approval(
+    worktree_root: &Path,
+    approval: &AgentApproval,
+) -> Result<ApprovalOutcome, String> {
     match approval {
         AgentApproval::RunShell { command, .. } => {
             let lower = command.trim().to_ascii_lowercase();
@@ -251,7 +256,10 @@ pub fn get_worktree_task_diff(task_id: &str) -> Result<Vec<WorkspaceFileChange>,
 
 pub fn cancel_worktree_task(task_id: &str) -> Result<bool, String> {
     let store = MemoryStore::open_default().map_err(|e| e.to_string())?;
-    let Some(task) = store.get_background_task(task_id).map_err(|e| e.to_string())? else {
+    let Some(task) = store
+        .get_background_task(task_id)
+        .map_err(|e| e.to_string())?
+    else {
         return Ok(false);
     };
     let _ = crate::cancel_agent(&task.chat_id);

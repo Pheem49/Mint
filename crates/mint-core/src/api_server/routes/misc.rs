@@ -513,7 +513,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                                         );
                                         if socket.write_all(headers.as_bytes()).await.is_ok() {
                                             let mut limited = file.take(len);
-                                            let _ = tokio::io::copy(&mut limited, &mut socket).await;
+                                            let _ =
+                                                tokio::io::copy(&mut limited, &mut socket).await;
                                         }
                                     }
                                 }

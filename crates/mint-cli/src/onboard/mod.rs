@@ -98,7 +98,6 @@ pub enum FieldType {
     },
 }
 
-
 mod prompts;
 mod providers;
 #[cfg(test)]
@@ -107,8 +106,8 @@ mod wizard;
 
 use prompts::{make_choice_field, make_text_field};
 pub(crate) use prompts::{prompt_choice, prompt_input};
-pub use providers::format_masked_key;
 use providers::fetch_models_for_provider_async;
+pub use providers::format_masked_key;
 pub(crate) use providers::installed_ollama_models;
 pub use wizard::OnboardWizard;
 
@@ -136,5 +135,3 @@ pub async fn run() -> Result<OnboardOutcome> {
 
     outcome
 }
-
-

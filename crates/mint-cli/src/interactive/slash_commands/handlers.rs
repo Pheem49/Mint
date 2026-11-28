@@ -1291,9 +1291,7 @@ pub(super) async fn handle_legacy_slash_command(
             match sub {
                 "" => match mint_core::list_worktree_tasks(Some(&session.current_dir)) {
                     Ok(tasks) if tasks.is_empty() => {
-                        ui.push_notice(
-                            "No worktree tasks yet. Start one with /bg-task <prompt>.",
-                        );
+                        ui.push_notice("No worktree tasks yet. Start one with /bg-task <prompt>.");
                     }
                     Ok(tasks) => {
                         let mut lines = vec![format!("{BLUE}Autonomous Worktree Tasks{RESET}")];
@@ -2953,4 +2951,3 @@ pub(super) async fn handle_legacy_slash_command(
         }
     }
 }
-

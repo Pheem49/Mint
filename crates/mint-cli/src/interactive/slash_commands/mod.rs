@@ -264,7 +264,6 @@ pub async fn handle_slash_command(
         }
     }
 
-
     handlers::handle_legacy_slash_command(session, ui, cmd, rest).await
 }
 
@@ -275,5 +274,3 @@ fn reload_session_config(session: &mut InteractiveSession) {
         session.config = config;
     }
 }
-
-

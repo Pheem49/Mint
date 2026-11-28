@@ -404,7 +404,11 @@ async fn deliver_payload<D: Delivery>(
                             }
                             super::remote_session::RemoteAction::Undo => {
                                 delivery
-                                    .answer("/undo", "Reply concisely for a LINE chat.", crate::CHAT_CLI_ID)
+                                    .answer(
+                                        "/undo",
+                                        "Reply concisely for a LINE chat.",
+                                        crate::CHAT_CLI_ID,
+                                    )
                                     .await
                             }
                         };
@@ -439,8 +443,8 @@ async fn deliver_payload<D: Delivery>(
                 let push_token = line_token.clone();
                 let push_sender = sender.to_owned();
                 let push_key = session_key.clone();
-                let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> =
-                    std::sync::Arc::new(move |prompt_text: String| {
+                let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(
+                    move |prompt_text: String| {
                         let t = push_token.clone();
                         let to = push_sender.clone();
                         let k = push_key.clone();
@@ -466,7 +470,8 @@ async fn deliver_payload<D: Delivery>(
                                 .send()
                                 .await;
                         });
-                    });
+                    },
+                );
 
                 let (answer, has_changes) = delivery
                     .answer_remote(

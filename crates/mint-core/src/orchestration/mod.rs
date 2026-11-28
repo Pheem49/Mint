@@ -59,24 +59,26 @@ pub(crate) const CONTEXT_LIMIT: usize = 15;
 /// full multi-line instructions, and Thai conversational text without truncation.
 pub(crate) const MAX_CONTEXT_MESSAGE_CHARS: usize = 4000;
 
-
 mod agent_loop;
 mod request_builder;
 mod stream_retry;
 pub mod worktree_tasks;
 
 pub use agent_loop::orchestrate_agent_loop;
-pub use worktree_tasks::{
-    cancel_worktree_task, discard_worktree_task, get_worktree_task_diff, list_worktree_tasks,
-    merge_worktree_task, start_worktree_task,
-};
 #[allow(unused_imports)]
-use agent_loop::{COMPACTION_KEEP_RECENT_STEPS, MAX_OBSERVATION_BYTES, MAX_RETAINED_IMAGE_STEPS, dispatch_swarm, plan_mode_allows, provider_truncated_response};
-use stream_retry::*;
+use agent_loop::{
+    COMPACTION_KEEP_RECENT_STEPS, MAX_OBSERVATION_BYTES, MAX_RETAINED_IMAGE_STEPS, dispatch_swarm,
+    plan_mode_allows, provider_truncated_response,
+};
 pub use request_builder::resolve_github_links;
 pub(crate) use request_builder::{build_user_content_blocks, truncate_for_context};
 use request_builder::{
     construct_system_prompt, enrich_request, request_chat_id, resolve_agent_config,
+};
+use stream_retry::*;
+pub use worktree_tasks::{
+    cancel_worktree_task, discard_worktree_task, get_worktree_task_diff, list_worktree_tasks,
+    merge_worktree_task, start_worktree_task,
 };
 
 pub async fn orchestrate_chat(
@@ -338,7 +340,6 @@ pub(super) fn tool_progress_input(root: &Path, decision: &AgentDecision) -> Valu
 /// Truncates `text` to at most `max_chars` characters (not bytes, so this
 /// never splits a multi-byte UTF-8 character) for injection into a "recent
 /// context" summary. Cheap no-op for the common case of a short message.
-
 mod context_render;
 pub mod decision_parsing;
 mod memory_skill;
@@ -356,7 +357,6 @@ use tools::*;
 use verification::*;
 use workspace_helpers::*;
 
-
 #[cfg(test)]
 #[cfg(test)]
 mod tests;
@@ -366,4 +366,3 @@ mod full_skill_result_tests;
 
 #[cfg(all(test, unix))]
 mod mcp_outcome_tests;
-

@@ -2,7 +2,10 @@ use rusqlite::{OptionalExtension, params};
 
 use super::interactions::normalize_sqlite_utc_timestamp;
 use super::schema::{ensure_builtin_chat_sessions, ensure_chat_session_row};
-use super::{CHAT_CLI_ID, ChatSession, DEFAULT_CONVERSATION_ID, InteractionMemory, MemoryError, MemoryStore, WorkspaceSession};
+use super::{
+    CHAT_CLI_ID, ChatSession, DEFAULT_CONVERSATION_ID, InteractionMemory, MemoryError, MemoryStore,
+    WorkspaceSession,
+};
 
 /// Disabled: previously scoped the shared "cli" conversation by workspace,
 /// but "workspace" in this app is a UI selection the user switches often
@@ -43,7 +46,6 @@ pub fn subagent_name(chat_id: &str) -> Option<&str> {
         .map(|(_, name)| name)
         .filter(|name| !name.is_empty())
 }
-
 
 impl MemoryStore {
     pub fn list_chat_sessions(&self) -> Result<Vec<ChatSession>, MemoryError> {
@@ -188,7 +190,6 @@ impl MemoryStore {
         Ok(())
     }
 
-
     pub fn delete_chat_session(&self, chat_id: &str) -> Result<usize, MemoryError> {
         let chat_id = normalized_chat_id(chat_id);
         if chat_id == CHAT_CLI_ID {
@@ -313,8 +314,6 @@ impl MemoryStore {
             )
             .optional()?)
     }
-
-
 }
 
 pub(super) fn normalized_chat_id(chat_id: &str) -> String {
@@ -325,5 +324,3 @@ pub(super) fn normalized_chat_id(chat_id: &str) -> String {
         trimmed.to_owned()
     }
 }
-
-

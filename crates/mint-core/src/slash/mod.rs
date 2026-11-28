@@ -40,12 +40,12 @@ Rules:
 - Write only the file, then briefly confirm what you wrote.";
 
 pub mod catalog;
-pub mod model_fetcher;
-pub mod models;
-mod render;
 mod commands_integrations;
 mod commands_model;
 mod commands_session;
+pub mod model_fetcher;
+pub mod models;
+mod render;
 #[cfg(test)]
 mod tests;
 
@@ -58,9 +58,9 @@ use commands_model::{
     cmd_thinking, cmd_video_models_async, cmd_video_models_sync, cmd_video_provider_async,
 };
 use commands_session::{
-    cmd_bool_toggle, cmd_cd, cmd_help, cmd_plan, cmd_rewind, cmd_stats, cmd_workspace_history, needs_on_off, parse_on_off,
+    cmd_bool_toggle, cmd_cd, cmd_help, cmd_plan, cmd_rewind, cmd_stats, cmd_workspace_history,
+    needs_on_off, parse_on_off,
 };
-
 
 #[derive(serde::Deserialize)]
 pub struct SlashRequest {
@@ -466,4 +466,3 @@ pub async fn execute_async(req: &SlashRequest, config: &mut MintConfig) -> Slash
 
     execute(req, config)
 }
-

@@ -32,7 +32,12 @@ pub struct EnvironmentDiscovery {
 }
 
 const ENV_KEY_PROVIDERS: &[(&str, &str, &str, &str)] = &[
-    ("gemini", "Google Gemini", "GEMINI_API_KEY", "gemini-2.5-flash"),
+    (
+        "gemini",
+        "Google Gemini",
+        "GEMINI_API_KEY",
+        "gemini-2.5-flash",
+    ),
     ("openai", "OpenAI", "OPENAI_API_KEY", "gpt-4o"),
     (
         "anthropic",
@@ -78,7 +83,9 @@ pub fn has_configured_provider(config: &MintConfig) -> bool {
                 || has_env_key("HUGGINGFACE_API_KEY")
         }
         "local_openai" => !config.local_api_base_url.trim().is_empty(),
-        "ollama" => !config.ollama_model.trim().is_empty() && config.ollama_model != "llama3:latest",
+        "ollama" => {
+            !config.ollama_model.trim().is_empty() && config.ollama_model != "llama3:latest"
+        }
         _ => true,
     }
 }
@@ -156,7 +163,9 @@ pub fn discover_environment(config: &MintConfig) -> EnvironmentDiscovery {
 
     let configured = has_configured_provider(config)
         || (config.ai_provider == "ollama"
-            && detected.iter().any(|d| d.provider == "ollama" && !d.models.is_empty()));
+            && detected
+                .iter()
+                .any(|d| d.provider == "ollama" && !d.models.is_empty()));
 
     EnvironmentDiscovery {
         has_configured_provider: configured,
