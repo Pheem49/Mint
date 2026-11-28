@@ -525,6 +525,10 @@ impl ChatTui {
         )
         .unwrap_or_default();
         let mut previous_bg_count = mint_core::bg_shell::running_count_for(&state.current_dir);
+        let mut previous_wt_count =
+            mint_core::orchestration::worktree_tasks::active_count_for(&state.current_dir);
+        state.worktree_tasks =
+            mint_core::list_worktree_tasks(Some(&state.current_dir)).unwrap_or_default();
         let mut redraw = true;
         let mut painted_notice_visible = false;
         let mut reported_mod_viewport = None;
@@ -584,6 +588,23 @@ impl ChatTui {
             for notice in mint_core::bg_shell::take_finished_notices() {
                 state.push_notice(notice);
                 redraw = true;
+            }
+            let wt_count =
+                mint_core::orchestration::worktree_tasks::active_count_for(&state.current_dir);
+            let mut wt_changed = false;
+            if wt_count != previous_wt_count {
+                previous_wt_count = wt_count;
+                wt_changed = true;
+                redraw = true;
+            }
+            for notice in mint_core::orchestration::worktree_tasks::take_finished_notices() {
+                state.push_notice(notice);
+                wt_changed = true;
+                redraw = true;
+            }
+            if wt_changed {
+                state.worktree_tasks =
+                    mint_core::list_worktree_tasks(Some(&state.current_dir)).unwrap_or_default();
             }
             redraw |= state.notice_visibility_changed_since_draw(painted_notice_visible);
 

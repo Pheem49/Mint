@@ -327,7 +327,7 @@ pub(crate) async fn handle(
 }
 
 // External agent and provider IO stays behind this private delivery seam.
-trait Delivery {
+trait Delivery: Sync {
     fn authorize(&self, owner_key: &str, sender: &str) -> bool;
     fn answer(
         &self,
@@ -335,6 +335,15 @@ trait Delivery {
         instruction: &str,
         chat_id: &str,
     ) -> impl Future<Output = String> + Send;
+    fn answer_remote(
+        &self,
+        text: &str,
+        instruction: &str,
+        chat_id: &str,
+        _remote: Option<(String, std::sync::Arc<dyn Fn(String) + Send + Sync>)>,
+    ) -> impl Future<Output = (String, bool)> + Send {
+        async move { (self.answer(text, instruction, chat_id).await, false) }
+    }
     fn send(&self, url: &str, token: &str, body: Value) -> impl Future<Output = ()> + Send;
 }
 struct ProviderDelivery;
@@ -344,6 +353,16 @@ impl Delivery for ProviderDelivery {
     }
     async fn answer(&self, text: &str, instruction: &str, chat_id: &str) -> String {
         super::channels::answer_channel(text, instruction, Some(chat_id.into())).await
+    }
+    async fn answer_remote(
+        &self,
+        text: &str,
+        instruction: &str,
+        chat_id: &str,
+        remote: Option<(String, std::sync::Arc<dyn Fn(String) + Send + Sync>)>,
+    ) -> (String, bool) {
+        super::channels::answer_channel_with_remote(text, instruction, Some(chat_id.into()), remote)
+            .await
     }
     async fn send(&self, url: &str, token: &str, body: Value) {
         let _ = crate::HTTP_CLIENT
@@ -363,6 +382,46 @@ async fn deliver_payload<D: Delivery>(
     match service {
         Service::Line => {
             for event in payload["events"].as_array().into_iter().flatten() {
+                if event["type"] == "postback" {
+                    let (Some(reply_token), Some(data), Some(sender)) = (
+                        event["replyToken"].as_str(),
+                        event["postback"]["data"].as_str(),
+                        event["source"]["userId"].as_str(),
+                    ) else {
+                        continue;
+                    };
+                    if !delivery.authorize("lineOwnerUserId", sender) {
+                        continue;
+                    }
+                    if let Some(action) = super::remote_session::parse_callback_action(data) {
+                        let reply_text = match action {
+                            super::remote_session::RemoteAction::Approval(key, decision) => {
+                                if super::remote_session::resolve_pending_approval(&key, decision) {
+                                    decision.label().to_owned()
+                                } else {
+                                    "Approval already expired or handled.".to_owned()
+                                }
+                            }
+                            super::remote_session::RemoteAction::Undo => {
+                                delivery
+                                    .answer(
+                                        "/undo",
+                                        "Reply concisely for a LINE chat.",
+                                        crate::CHAT_CLI_ID,
+                                    )
+                                    .await
+                            }
+                        };
+                        delivery
+                            .send(
+                                "https://api.line.me/v2/bot/message/reply",
+                                setting(config, "lineChannelAccessToken"),
+                                json!({"replyToken": reply_token, "messages": [{"type": "text", "text": reply_text}]}),
+                            )
+                            .await;
+                    }
+                    continue;
+                }
                 if event["type"] != "message" || event["message"]["type"] != "text" {
                     continue;
                 }
@@ -376,18 +435,70 @@ async fn deliver_payload<D: Delivery>(
                 if !delivery.authorize("lineOwnerUserId", sender) {
                     continue;
                 }
-                let answer = delivery
-                    .answer(text, "Reply concisely for a LINE chat.", crate::CHAT_CLI_ID)
+                let session_key = format!("line:{sender}");
+                if super::remote_session::try_resolve_text_approval(&session_key, text) {
+                    continue;
+                }
+                let line_token = setting(config, "lineChannelAccessToken").to_owned();
+                let push_token = line_token.clone();
+                let push_sender = sender.to_owned();
+                let push_key = session_key.clone();
+                let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(
+                    move |prompt_text: String| {
+                        let t = push_token.clone();
+                        let to = push_sender.clone();
+                        let k = push_key.clone();
+                        tokio::spawn(async move {
+                            let body = json!({
+                                "to": to,
+                                "messages": [{
+                                    "type": "text",
+                                    "text": prompt_text,
+                                    "quickReply": {
+                                        "items": [
+                                            { "type": "action", "action": { "type": "postback", "label": "✅ Approve", "data": format!("approve:{k}"), "displayText": "Approve" } },
+                                            { "type": "action", "action": { "type": "postback", "label": "🔓 Always", "data": format!("always:{k}"), "displayText": "Always" } },
+                                            { "type": "action", "action": { "type": "postback", "label": "❌ Reject", "data": format!("reject:{k}"), "displayText": "Reject" } }
+                                        ]
+                                    }
+                                }]
+                            });
+                            let _ = crate::HTTP_CLIENT
+                                .post("https://api.line.me/v2/bot/message/push")
+                                .bearer_auth(t)
+                                .json(&body)
+                                .send()
+                                .await;
+                        });
+                    },
+                );
+
+                let (answer, has_changes) = delivery
+                    .answer_remote(
+                        text,
+                        "Reply concisely for a LINE chat.",
+                        crate::CHAT_CLI_ID,
+                        Some((session_key, send_prompt)),
+                    )
                     .await;
                 let mut messages = Vec::new();
                 if config.bridge_ack_enabled() {
                     messages.push(json!({"type":"text", "text":config.bridge_ack_message()}));
                 }
-                messages.push(json!({"type":"text", "text":answer}));
+                let mut reply_msg = json!({"type":"text", "text":answer});
+                if has_changes {
+                    reply_msg["quickReply"] = json!({
+                        "items": [{
+                            "type": "action",
+                            "action": { "type": "postback", "label": "↩️ Undo", "data": "undo", "displayText": "/undo" }
+                        }]
+                    });
+                }
+                messages.push(reply_msg);
                 delivery
                     .send(
                         "https://api.line.me/v2/bot/message/reply",
-                        setting(config, "lineChannelAccessToken"),
+                        &line_token,
                         json!({"replyToken":reply_token, "messages":messages}),
                     )
                     .await;

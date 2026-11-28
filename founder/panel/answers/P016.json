@@ -1,0 +1,13 @@
+{
+  "id": "P016",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "The core CLI is free and MIT-licensed with Ollama and BYOK support, so paying $15 a month just for signed desktop builds, model routing, and a chat relay makes no sense for me. I already run Aider and Ollama myself and avoid monthly subscriptions unless they save me serious hours.",
+  "objection": "Gating signed desktop binaries behind a $15/month subscription feels weird and risky—unsigned binaries trigger OS security warnings, and paying monthly just to avoid that or get a hosted phone relay isn't worth it when I can use the free CLI.",
+  "would_change_my_mind": "Include signed desktop binaries in the free OSS release and price the hosted remote chat relay around $5/month (or offer a one-time license).",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

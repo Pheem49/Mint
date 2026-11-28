@@ -42,6 +42,8 @@ struct Ledger {
     executions: Vec<ExecutionEvidence>,
     attempts: BTreeMap<String, Attempt>,
     viewed_images: std::collections::BTreeSet<String>,
+    /// Canonicalized file paths read via `read_file` in this turn.
+    read_files: std::collections::BTreeSet<std::path::PathBuf>,
     /// Headless-Chrome captures made this turn: capture key -> file written, if any.
     captures: BTreeMap<String, Option<String>>,
 }
@@ -50,6 +52,27 @@ tokio::task_local! { static LEDGER: Mutex<Ledger>; }
 
 pub(super) async fn scope<F: Future>(future: F) -> F::Output {
     LEDGER.scope(Mutex::new(Ledger::default()), future).await
+}
+
+fn canonical_or_raw(path: &std::path::Path) -> std::path::PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Records that `path` was inspected via `read_file` in the current turn,
+/// unlocking safe overwrite via `write_file` (Claude Code Read-Before-Edit guard).
+pub(super) fn record_file_read(path: &std::path::Path) {
+    let key = canonical_or_raw(path);
+    let _ = LEDGER.try_with(|l| {
+        l.lock().unwrap().read_files.insert(key);
+    });
+}
+
+/// Returns `true` if `path` was read in the current turn, or if no turn scope is active.
+pub(super) fn has_read_file(path: &std::path::Path) -> bool {
+    let key = canonical_or_raw(path);
+    LEDGER
+        .try_with(|l| l.lock().unwrap().read_files.contains(&key))
+        .unwrap_or(true)
 }
 
 /// True the first time an image identity (content hash or artifact id) is shown
@@ -246,7 +269,19 @@ pub(super) fn complete_tool(
                 entry.check = check;
                 entry.revision = revision;
             }
-            let entries = l.executions.iter().skip(from).cloned().collect();
+            let entries: Vec<_> = l.executions.iter().skip(from).cloned().collect();
+            if check && !entries.is_empty() {
+                l.executions.retain(|e| {
+                    !(e.check
+                        && e.revision == revision
+                        && e.exit_code.is_none()
+                        && e.job_id.is_none()
+                        && matches!(
+                            e.command.as_str(),
+                            "verify" | "run_tests" | "run_typecheck" | "run_linter"
+                        ))
+                });
+            }
             if succeeded && matches!(action, "apply_patch" | "write_file" | "note_write") {
                 l.revision += 1;
                 l.modified = true;
@@ -293,6 +328,37 @@ pub(super) fn completion(requested: &str, reason: &str) -> Result<String, String
         else if missing { Ok("unverified".into()) }
         else { Ok("verified".into()) }
     }).unwrap_or_else(|_| Ok(if requested.is_empty() { "unverified" } else { requested }.into()))
+}
+
+/// Resolves a `finish` action's completion status, allowing up to 2 consecutive
+/// rejections for the model to run a missing check or supply a reason before
+/// automatically downgrading to the ledger's honest status (`unverified` / `failed` / `blocked`).
+pub(super) fn resolve_finish_completion(
+    requested: &str,
+    reason: &str,
+    consecutive_rejections: &mut usize,
+) -> Result<String, String> {
+    match completion(requested, reason) {
+        Ok(status) => {
+            *consecutive_rejections = 0;
+            Ok(status)
+        }
+        Err(error) => {
+            *consecutive_rejections += 1;
+            if *consecutive_rejections <= 2 {
+                Err(error)
+            } else if matches!(requested, "blocked" | "failed") {
+                Ok(requested.to_string())
+            } else {
+                let fallback = completion("", reason).unwrap_or_else(|_| "unverified".to_string());
+                Ok(if fallback == "verified" {
+                    "unverified".to_string()
+                } else {
+                    fallback
+                })
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -575,6 +641,47 @@ mod tests {
             .unwrap();
             assert_eq!(outcome.status, crate::mcp_result::ToolStatus::Failed);
             assert!(!outcome.text.starts_with("Skipped:"));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn empty_verify_call_is_cleared_once_real_verify_command_succeeds() {
+        scope(async {
+            complete_tool("apply_patch", "edit-1", 0, true);
+            // Model accidentally calls `verify` with no commands (`l.executions.len() == from`)
+            let from = checkpoint();
+            complete_tool("verify", "empty-verify", from, false);
+            assert!(completion("verified", "").is_err());
+
+            // Model then runs `verify` with a real command that succeeds
+            let from = checkpoint();
+            record(
+                "ls -la images/",
+                ExecutionState::Succeeded,
+                Some(0),
+                None,
+                "",
+            );
+            complete_tool("verify", "real-verify", from, true);
+            assert_eq!(completion("verified", "").unwrap(), "verified");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn resolve_finish_completion_downgrades_after_two_consecutive_rejections() {
+        scope(async {
+            complete_tool("apply_patch", "edit-1", 0, true);
+            let mut rejections = 0;
+            assert!(resolve_finish_completion("verified", "done", &mut rejections).is_err());
+            assert_eq!(rejections, 1);
+            assert!(resolve_finish_completion("verified", "done", &mut rejections).is_err());
+            assert_eq!(rejections, 2);
+            assert_eq!(
+                resolve_finish_completion("verified", "done", &mut rejections).unwrap(),
+                "unverified"
+            );
         })
         .await;
     }

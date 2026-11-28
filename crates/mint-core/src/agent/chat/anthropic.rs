@@ -71,6 +71,7 @@ pub(super) fn anthropic_chat_payload(
     let is_thinking_supported = MintConfig::has_native_thinking_api("anthropic", model);
     let use_thinking = thinking_enabled && is_thinking_supported;
 
+    let base_max = request.max_tokens.unwrap_or(8192);
     let (budget, max_tokens, temp) = if use_thinking {
         let b = match thinking_effort.as_str() {
             "low" => 1024,
@@ -79,9 +80,9 @@ pub(super) fn anthropic_chat_payload(
             "extra_high" => 32768,
             _ => 4096,
         };
-        (Some(b), b + 8192, 1.0)
+        (Some(b), b + base_max, 1.0)
     } else {
-        (None, 8192, effective_temperature(config, request))
+        (None, base_max, effective_temperature(config, request))
     };
 
     let mut payload = if let Some(messages) = &request.messages {
@@ -89,7 +90,7 @@ pub(super) fn anthropic_chat_payload(
             "model": model,
             "max_tokens": max_tokens,
             "system": system,
-            "messages": anthropic_messages(messages)?,
+            "messages": anthropic_messages_with_thinking(messages, use_thinking)?,
             "temperature": temp,
         })
     } else {
@@ -147,7 +148,15 @@ pub(super) fn anthropic_system_blocks(system_instruction: &str) -> Value {
     }])
 }
 
+#[cfg(test)]
 pub(super) fn anthropic_messages(messages: &[ChatMessage]) -> Result<Vec<Value>, ChatError> {
+    anthropic_messages_with_thinking(messages, true)
+}
+
+pub(super) fn anthropic_messages_with_thinking(
+    messages: &[ChatMessage],
+    use_thinking: bool,
+) -> Result<Vec<Value>, ChatError> {
     let non_system: Vec<&ChatMessage> = messages
         .iter()
         .filter(|message| message.role != ChatRole::System)
@@ -170,6 +179,17 @@ pub(super) fn anthropic_messages(messages: &[ChatMessage]) -> Result<Vec<Value>,
             let mut content = message
                 .content
                 .iter()
+                .filter(|block| match block {
+                    // Anthropic rejects `thinking` blocks that lack a valid signature
+                    // or when `thinking` is disabled for the current request.
+                    ContentBlock::Thinking { signature, .. } => {
+                        use_thinking && signature.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    }
+                    ContentBlock::RedactedThinking { data } => {
+                        use_thinking && !data.trim().is_empty()
+                    }
+                    _ => true,
+                })
                 .map(anthropic_content_block)
                 .collect::<Result<Vec<_>, _>>()?;
 
@@ -207,6 +227,23 @@ pub(super) fn anthropic_message_content(
 pub(super) fn anthropic_content_block(block: &ContentBlock) -> Result<Value, ChatError> {
     Ok(match block {
         ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
+        ContentBlock::Thinking {
+            thinking,
+            signature,
+        } => {
+            let mut obj = json!({
+                "type": "thinking",
+                "thinking": thinking,
+            });
+            if let Some(sig) = signature {
+                obj["signature"] = json!(sig);
+            }
+            obj
+        }
+        ContentBlock::RedactedThinking { data } => json!({
+            "type": "redacted_thinking",
+            "data": data,
+        }),
         ContentBlock::ToolUse {
             id, name, input, ..
         } => {
@@ -254,6 +291,7 @@ pub(super) fn parse_anthropic_reply(
     let blocks = response["content"].as_array().cloned().unwrap_or_default();
     let mut text = String::new();
     let mut thought_parts: Vec<&str> = Vec::new();
+    let mut thinking_blocks: Vec<ContentBlock> = Vec::new();
     let mut tool_calls = Vec::new();
     for block in &blocks {
         match block["type"].as_str() {
@@ -263,8 +301,28 @@ pub(super) fn parse_anthropic_reply(
                 }
             }
             Some("thinking") => {
-                if let Some(t) = block["thinking"].as_str() {
-                    thought_parts.push(t);
+                let thinking_text = block["thinking"].as_str().unwrap_or_default();
+                if !thinking_text.is_empty() {
+                    thought_parts.push(thinking_text);
+                }
+                let signature = block["signature"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .filter(|s| !s.is_empty());
+                if !thinking_text.is_empty() || signature.is_some() {
+                    thinking_blocks.push(ContentBlock::Thinking {
+                        thinking: thinking_text.to_owned(),
+                        signature,
+                    });
+                }
+            }
+            Some("redacted_thinking") => {
+                if let Some(data) = block["data"].as_str()
+                    && !data.is_empty()
+                {
+                    thinking_blocks.push(ContentBlock::RedactedThinking {
+                        data: data.to_owned(),
+                    });
                 }
             }
             Some("tool_use") => {
@@ -288,12 +346,14 @@ pub(super) fn parse_anthropic_reply(
     } else {
         (direct_thought, text)
     };
+    let thinking_blocks = (!thinking_blocks.is_empty()).then_some(thinking_blocks);
     if text.is_empty() && tool_calls.is_empty() {
         if let Some(th) = &thought {
             return Ok(ProviderReply {
                 model,
                 text: th.clone(),
                 thought: Some(th.clone()),
+                thinking_blocks,
                 tool_calls: None,
                 stop_reason: response["stop_reason"].as_str().map(str::to_owned),
                 input_tokens: anthropic_input_tokens(&response["usage"]),
@@ -308,6 +368,7 @@ pub(super) fn parse_anthropic_reply(
         model,
         text,
         thought,
+        thinking_blocks,
         tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
         stop_reason: response["stop_reason"].as_str().map(str::to_owned),
         input_tokens: anthropic_input_tokens(&response["usage"]),

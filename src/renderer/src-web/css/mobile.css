@@ -336,7 +336,8 @@
   }
 
   .chat-panel-split-wrapper.has-preview .artifact-preview-panel,
-  .chat-panel-split-wrapper.has-preview .code-review-page {
+  .chat-panel-split-wrapper.has-preview .code-review-page,
+  .chat-panel-split-wrapper.has-preview .subagent-inspector-panel {
     position: absolute !important;
     inset: 0;
     display: flex;

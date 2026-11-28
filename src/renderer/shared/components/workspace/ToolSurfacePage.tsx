@@ -4,7 +4,7 @@ import type { PointerEvent as ReactPointerEvent, ReactNode, DragEvent as ReactDr
 import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
 import TerminalDock from './TerminalDock'
 import type { FileChange } from '../../types'
-import { ListTodo, Paperclip, Puzzle, Image as ImageIcon, Layers, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ListTodo, Mic, Paperclip, Puzzle, Image as ImageIcon, Layers, ChevronLeft, ChevronRight } from 'lucide-react'
 import { WORKSPACE_FILE_MIME, parseWorkspaceFileDrag, setWorkspaceDragData, type WorkspaceFileDrag } from '../../utils/workspaceDrag'
 
 const ArtifactPreviewPanel = lazy(() => import('./ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
@@ -14,7 +14,7 @@ export type ToolSurface =
   | { id: string; kind: 'preview'; title: string; artifact: ArtifactFile }
   | { id: string; kind: 'review'; title: string; reviewTitle: string; changes: FileChange[] }
   | { id: string; kind: 'terminal'; title: string }
-  | { id: string; kind: 'sources' | 'mods' | 'background'; title: string }
+  | { id: string; kind: 'sources' | 'mods' | 'background' | 'live'; title: string }
 
 interface Props {
   surfaces: ToolSurface[]
@@ -44,6 +44,7 @@ interface Props {
   onOpenBackgroundTasks: () => void
   onModsPanelTarget: (target: HTMLDivElement | null) => void
   onBackgroundPanelTarget: (target: HTMLDivElement | null) => void
+  onLivePanelTarget?: (target: HTMLDivElement | null) => void
   onDropWorkspaceFile?: (file: WorkspaceFileDrag) => Promise<void>
 }
 
@@ -53,6 +54,7 @@ function surfaceIcon(surface: ToolSurface | ToolSurface['kind']) {
   if (kind === 'sources') return <Paperclip size={13} aria-hidden="true" />
   if (kind === 'mods') return <Puzzle size={13} aria-hidden="true" />
   if (kind === 'background') return <ListTodo size={13} aria-hidden="true" />
+  if (kind === 'live') return <Mic size={13} aria-hidden="true" />
   if (kind === 'terminal') {
     return (
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ verticalAlign: '-1px' }}>
@@ -113,6 +115,7 @@ export default function ToolSurfacePage({
   onOpenBackgroundTasks,
   onModsPanelTarget,
   onBackgroundPanelTarget,
+  onLivePanelTarget,
   onDropWorkspaceFile,
 }: Props) {
   const active = surfaces.find((surface) => surface.id === activeSurfaceId) ?? surfaces[0] ?? null
@@ -759,7 +762,7 @@ export default function ToolSurfacePage({
                 }}
                 role="menu"
               >
-                {targetSurface?.kind !== 'sources' && targetSurface?.kind !== 'mods' && targetSurface?.kind !== 'background' && (
+                {targetSurface?.kind !== 'sources' && targetSurface?.kind !== 'mods' && targetSurface?.kind !== 'background' && targetSurface?.kind !== 'live' && (
                   <button type="button" role="menuitem" onClick={() => { onDuplicate(tabMenuState.id); setTabMenuState(null) }}>
                     Duplicate tab
                   </button>
@@ -806,6 +809,7 @@ export default function ToolSurfacePage({
         {active?.kind === 'sources' && <div className="tool-surface-sources">{sourcesContent}</div>}
         {active?.kind === 'mods' && <div key="mods" className="tool-surface-panel-host" ref={onModsPanelTarget} />}
         {active?.kind === 'background' && <div key="background" className="tool-surface-panel-host" ref={onBackgroundPanelTarget} />}
+        {active?.kind === 'live' && <div key="live" className="tool-surface-panel-host" ref={onLivePanelTarget} />}
         {active?.kind === 'preview' && (
           <Suspense fallback={null}>
             <ArtifactPreviewPanel key={active.id} artifact={active.artifact} onClose={() => active && onClose(active.id)} workspacePath={workspacePath || undefined} />

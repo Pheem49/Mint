@@ -171,6 +171,12 @@ pub(super) fn gemini_native_contents(messages: &[ChatMessage]) -> Result<Vec<Val
             let parts = message
                 .content
                 .iter()
+                .filter(|block| {
+                    !matches!(
+                        block,
+                        ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. }
+                    )
+                })
                 .map(|block| gemini_native_part(block, &tool_names))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({ "role": role, "parts": parts }))
@@ -219,6 +225,8 @@ pub(super) fn gemini_native_part(
             let (mime_type, data) = split_data_uri(data_uri, "video/")?;
             json!({ "inlineData": { "mimeType": mime_type, "data": data } })
         }
+        ContentBlock::Thinking { thinking, .. } => json!({ "text": thinking }),
+        ContentBlock::RedactedThinking { .. } => json!({ "text": "" }),
     })
 }
 
@@ -240,6 +248,9 @@ pub(super) fn gemini_chat_payload(
     } else {
         json!({ "temperature": temp })
     };
+    if let Some(max_tok) = request.max_tokens {
+        gen_cfg["maxOutputTokens"] = json!(max_tok);
+    }
     gemini_apply_thinking_config(&mut gen_cfg, config, request, &config.gemini_model);
     payload["generationConfig"] = gen_cfg;
     Ok(payload)
@@ -486,6 +497,7 @@ pub(super) fn parse_gemini_reply(
                 model,
                 text: th.clone(),
                 thought: Some(th.clone()),
+                thinking_blocks: None,
                 tool_calls: None,
                 stop_reason: response["candidates"][0]["finishReason"]
                     .as_str()
@@ -504,6 +516,7 @@ pub(super) fn parse_gemini_reply(
         model,
         text,
         thought,
+        thinking_blocks: None,
         tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
         stop_reason: response["candidates"][0]["finishReason"]
             .as_str()

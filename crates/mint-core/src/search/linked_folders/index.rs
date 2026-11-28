@@ -292,6 +292,49 @@ pub(super) fn status(folder: &LinkedFolder) -> Result<LinkedFolderStatus, String
     })
 }
 
+pub(super) fn chunk_score_with_evidence(
+    query_lower: &str,
+    query_vector: &[f32],
+    query_grams: &HashSet<String>,
+    path: &str,
+    text: &str,
+    chunk_vector: Option<&[f32]>,
+) -> Option<f32> {
+    let cos = chunk_vector
+        .map(|v| cosine_similarity(query_vector, v))
+        .unwrap_or(0.0)
+        .max(0.0);
+    let tri = trigram_overlap(query_grams, text);
+    let stem = Path::new(path)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let name_score = if stem.chars().count() >= 3 && query_lower.contains(&stem) {
+        0.25
+    } else {
+        0.0
+    };
+    // Require actual lexical/trigram overlap (`tri >= 0.08`), a filename stem match,
+    // or strong multi-token cosine similarity (`cos >= 0.25`) so a single random
+    // 256-bucket hash collision on a 1-word query ("hi") cannot match unrelated files.
+    let has_evidence = name_score > 0.0 || tri >= 0.08 || (cos >= 0.25 && tri >= 0.03);
+    if !has_evidence {
+        return None;
+    }
+    let total = cos + 0.5 * tri + name_score;
+    (total >= 0.15).then_some(total)
+}
+
+#[cfg(test)]
+pub(super) fn chunk_is_meaningfully_relevant(query: &str, path: &str, text: &str) -> bool {
+    let query_lower = query.to_lowercase();
+    let q_vec = embedding(query);
+    let q_grams = char_trigrams(query);
+    let c_vec = embedding(text);
+    chunk_score_with_evidence(&query_lower, &q_vec, &q_grams, path, text, Some(&c_vec)).is_some()
+}
+
 pub(super) fn search(
     folder: &LinkedFolder,
     query: &str,
@@ -299,6 +342,7 @@ pub(super) fn search(
 ) -> Result<Vec<(String, String)>, String> {
     let conn = db()?;
     let root = root(folder);
+    let query_lower = query.to_lowercase();
     let vector = embedding(query);
     let query_grams = char_trigrams(query);
     let mut stmt = conn
@@ -316,26 +360,19 @@ pub(super) fn search(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|(path, text, raw)| {
-            let score = decode_embedding(&raw)
-                .map(|v| cosine_similarity(&vector, &v))
-                .unwrap_or(0.0)
-                .max(0.0)
-                + 0.5 * trigram_overlap(&query_grams, &text);
-            let stem = Path::new(&path)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase();
-            let name_score = if stem.chars().count() >= 3 && query.to_lowercase().contains(&stem) {
-                0.25
-            } else {
-                0.0
-            };
-            (score + name_score, path, text)
+        .filter_map(|(path, text, raw)| {
+            let decoded = decode_embedding(&raw).ok();
+            let score = chunk_score_with_evidence(
+                &query_lower,
+                &vector,
+                &query_grams,
+                &path,
+                &text,
+                decoded.as_deref(),
+            )?;
+            Some((score, path, text))
         })
         .collect::<Vec<_>>();
-    hits.retain(|(score, _, _)| *score >= 0.1);
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
     hits.truncate(limit);
     Ok(hits
@@ -892,5 +929,35 @@ mod tests {
         let query = char_trigrams("ผัดไทยใส่มะขามอย่างไร");
         assert!(trigram_overlap(&query, "สูตรผัดไทยใส่มะขามเปียก") > 0.1);
         assert_eq!(trigram_overlap(&query, "ตารางการแข่งขันฟุตบอล"), 0.0);
+    }
+
+    #[test]
+    fn short_greeting_does_not_false_positive_match_python_code_via_hash_collision() {
+        let query = "hi\nรับทราบ";
+        let python_code = r#"import json, urllib.request, sys
+URLS = [
+    "https://api.weaodot.xyz/",
+    "https://api.weaodot.xyz/health",
+    "https://api.weaodot.xyz/albums",
+]
+def get(path, accept="application/json"):
+    req = urllib.request.Request(BASE + path, headers={"User-Agent": "Mozilla/5.0"})
+"#;
+        assert!(
+            !chunk_is_meaningfully_relevant(query, "probe_api.py", python_code),
+            "short greeting 'hi' must not match unrelated Python file"
+        );
+        assert!(
+            !chunk_is_meaningfully_relevant("what you name\nมิ้น", "fetch_irisuare.py", python_code),
+            "'what you name' must not match unrelated Python file"
+        );
+        assert!(
+            chunk_is_meaningfully_relevant(
+                "ช่วยดูไฟล์ probe_api.py ของ weaodot.xyz ให้หน่อย",
+                "probe_api.py",
+                python_code
+            ),
+            "query mentioning weaodot.xyz / probe_api should match"
+        );
     }
 }

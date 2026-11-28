@@ -58,7 +58,7 @@ mod dialog_tests {
                 .map(|entry| entry.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(text.contains("run_shell failed · 3.4s · exit 2"));
+            assert!(text.contains("Ran failed · 3.4s · exit 2"));
             assert_eq!(text.matches("Thought · 1.9s").count(), 1);
             assert!(text.contains("✗ Failed"));
             assert!(text.contains("16.2s"));
@@ -1499,7 +1499,7 @@ mod dialog_tests {
         let state = state.lock().unwrap();
         assert_eq!(state.transcript.len(), 3);
         let screen = thought_screen(&state, 100, 30).join("\n");
-        assert!(screen.contains("run_shell completed"));
+        assert!(screen.contains("Ran ·"));
         assert!(screen.contains("Running 2 tasks · 1 shell command · 1 tool"));
         assert!(!screen.contains("stdout:"));
     }
@@ -2782,6 +2782,9 @@ mod swarm_panel_tests {
         assert_eq!(state.swarm_agents.len(), 1);
         assert_eq!(state.swarm_agents[0].label, "worker");
         assert_eq!(state.swarm_agents[0].status, SwarmUiStatus::Running);
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(state.tools.len(), 1);
+        assert_eq!(state.tools[0].action, "subagent_spawn");
 
         let tool_start = mint_core::AgentProgress::ToolStart {
             call_id: Some("call-1".to_string()),
@@ -2794,13 +2797,15 @@ mod swarm_panel_tests {
             state.swarm_agents[0].current_action.as_deref(),
             Some("Running `cargo test`")
         );
-        // Subagent tools must NOT be pushed to the main transcript or tools list!
-        assert!(
-            state.transcript.is_empty(),
+        // Subagent micro-tools must NOT be pushed to the main transcript or tools list!
+        assert_eq!(
+            state.transcript.len(),
+            1,
             "transcript must stay clean without subagent tool spam"
         );
-        assert!(
-            state.tools.is_empty(),
+        assert_eq!(
+            state.tools.len(),
+            1,
             "tools list must not include subagent micro-tools"
         );
 
@@ -2814,8 +2819,8 @@ mod swarm_panel_tests {
             elapsed_ms: Some(120),
         };
         state.record_tool_progress(&tool_end);
-        assert!(state.transcript.is_empty());
-        assert!(state.tools.is_empty());
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(state.tools.len(), 1);
 
         let finish_event = mint_core::AgentProgress::SubagentFinished {
             subagent: "worker".to_string(),
@@ -2831,7 +2836,8 @@ mod swarm_panel_tests {
             state.swarm_agents[0].summary_preview.as_deref(),
             Some("All queries optimized")
         );
-        assert!(state.transcript.is_empty());
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(state.tools.len(), 1);
     }
 
     #[test]
@@ -2885,6 +2891,7 @@ mod swarm_panel_tests {
             elapsed: Some(std::time::Duration::from_millis(1200)),
             result: Some("1. 4KHD Cosplay\n   URL: https://4khd.com\n   Preview text".into()),
             status: Some(mint_core::integrations::mcp_result::ToolStatus::Success),
+            diff: None,
         });
         // Tool 1: run_shell (ran afterwards)
         state.tools.push(ToolActivity {
@@ -2897,6 +2904,7 @@ mod swarm_panel_tests {
             elapsed: Some(std::time::Duration::from_millis(500)),
             result: Some("exit: 0\nstdout:\ndone\nstderr:".into()),
             status: Some(mint_core::integrations::mcp_result::ToolStatus::Success),
+            diff: None,
         });
 
         let make_key = |code: KeyCode, modifiers: KeyModifiers| KeyEvent::new(code, modifiers);
@@ -3410,5 +3418,52 @@ mod swarm_panel_tests {
             selected.contains(long_path),
             "expected selected_text to preserve full path > 80 cols, got:\n{selected}"
         );
+    }
+
+    #[test]
+    fn subagent_lifecycle_records_started_card_and_updates_to_completed_with_details() {
+        let mut state = ChatViewState::default();
+        let idx = state
+            .record_tool_progress(&mint_core::AgentProgress::SubagentStarted {
+                subagent: "Standards & Codebase-Design Reviewer".to_string(),
+                profile: "research".to_string(),
+                task: "Review changes against AGENTS.md".to_string(),
+            })
+            .expect("subagent start tool index");
+
+        assert!(state.tools[idx].running());
+        assert!(state.tools[idx].heading().contains("Started · "));
+        assert_eq!(
+            state.tools[idx].subject(),
+            "⊙ Standards & Codebase-Design Reviewer"
+        );
+
+        state.record_tool_progress(&mint_core::AgentProgress::ToolStart {
+            call_id: Some("sub-c1".to_string()),
+            action: "read_file".to_string(),
+            input: serde_json::json!({ "path": "AGENTS.md", "startLine": 1, "endLine": 20 }),
+            subagent: Some("Standards & Codebase-Design Reviewer".to_string()),
+        });
+        assert_eq!(
+            state.swarm_agents[0].current_action.as_deref(),
+            Some("Analyzed AGENTS.md #L1-20")
+        );
+
+        let fin_idx = state
+            .record_tool_progress(&mint_core::AgentProgress::SubagentFinished {
+                subagent: "Standards & Codebase-Design Reviewer".to_string(),
+                status: "completed".to_string(),
+                elapsed_ms: 4200,
+                steps: 3,
+                summary_preview: "0 Hard Violations found.".to_string(),
+            })
+            .expect("subagent finish tool index");
+
+        assert_eq!(idx, fin_idx);
+        assert!(!state.tools[fin_idx].running());
+        assert!(state.tools[fin_idx].heading().contains("Completed · 4.2s"));
+        let details = state.tools[fin_idx].details();
+        assert!(details.contains("Review changes against AGENTS.md"));
+        assert!(details.contains("0 Hard Violations found."));
     }
 }

@@ -22,7 +22,8 @@ export function createWorkspaceMediaReader(environment: {
     if (environment.isNative()) {
       const { invoke } = await import('@tauri-apps/api/core')
       const source = await invoke<{ path: string; mimeType: string; byteLength: number }>('prepare_workspace_media', { path: cleanPath, workspacePath })
-      return { url: environment.convertFileSrc(source.path), mimeType: source.mimeType, byteLength: source.byteLength, range: true }
+      const fallbackUrl = `${environment.apiBase()}/file/media?${new URLSearchParams({ path: cleanPath, workspace: workspacePath })}`
+      return { url: environment.convertFileSrc(source.path), fallbackUrl, mimeType: source.mimeType, byteLength: source.byteLength, range: true }
     }
     const response = await environment.fetch(`${environment.apiBase()}/file/media?${new URLSearchParams({ path: cleanPath, workspace: workspacePath })}`)
     if (!response.ok) { const value = await response.json().catch(() => ({})); throw Error(value.error || 'Could not read workspace media') }

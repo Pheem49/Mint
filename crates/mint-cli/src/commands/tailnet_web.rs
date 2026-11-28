@@ -102,8 +102,11 @@ async fn shutdown_signal() {
 }
 
 pub async fn run() -> Result<()> {
-    let root = project_root()?;
-    if !root.join("out/web/index-web.html").exists() {
+    let disk_root = project_root()
+        .ok()
+        .map(|r| r.join("out/web"))
+        .filter(|p| p.join("index-web.html").is_file() || p.join("index.html").is_file());
+    if !crate::web_server::has_web_assets(disk_root.as_deref()) {
         bail!("Build the production Web UI first: npm run build:web");
     }
     let status: Value = serde_json::from_str(&tailscale(&["status", "--json"])?)
@@ -124,34 +127,20 @@ pub async fn run() -> Result<()> {
     let config = mint_core::load_config()?;
     print_welcome_banner(&config);
 
-    let vite = root.join("node_modules/vite/bin/vite.js");
-    if !vite.exists() {
-        bail!("Vite is missing. Run npm install in the Mint project first");
+    let web_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9000);
+    let mut web = tokio::spawn(crate::web_server::start_web_server(
+        web_addr, 3000, disk_root,
+    ));
+    if let Err(error) = wait_for_port(9000).await {
+        web.abort();
+        return Err(error);
     }
-    let web = ChildGuard(
-        Command::new("node")
-            .current_dir(&root)
-            .env("MINT_TAILSCALE_HOST", url.trim_start_matches("https://"))
-            .env("VITE_CONFIG_NATIVE_IGNORE_WARNING", "true")
-            .arg(vite)
-            .args([
-                "preview",
-                "--config",
-                "vite.config.web.ts",
-                "--host",
-                "127.0.0.1",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .context("Could not start the production Web UI")?,
-    );
-    wait_for_port(9000).await?;
     mint_core::companion::navigation::configure_web(url.clone());
 
     let api_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3000);
     let mut api = tokio::spawn(mint_core::api_server::start_api_server_on(api_addr));
     if let Err(error) = wait_for_port(3000).await {
+        web.abort();
         api.abort();
         return Err(error);
     }
@@ -164,6 +153,7 @@ pub async fn run() -> Result<()> {
     {
         Ok(child) => ChildGuard(child),
         Err(error) => {
+            web.abort();
             api.abort();
             return Err(error).context("Could not start Tailscale Serve");
         }
@@ -178,6 +168,13 @@ pub async fn run() -> Result<()> {
     let result = loop {
         tokio::select! {
             _ = shutdown_signal() => break Ok(()),
+            outcome = &mut web => {
+                break match outcome {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => Err(error.into()),
+                    Err(error) => Err(error.into()),
+                };
+            }
             outcome = &mut api => {
                 break match outcome {
                     Ok(Ok(())) => Ok(()),
@@ -192,9 +189,9 @@ pub async fn run() -> Result<()> {
             }
         }
     };
+    web.abort();
     api.abort();
     drop(serve);
-    drop(web);
     result
 }
 

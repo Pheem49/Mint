@@ -135,6 +135,68 @@ async fn telegram_loop() -> Result<(), String> {
         crate::bridge_health::record_success("telegram");
         for update in value["result"].as_array().cloned().unwrap_or_default() {
             offset = update["update_id"].as_i64().unwrap_or(offset) + 1;
+            if let Some(cb) = update["callback_query"].as_object() {
+                let sender_id = cb
+                    .get("from")
+                    .and_then(|f| f["id"].as_i64())
+                    .map(|id| id.to_string())
+                    .unwrap_or_default();
+                if !authorize_sender("telegramOwnerChatId", &sender_id) {
+                    continue;
+                }
+                let cb_id = cb.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+                let data = cb.get("data").and_then(|v| v.as_str()).unwrap_or_default();
+                let chat_id = cb
+                    .get("message")
+                    .and_then(|m| m["chat"]["id"].as_i64())
+                    .unwrap_or(0);
+                let _ = client
+                    .post(format!(
+                        "https://api.telegram.org/bot{token}/answerCallbackQuery"
+                    ))
+                    .json(&json!({ "callback_query_id": cb_id }))
+                    .send()
+                    .await;
+                if let Some(action) = super::remote_session::parse_callback_action(data) {
+                    match action {
+                        super::remote_session::RemoteAction::Approval(key, decision) => {
+                            let resolved =
+                                super::remote_session::resolve_pending_approval(&key, decision);
+                            if chat_id != 0 {
+                                let label = if resolved {
+                                    decision.label()
+                                } else {
+                                    "Approval already expired or handled."
+                                };
+                                let _ = client
+                                    .post(format!(
+                                        "https://api.telegram.org/bot{token}/sendMessage"
+                                    ))
+                                    .json(&json!({ "chat_id": chat_id, "text": label }))
+                                    .send()
+                                    .await;
+                            }
+                        }
+                        super::remote_session::RemoteAction::Undo if chat_id != 0 => {
+                            let (reply, _) = answer_channel_with_remote(
+                                "/undo",
+                                "Reply concisely for a Telegram chat.",
+                                Some(crate::CHAT_CLI_ID.to_string()),
+                                None,
+                            )
+                            .await;
+                            let _ = client
+                                .post(format!("https://api.telegram.org/bot{token}/sendMessage"))
+                                .json(&json!({ "chat_id": chat_id, "text": reply }))
+                                .send()
+                                .await;
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+
             let (Some(chat_id), Some(text)) = (
                 update["message"]["chat"]["id"].as_i64(),
                 update["message"]["text"].as_str(),
@@ -148,6 +210,11 @@ async fn telegram_loop() -> Result<(), String> {
             if !authorize_sender("telegramOwnerChatId", &sender_id) {
                 continue;
             }
+            let session_key = format!("telegram:{chat_id}");
+            if super::remote_session::try_resolve_text_approval(&session_key, text) {
+                continue;
+            }
+
             // Every bridge shares `CHAT_CLI_ID` (rather than a per-platform id) so the
             // owner's memory/history is one continuous conversation regardless of
             // which front-end (terminal, Telegram, Discord, ...) they're using —
@@ -165,17 +232,64 @@ async fn telegram_loop() -> Result<(), String> {
                     .send()
                     .await;
             }
-            let answer = answer_channel(
-                text,
-                "Reply concisely for a Telegram chat.",
-                Some(shared_chat_id),
-            )
-            .await;
-            let _ = client
-                .post(format!("https://api.telegram.org/bot{token}/sendMessage"))
-                .json(&json!({ "chat_id": chat_id, "text": answer }))
-                .send()
+
+            let client_task = client.clone();
+            let token_task = token.clone();
+            let text_task = text.to_owned();
+            tokio::spawn(async move {
+                let prompt_client = client_task.clone();
+                let prompt_token = token_task.clone();
+                let prompt_key = session_key.clone();
+                let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(
+                    move |prompt_text: String| {
+                        let c = prompt_client.clone();
+                        let t = prompt_token.clone();
+                        let k = prompt_key.clone();
+                        tokio::spawn(async move {
+                            let markup = json!({
+                                "inline_keyboard": [[
+                                    { "text": "✅ Approve", "callback_data": format!("approve:{k}") },
+                                    { "text": "🔓 Always", "callback_data": format!("always:{k}") },
+                                    { "text": "❌ Reject", "callback_data": format!("reject:{k}") }
+                                ]]
+                            });
+                            let _ = c
+                                .post(format!("https://api.telegram.org/bot{t}/sendMessage"))
+                                .json(&json!({
+                                    "chat_id": chat_id,
+                                    "text": prompt_text,
+                                    "reply_markup": markup
+                                }))
+                                .send()
+                                .await;
+                        });
+                    },
+                );
+
+                let (answer, has_changes) = answer_channel_with_remote(
+                    &text_task,
+                    "Reply concisely for a Telegram chat.",
+                    Some(shared_chat_id),
+                    Some((session_key, send_prompt)),
+                )
                 .await;
+
+                let mut body = json!({ "chat_id": chat_id, "text": answer });
+                if has_changes {
+                    body["reply_markup"] = json!({
+                        "inline_keyboard": [[
+                            { "text": "↩️ Undo", "callback_data": "undo" }
+                        ]]
+                    });
+                }
+                let _ = client_task
+                    .post(format!(
+                        "https://api.telegram.org/bot{token_task}/sendMessage"
+                    ))
+                    .json(&body)
+                    .send()
+                    .await;
+            });
         }
     }
 }
@@ -279,6 +393,45 @@ async fn slack_loop() -> Result<(), String> {
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        if value["type"] == "interactive" {
+            let payload = &value["payload"];
+            let sender_id = payload["user"]["id"].as_str().unwrap_or_default();
+            if !authorize_sender("slackOwnerUserId", sender_id) {
+                continue;
+            }
+            let channel = payload["channel"]["id"].as_str().unwrap_or_default();
+            if let Some(actions) = payload["actions"].as_array() {
+                for action in actions {
+                    let action_id = action["action_id"].as_str().unwrap_or_default();
+                    let val = action["value"].as_str().unwrap_or(action_id);
+                    if let Some(parsed) = super::remote_session::parse_callback_action(val) {
+                        match parsed {
+                            super::remote_session::RemoteAction::Approval(key, outcome) => {
+                                super::remote_session::resolve_pending_approval(&key, outcome);
+                            }
+                            super::remote_session::RemoteAction::Undo if !channel.is_empty() => {
+                                let (reply, _) = answer_channel_with_remote(
+                                    "/undo",
+                                    "Reply concisely for a Slack chat.",
+                                    Some(crate::CHAT_CLI_ID.to_string()),
+                                    None,
+                                )
+                                .await;
+                                let _ = crate::HTTP_CLIENT
+                                    .clone()
+                                    .post("https://slack.com/api/chat.postMessage")
+                                    .bearer_auth(&bot_token)
+                                    .json(&json!({ "channel": channel, "text": reply }))
+                                    .send()
+                                    .await;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let event = &value["payload"]["event"];
         let app_mention = event["type"] == "app_mention";
         let direct_message = event["type"] == "message" && event["channel_type"] == "im";
@@ -293,20 +446,72 @@ async fn slack_loop() -> Result<(), String> {
         if !authorize_sender("slackOwnerUserId", sender_id) {
             continue;
         }
+        let session_key = format!("slack:{channel}");
+        if super::remote_session::try_resolve_text_approval(&session_key, text) {
+            continue;
+        }
         let shared_chat_id = crate::CHAT_CLI_ID.to_string();
-        let reply = answer_channel(
-            text,
-            "Reply concisely for a Slack chat.",
-            Some(shared_chat_id),
-        )
-        .await;
-        let _ = crate::HTTP_CLIENT
-            .clone()
-            .post("https://slack.com/api/chat.postMessage")
-            .bearer_auth(&bot_token)
-            .json(&json!({ "channel": channel, "text": reply }))
-            .send()
+        let bot_token_task = bot_token.clone();
+        let channel_task = channel.to_owned();
+        let text_task = text.to_owned();
+        tokio::spawn(async move {
+            let prompt_token = bot_token_task.clone();
+            let prompt_channel = channel_task.clone();
+            let prompt_key = session_key.clone();
+            let send_prompt: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(
+                move |prompt_text: String| {
+                    let t = prompt_token.clone();
+                    let ch = prompt_channel.clone();
+                    let k = prompt_key.clone();
+                    tokio::spawn(async move {
+                        let blocks = json!([
+                            { "type": "section", "text": { "type": "mrkdwn", "text": prompt_text } },
+                            {
+                                "type": "actions",
+                                "elements": [
+                                    { "type": "button", "style": "primary", "text": { "type": "plain_text", "text": "Approve" }, "action_id": "mint_approve", "value": format!("approve:{k}") },
+                                    { "type": "button", "text": { "type": "plain_text", "text": "Always" }, "action_id": "mint_always", "value": format!("always:{k}") },
+                                    { "type": "button", "style": "danger", "text": { "type": "plain_text", "text": "Reject" }, "action_id": "mint_reject", "value": format!("reject:{k}") }
+                                ]
+                            }
+                        ]);
+                        let _ = crate::HTTP_CLIENT
+                            .clone()
+                            .post("https://slack.com/api/chat.postMessage")
+                            .bearer_auth(&t)
+                            .json(&json!({ "channel": ch, "text": prompt_text, "blocks": blocks }))
+                            .send()
+                            .await;
+                    });
+                },
+            );
+            let (reply, has_changes) = answer_channel_with_remote(
+                &text_task,
+                "Reply concisely for a Slack chat.",
+                Some(shared_chat_id),
+                Some((session_key, send_prompt)),
+            )
             .await;
+            let mut body = json!({ "channel": channel_task, "text": reply });
+            if has_changes {
+                body["blocks"] = json!([
+                    { "type": "section", "text": { "type": "mrkdwn", "text": reply } },
+                    {
+                        "type": "actions",
+                        "elements": [
+                            { "type": "button", "text": { "type": "plain_text", "text": "↩️ Undo" }, "action_id": "mint_undo", "value": "undo" }
+                        ]
+                    }
+                ]);
+            }
+            let _ = crate::HTTP_CLIENT
+                .clone()
+                .post("https://slack.com/api/chat.postMessage")
+                .bearer_auth(&bot_token_task)
+                .json(&body)
+                .send()
+                .await;
+        });
     }
     Ok(())
 }
@@ -550,16 +755,41 @@ pub async fn answer_channel(
     system_instruction: &str,
     chat_id: Option<String>,
 ) -> String {
+    answer_channel_with_remote(text, system_instruction, chat_id, None)
+        .await
+        .0
+}
+
+pub(super) async fn answer_channel_with_remote(
+    text: &str,
+    system_instruction: &str,
+    chat_id: Option<String>,
+    remote: Option<(String, std::sync::Arc<dyn Fn(String) + Send + Sync>)>,
+) -> (String, bool) {
     let Ok(config) = load_config() else {
-        return "Mint config error".into();
+        return ("Mint config error".into(), false);
     };
     let workspace = config.active_workspace_path();
     let workspace_str = workspace.as_ref().map(|p| p.to_string_lossy().to_string());
+    let shared_chat_id = chat_id.as_deref().unwrap_or(crate::CHAT_CLI_ID);
+
+    if let Some(cmd_reply) = super::remote_session::handle_remote_command(
+        text,
+        shared_chat_id,
+        workspace.as_deref(),
+        &config,
+        remote.as_ref().map(|(key, _)| key.as_str()),
+    ) {
+        return (cmd_reply, false);
+    }
 
     if is_action_intent(text)
         && let Some(ref root_path) = workspace
         && root_path.exists()
     {
+        let mut modified_files = Vec::new();
+        let mut session_always = false;
+        let require_approval = super::remote_session::bridge_requires_approval(&config);
         let agent_result = crate::orchestrate_agent_loop(
             &config,
             text,
@@ -573,8 +803,26 @@ pub async fn answer_channel(
             None,
             true,
             false,
-            |_approval| Ok(crate::ApprovalOutcome::Approved),
-            |_progress| {},
+            |approval| {
+                if !require_approval || session_always {
+                    return Ok(crate::ApprovalOutcome::Approved);
+                }
+                let Some((ref session_key, ref send_prompt)) = remote else {
+                    return Ok(crate::ApprovalOutcome::Approved);
+                };
+                let decision = super::remote_session::wait_for_remote_approval(
+                    session_key,
+                    approval,
+                    |prompt| send_prompt(prompt),
+                )?;
+                if decision == super::remote_session::RemoteDecision::Always {
+                    session_always = true;
+                }
+                Ok(decision.into_outcome())
+            },
+            |progress| {
+                super::remote_session::record_tool_change(&progress, &mut modified_files);
+            },
             |_chunk| {},
         )
         .await;
@@ -582,11 +830,13 @@ pub async fn answer_channel(
         if let Ok(res) = agent_result
             && !res.summary.trim().is_empty()
         {
-            return res.summary;
+            let formatted =
+                super::remote_session::format_mobile_result(&res.summary, &modified_files);
+            return (formatted, !modified_files.is_empty());
         }
     }
 
-    orchestrate_chat(
+    let reply = orchestrate_chat(
         &config,
         &ChatRequest {
             message: text.into(),
@@ -608,7 +858,8 @@ pub async fn answer_channel(
     )
     .await
     .map(|response| response.text)
-    .unwrap_or_else(|error| format!("Mint error: {error}"))
+    .unwrap_or_else(|error| format!("Mint error: {error}"));
+    (reply, false)
 }
 
 async fn read_json<S>(reader: &mut S) -> Result<Value, String>

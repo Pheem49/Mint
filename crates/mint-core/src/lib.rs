@@ -122,11 +122,13 @@ pub use gemini_live::{
     GeminiLiveEvent, GeminiLiveHandle, start_session as start_gemini_live_session,
 };
 pub use git::{
-    BranchChange, BranchChangeOutcome, BranchInfo, Checkpoint, DiffHunk, WorkspaceFileChange,
-    change_branch, checkout_remote_branch, commit_task_changes, create_branch, create_checkpoint,
-    create_task_branch, generate_commit_message, get_head_hash, is_git_repo, list_checkpoints,
-    read_branch_info, read_graph, read_workspace_git_diff, record_checkpoint, restore_file,
-    rollback_checkpoint, rollback_task_changes, rollback_to_step, switch_branch, undo_rollback,
+    BranchChange, BranchChangeOutcome, BranchInfo, Checkpoint, CommitAndPushOutcome, DiffHunk,
+    WorkspaceFileChange, change_branch, checkout_remote_branch, commit_task_changes,
+    commit_workspace, create_branch, create_checkpoint, create_task_branch,
+    generate_commit_message, get_current_branch, get_head_hash, is_git_repo, list_checkpoints,
+    push_workspace, read_branch_info, read_graph, read_workspace_git_diff, record_checkpoint,
+    restore_file, rollback_checkpoint, rollback_task_changes, rollback_to_step, switch_branch,
+    undo_rollback,
 };
 pub use hooks::{
     HookEntry, HookError, HookEvent, PreHookOutcome, add_hook, clear_hooks, list_hooks,
@@ -158,9 +160,10 @@ pub use mcp::{
     upsert_server_in,
 };
 pub use memory::{
-    CHAT_CLI_ID, ChatSession, ConversationChanges, ConversationSnapshot, DEFAULT_CONVERSATION_ID,
-    Fact, InteractionMemory, LearnedSkill, MemoryError, MemoryStore, WorkspaceSession,
-    generate_cli_session_id, is_cli_chat_id, memory_path, scoped_chat_id, subagent_name,
+    BackgroundTaskRecord, BackgroundTaskStatus, CHAT_CLI_ID, ChatSession, ConversationChanges,
+    ConversationSnapshot, DEFAULT_CONVERSATION_ID, Fact, InteractionMemory, LearnedSkill,
+    MemoryError, MemoryStore, WorkspaceSession, generate_cli_session_id, is_cli_chat_id,
+    memory_path, scoped_chat_id, subagent_name,
 };
 pub use mic_transcribe::{
     MicRecordingHandle, MicTranscribeError, start_recording, stop_recording, transcribe_recording,
@@ -168,9 +171,11 @@ pub use mic_transcribe::{
 pub use orchestration::{
     ActivePlan, AgentApproval, AgentProgress, AgentResult, ApprovalOutcome, AskUserOption,
     ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError, PlanTaskItem,
-    RunTelemetrySummary, ToolExecutionRecord, compact_agent_progress, is_dummy_value,
-    orchestrate_agent_loop, orchestrate_chat, orchestrate_chat_stream,
-    orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback,
+    RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task, compact_agent_progress,
+    discard_worktree_task, get_worktree_task_diff, is_dummy_value, list_worktree_tasks,
+    merge_worktree_task, orchestrate_agent_loop, orchestrate_chat,
+    orchestrate_chat_events_with_fallback, orchestrate_chat_stream,
+    orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback, start_worktree_task,
     with_turn_start_listener,
 };
 pub use pictures::{
@@ -210,6 +215,9 @@ pub use subtitle::{
 pub use symbols::{
     CodeSymbol, SymbolError, SymbolIndex, SymbolReference, build_symbol_index, find_definition,
     find_references,
+};
+pub use system::discovery::{
+    DetectedProvider, EnvironmentDiscovery, discover_environment, has_configured_provider,
 };
 pub use system::knowledge_engine::{
     TieredDocSearchResult, create_project_doc, search_project_knowledge,

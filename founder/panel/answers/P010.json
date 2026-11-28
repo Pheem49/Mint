@@ -1,0 +1,13 @@
+{
+  "id": "P010",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "I can test the MIT open-source CLI with my own API keys or Ollama and get the diff review, approvals, checkpoints, and git worktree isolation I actually care about without paying. The $15/month Pro tier mostly sells hosted chat relay and managed routing, which a privacy-bound lead like me actively wants to avoid.",
+  "objection": "If the core is MIT open-source and BYOK, paying $15/month for signed desktop builds, managed routing, and a hosted chat relay makes no sense—and routing prompts or tasks through hosted relays raises privacy questions.",
+  "would_change_my_mind": "Org-wide approval policies, verifiable local audit logs of every diff and rollback, and signed zero-warning desktop builds licensed for a privacy-bound team without requiring hosted relays.",
+  "price_too_cheap": 2,
+  "price_cheap": 6,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

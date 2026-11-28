@@ -32,6 +32,7 @@ pub(super) fn format_subagent_tool_action(action: &str, input: &serde_json::Valu
 pub(crate) struct ChatViewState {
     pub(crate) transcript: Vec<TranscriptEntry>,
     pub(crate) swarm_agents: Vec<SwarmAgentUiState>,
+    pub(crate) worktree_tasks: Vec<mint_core::BackgroundTaskRecord>,
     pub(super) chat_id: String,
     pub(super) mods: Vec<serde_json::Value>,
     pub(super) mods_open: bool,
@@ -88,6 +89,12 @@ impl TuiHandle {
     pub fn tool_progress(&self, progress: &mint_core::AgentProgress) {
         if let Ok(mut state) = self.state.lock() {
             state.record_tool_progress(progress);
+        }
+    }
+
+    pub fn record_tool_diff(&self, action: &str, path: &str, diff: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.record_tool_diff(action, path, diff);
         }
     }
 
@@ -339,7 +346,51 @@ impl ChatViewState {
                         summary_preview: None,
                     });
                 }
-                return None;
+                let call_id = Some(format!("subagent:{subagent}"));
+                let action = "subagent_spawn".to_string();
+                let input = serde_json::json!({
+                    "subagent": subagent,
+                    "profile": profile,
+                    "task": task,
+                });
+                let entry = if let Some(idx) = self.active_assistant_entry
+                    && idx <= self.transcript.len()
+                {
+                    self.transcript
+                        .insert(idx, TranscriptEntry::new(TranscriptRole::Notice, ""));
+                    self.active_assistant_entry = Some(idx + 1);
+                    if let Some(plan_idx) = &mut self.active_plan_entry
+                        && *plan_idx >= idx
+                    {
+                        *plan_idx += 1;
+                    }
+                    for tool in &mut self.tools {
+                        if tool.entry >= idx {
+                            tool.entry += 1;
+                        }
+                    }
+                    idx
+                } else {
+                    let entry = self.transcript.len();
+                    self.transcript
+                        .push(TranscriptEntry::new(TranscriptRole::Notice, ""));
+                    entry
+                };
+                self.tools.push(super::tool_activity::ToolActivity {
+                    entry,
+                    call_id,
+                    action,
+                    input,
+                    subagent: None,
+                    started: std::time::Instant::now(),
+                    elapsed: None,
+                    result: None,
+                    status: None,
+                    diff: None,
+                });
+                let index = self.tools.len() - 1;
+                self.refresh_tool_card(index);
+                return Some(index);
             }
             AgentProgress::SubagentFinished {
                 subagent,
@@ -375,6 +426,37 @@ impl ChatViewState {
                             Some(summary_preview.clone())
                         },
                     });
+                }
+                let expected_call_id = format!("subagent:{subagent}");
+                let active_match = self.tools.iter().position(|t| {
+                    t.action == "subagent_spawn"
+                        && t.running()
+                        && t.call_id.as_deref() == Some(expected_call_id.as_str())
+                });
+                let fallback_match = active_match.or_else(|| {
+                    self.tools.iter().rposition(|t| {
+                        t.action == "subagent_spawn"
+                            && t.call_id.as_deref() == Some(expected_call_id.as_str())
+                    })
+                });
+                if let Some(index) = fallback_match {
+                    let tool_status = if status == "failed" {
+                        Some(mint_core::integrations::mcp_result::ToolStatus::Failed)
+                    } else {
+                        Some(mint_core::integrations::mcp_result::ToolStatus::Success)
+                    };
+                    let result_text = if summary_preview.is_empty() {
+                        format!("Subagent {subagent} {status}")
+                    } else {
+                        summary_preview.clone()
+                    };
+                    self.tools[index].finish(&result_text, tool_status);
+                    self.tools[index].elapsed = Some(std::time::Duration::from_millis(*elapsed_ms));
+                    self.refresh_tool_card(index);
+                    if self.tool_viewer == Some(index) {
+                        self.refresh_tool_viewer(false);
+                    }
+                    return Some(index);
                 }
                 return None;
             }
@@ -470,6 +552,7 @@ impl ChatViewState {
                 elapsed: None,
                 result: None,
                 status: None,
+                diff: None,
             });
             self.tools.len() - 1
         });
@@ -486,11 +569,40 @@ impl ChatViewState {
         Some(index)
     }
 
+    pub(super) fn record_tool_diff(&mut self, action: &str, path: &str, diff: &str) {
+        let index = self
+            .tools
+            .iter()
+            .rposition(|tool| {
+                tool.running()
+                    && (tool.action == action
+                        || (action == "skill_write"
+                            && matches!(tool.action.as_str(), "apply_patch" | "write_file")))
+                    && tool.subject() == path
+            })
+            .or_else(|| {
+                self.tools.iter().rposition(|tool| {
+                    tool.running()
+                        && (tool.action == action
+                            || (action == "skill_write"
+                                && matches!(tool.action.as_str(), "apply_patch" | "write_file")))
+                })
+            });
+        if let Some(index) = index {
+            self.tools[index].diff = Some(diff.to_owned());
+            self.refresh_tool_card(index);
+            if self.tool_viewer == Some(index) {
+                self.refresh_tool_viewer(false);
+            }
+        }
+    }
+
     pub(super) fn refresh_tool_card(&mut self, index: usize) {
         let (default_width, _) = crate::markdown::terminal_size_or_default();
+        let tokens = crate::terminal_theme::theme_tokens(self.theme);
         let tool = &self.tools[index];
-        let lines = tool.lines(default_width);
-        let unclipped_lines = tool.lines(u16::MAX);
+        let lines = tool.lines_with_theme(default_width, tokens);
+        let unclipped_lines = tool.lines_with_theme(u16::MAX, tokens);
         let plain: Vec<String> = unclipped_lines
             .iter()
             .map(|line| {
@@ -1661,11 +1773,12 @@ impl ChatViewState {
                 lines.push(header);
                 line_index += 1;
             }
+            let tokens = crate::terminal_theme::theme_tokens(self.theme);
             let tool_lines = self
                 .tools
                 .iter()
                 .find(|tool| tool.entry == entry_index)
-                .map(|tool| tool.lines(width));
+                .map(|tool| tool.lines_with_theme(width, tokens));
             let reflowed_entry_lines = entry.lines_for_width(width);
             let empty_user_line = [Line::default()];
             let content_lines = if let Some(lines) = tool_lines.as_ref() {

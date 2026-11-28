@@ -31,8 +31,10 @@ pub(in crate::orchestration) async fn execute(
                 && let Some(skill) = crate::skills::skill_for_read_path(root, &input.path)
             {
                 let memory = MemoryStore::open_default()?;
-                return crate::skills::read_skill_file(&memory, &skill, chat_id, config)
-                    .map_err(|error| OrchestrationError::Agent(error.to_string()));
+                let content = crate::skills::read_skill_file(&memory, &skill, chat_id, config)
+                    .map_err(|error| OrchestrationError::Agent(error.to_string()))?;
+                reliability::record_file_read(Path::new(&skill.source_path));
+                return Ok(content);
             }
             // Explicit line-range reads are previews, never successful full skill loads.
             // Known global skills may live outside the workspace, but still require
@@ -45,8 +47,14 @@ pub(in crate::orchestration) async fn execute(
             };
             let start = input.start_line.unwrap_or(1);
             let end = input.end_line.unwrap_or_else(|| start.saturating_add(239));
-            Ok(read_code_file(&path, start, end, config)
-                .map_err(|e| OrchestrationError::Agent(e.to_string()))?)
+            let content = read_code_file(&path, start, end, config)
+                .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+            // Only record the file as fully read (unlocking full-file `write_file` overwrite)
+            // when the read began at line 1 and was not truncated before the end of the file.
+            if start == 1 && !content.contains("the rest of the file was NOT included") {
+                reliability::record_file_read(&path);
+            }
+            Ok(content)
         }
         "note_write" => {
             let file_name = if !input.note_path.is_empty() {
@@ -101,26 +109,38 @@ pub(in crate::orchestration) async fn execute(
                 Err(e) => {
                     let target_full_path = root.join(&patch.path);
                     if let Ok(file_content) = std::fs::read_to_string(&target_full_path) {
-                        for (idx, hunk) in patch.hunks.iter().enumerate() {
-                            let occurrences = file_content.matches(hunk.old_text.as_str()).count();
-                            if occurrences == 0 {
-                                let guidance = crate::orchestration::diagnostics::format_patch_not_found_guidance(
-                                    &file_content,
-                                    &hunk.old_text,
-                                    idx + 1,
-                                    &patch.path,
-                                );
-                                return Err(OrchestrationError::Agent(guidance));
-                            } else if occurrences > 1 && !hunk.replace_all {
-                                let guidance = crate::orchestration::diagnostics::format_ambiguous_patch_guidance(
-                                    &file_content,
-                                    &hunk.old_text,
-                                    idx + 1,
-                                    &patch.path,
-                                    occurrences,
-                                );
-                                return Err(OrchestrationError::Agent(guidance));
+                        match &e {
+                            crate::code_tools::CodeInspectionError::PatchTextNotFound {
+                                index,
+                                ..
+                            } => {
+                                if let Some(hunk) = patch.hunks.get(index.saturating_sub(1)) {
+                                    let guidance = crate::orchestration::diagnostics::format_patch_not_found_guidance(
+                                        &file_content,
+                                        &hunk.old_text,
+                                        *index,
+                                        &patch.path,
+                                    );
+                                    return Err(OrchestrationError::Agent(guidance));
+                                }
                             }
+                            crate::code_tools::CodeInspectionError::AmbiguousPatchText {
+                                index,
+                                occurrences,
+                                ..
+                            } => {
+                                if let Some(hunk) = patch.hunks.get(index.saturating_sub(1)) {
+                                    let guidance = crate::orchestration::diagnostics::format_ambiguous_patch_guidance(
+                                        &file_content,
+                                        &hunk.old_text,
+                                        *index,
+                                        &patch.path,
+                                        *occurrences,
+                                    );
+                                    return Err(OrchestrationError::Agent(guidance));
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     return Err(OrchestrationError::Agent(e.to_string()));
@@ -167,7 +187,7 @@ pub(in crate::orchestration) async fn execute(
         }
         "write_file" => {
             let path_str = required(&input.path, "path")?;
-            validate_new_workspace_file(root, config, Path::new(path_str))?;
+            validate_workspace_file_write(root, config, Path::new(path_str))?;
             let edit = CodeEdit {
                 path: PathBuf::from(path_str),
                 content: input.file_content.clone(),

@@ -444,6 +444,10 @@ fn parse_model_notes(
     Ok(result)
 }
 
+pub(super) fn should_queue_linked_folder_note(config: &MintConfig, user_text: &str) -> bool {
+    !config.is_small_local_model() && user_text.trim().chars().count() >= 15
+}
+
 /// Fire-and-forget: after a chat turn, ask the model (in a second, separate
 /// call) whether it touched on a linked folder's topic closely enough to be
 /// worth a note, and if so append one to `<folder>/mint-notes/<date>.md`.
@@ -455,6 +459,9 @@ pub fn spawn_linked_folder_note(
     ai_text: String,
     source_turn_id: i64,
 ) {
+    if !should_queue_linked_folder_note(&config, &user_text) {
+        return;
+    }
     if configured_linked_folders(&config).is_ok_and(|folders| folders.is_empty()) {
         return;
     }
@@ -657,13 +664,16 @@ Use an empty notes array when nothing is worth saving."#
         messages: None,
         tools: None,
         temperature: config.temperature,
+        max_tokens: Some(512),
         ..Default::default()
     };
 
     let response = crate::chat::send_chat(config, &request).await?;
-    let notes = parse_model_notes(&response.text, &candidate_names).map_err(|e| {
-        OrchestrationError::Agent(format!("invalid linked-folder note response: {e}"))
-    })?;
+    let Ok(notes) = parse_model_notes(&response.text, &candidate_names) else {
+        // When a model replies in prose instead of the requested JSON shape, treat it
+        // as "no notes to save" rather than a transient failure that should be retried 3 times.
+        return Ok(false);
+    };
     let mut saved = false;
     for note in notes {
         let folder_name = note.folder.as_str();
@@ -931,5 +941,29 @@ mod tests {
             format_note_content("Tried a new place.", &["unknown#id".to_string()], &known),
             "Tried a new place."
         );
+    }
+
+    #[test]
+    fn linked_folder_note_skips_small_local_models_and_short_small_talk() {
+        let mut small_cfg = MintConfig::default();
+        small_cfg.ai_provider = "ollama".into();
+        small_cfg.ollama_model = "luna:270m".into();
+        assert!(!should_queue_linked_folder_note(
+            &small_cfg,
+            "Here is a detailed note about Cosplay albums and photography setup"
+        ));
+
+        let mut large_cfg = MintConfig::default();
+        large_cfg.ai_provider = "gemini".into();
+        large_cfg.gemini_model = "gemini-2.5-flash".into();
+        assert!(!should_queue_linked_folder_note(&large_cfg, "hi"));
+        assert!(!should_queue_linked_folder_note(
+            &large_cfg,
+            "what you name"
+        ));
+        assert!(should_queue_linked_folder_note(
+            &large_cfg,
+            "Here is a detailed note about Cosplay albums and photography setup"
+        ));
     }
 }

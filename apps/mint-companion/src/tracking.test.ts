@@ -112,4 +112,23 @@ describe('calculateStatusGesture', () => {
     expect(gesture.angleZ).toBe(0)
     expect(gesture.angleY).toBe(0)
   })
+
+  it('produces expression and motion overrides for interaction areas', async () => {
+    const { calculateInteractionGesture } = await import('./tracking')
+    const cheek = calculateInteractionGesture('cheek', 0.25)
+    expect(cheek.expressionOverride).toBe('Click')
+    expect(Math.abs(cheek.angleX)).toBeGreaterThan(0)
+
+    const lower = calculateInteractionGesture('lower body', 0.2)
+    expect(lower.expressionOverride).toBe('Dazed')
+
+    const settled = calculateInteractionGesture('cheek', 3.0)
+    expect(settled.expressionOverride).toBeNull()
+    expect(settled.angleX).toBe(0)
+    expect(settled.pout).toBe(0)
+
+    const head = calculateInteractionGesture('head', 0.25)
+    expect(head.eyeSmile).toBeGreaterThan(0)
+    expect(Math.abs(head.earTwitch)).toBeGreaterThan(0)
+  })
 })

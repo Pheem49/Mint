@@ -195,7 +195,13 @@ export function compactAgentProgressForPersistence(progress: AgentProgress[]): A
 }
 
 export function hasAgentToolActivity(progress: AgentProgress[]): boolean {
-  return progress.some((event) => event.type === 'ToolStart' || event.type === 'ToolEnd')
+  return progress.some(
+    (event) =>
+      event.type === 'ToolStart' ||
+      event.type === 'ToolEnd' ||
+      event.type === 'SubagentStarted' ||
+      event.type === 'SubagentFinished',
+  )
 }
 
 export function hasAgentDrawerActivity(progress: AgentProgress[]): boolean {

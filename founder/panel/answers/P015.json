@@ -1,0 +1,13 @@
+{
+  "id": "P015",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "I already pay $20-$30/mo for Cursor and Claude Code and my whole daily workflow is dialed into them, so a $15/mo Pro tier on top isn't worth paying for out of the gate. If I got curious about the phone check-ins or worktree checkpoints, I'd just test the free MIT CLI with my own API key first rather than subscribing.",
+  "objection": "Why pay another $15/mo and disrupt a setup that already ships code fast when I haven't seen proof that Mint is actually faster or safer than Claude Code, especially when a hosted chat relay sounds like one more thing to trust with repo access?",
+  "would_change_my_mind": "Benchmarks or a side-by-side demo showing the worktree checkpoints and Telegram/Slack handoff actually save me time over Claude Code without slowing down my edits.",
+  "price_too_cheap": 4,
+  "price_cheap": 10,
+  "price_expensive": 20,
+  "price_too_expensive": 30
+}

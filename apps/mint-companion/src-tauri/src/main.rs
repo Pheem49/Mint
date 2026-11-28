@@ -453,8 +453,8 @@ fn resize_companion(window: tauri::WebviewWindow, width: u32, height: u32) -> Re
     window.unmaximize().map_err(|error| error.to_string())?;
     window
         .set_size(tauri::LogicalSize::new(
-            width.clamp(340, 2000),
-            height.clamp(560, 2000),
+            width.clamp(260, 2000),
+            height.clamp(360, 2000),
         ))
         .map_err(|error| error.to_string())
 }

@@ -483,27 +483,327 @@ pub fn build_code_patch(
     let path = workspace_path(&root, &path, Capability::Write, config)?;
     let mut content = read_existing_content(&path)?;
     for (index, hunk) in hunks.iter().enumerate() {
-        let occurrences = content.matches(hunk.old_text.as_str()).count();
-        if occurrences == 0 {
-            return Err(CodeInspectionError::PatchTextNotFound {
-                path,
-                index: index + 1,
+        content = apply_patch_hunk(&content, hunk, &path, index + 1)?;
+    }
+    Ok(CodeEdit { path, content })
+}
+
+#[derive(Debug, Clone)]
+struct FileLineSpan<'a> {
+    start: usize,
+    content_end: usize,
+    full_end: usize,
+    text: &'a str,
+}
+
+fn split_file_line_spans(content: &str) -> Vec<FileLineSpan<'_>> {
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    let bytes = content.as_bytes();
+    while pos < bytes.len() {
+        if let Some(rel_nl) = content[pos..].find('\n') {
+            let nl_idx = pos + rel_nl;
+            let content_end = if nl_idx > pos && bytes[nl_idx - 1] == b'\r' {
+                nl_idx - 1
+            } else {
+                nl_idx
+            };
+            spans.push(FileLineSpan {
+                start: pos,
+                content_end,
+                full_end: nl_idx + 1,
+                text: &content[pos..content_end],
             });
-        }
-        if occurrences > 1 && !hunk.replace_all {
-            return Err(CodeInspectionError::AmbiguousPatchText {
-                path,
-                index: index + 1,
-                occurrences,
+            pos = nl_idx + 1;
+        } else {
+            let content_end = if bytes.last() == Some(&b'\r') {
+                bytes.len() - 1
+            } else {
+                bytes.len()
+            };
+            spans.push(FileLineSpan {
+                start: pos,
+                content_end,
+                full_end: bytes.len(),
+                text: &content[pos..content_end],
             });
+            break;
         }
-        content = if hunk.replace_all {
+    }
+    spans
+}
+
+fn split_patch_lines(text: &str) -> (Vec<&str>, bool) {
+    let stripped = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'));
+    let has_trailing_newline = stripped.is_some();
+    let body = stripped.unwrap_or(text);
+    if body.is_empty() {
+        return (Vec::new(), has_trailing_newline);
+    }
+    let lines = body
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    (lines, has_trailing_newline)
+}
+
+fn leading_indent_width(s: &str) -> usize {
+    s.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+fn leading_whitespace_prefix(s: &str) -> &str {
+    let byte_len: usize = s
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(char::len_utf8)
+        .sum();
+    &s[..byte_len]
+}
+
+fn reindent_replacement_lines(
+    matched_spans: &[FileLineSpan<'_>],
+    old_lines: &[&str],
+    new_lines: &[&str],
+) -> Vec<String> {
+    // Find the first non-empty line pair to anchor the indentation delta
+    let anchor = matched_spans
+        .iter()
+        .zip(old_lines.iter())
+        .find(|(span, old)| !span.text.trim().is_empty() && !old.trim().is_empty());
+
+    let Some((anchor_span, anchor_old)) = anchor else {
+        return new_lines.iter().map(|s| (*s).to_string()).collect();
+    };
+
+    let file_prefix = leading_whitespace_prefix(anchor_span.text);
+    let old_prefix = leading_whitespace_prefix(anchor_old);
+    if file_prefix == old_prefix {
+        return new_lines.iter().map(|s| (*s).to_string()).collect();
+    }
+
+    let file_width = leading_indent_width(anchor_span.text);
+    let old_width = leading_indent_width(anchor_old);
+    let uses_tabs = file_prefix.contains('\t');
+
+    new_lines
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() {
+                return String::new();
+            }
+            if !uses_tabs
+                && !old_prefix.contains('\t')
+                && let Some(rest) = line.strip_prefix(old_prefix)
+            {
+                return format!("{file_prefix}{rest}");
+            }
+            let line_prefix = leading_whitespace_prefix(line);
+            let rest = &line[line_prefix.len()..];
+            let line_width = leading_indent_width(line);
+            let target_width = if file_width >= old_width {
+                line_width + (file_width - old_width)
+            } else {
+                line_width.saturating_sub(old_width - file_width)
+            };
+            let new_prefix = if uses_tabs {
+                let tabs = target_width / 4;
+                let spaces = target_width % 4;
+                format!("{}{}", "\t".repeat(tabs), " ".repeat(spaces))
+            } else {
+                " ".repeat(target_width)
+            };
+            format!("{new_prefix}{rest}")
+        })
+        .collect()
+}
+
+fn replace_matched_line_windows<F>(
+    content: &str,
+    spans: &[FileLineSpan<'_>],
+    matches: &[usize],
+    window_len: usize,
+    replace_all: bool,
+    old_has_trailing_nl: bool,
+    new_has_trailing_nl: bool,
+    line_sep: &str,
+    path: &Path,
+    hunk_index: usize,
+    mut build_lines: F,
+) -> Result<String, CodeInspectionError>
+where
+    F: FnMut(&[FileLineSpan<'_>]) -> Vec<String>,
+{
+    if matches.len() > 1 && !replace_all {
+        return Err(CodeInspectionError::AmbiguousPatchText {
+            path: path.to_path_buf(),
+            index: hunk_index,
+            occurrences: matches.len(),
+        });
+    }
+    let mut out = content.to_string();
+    let targets = if replace_all { matches } else { &matches[..1] };
+    for &start_idx in targets.iter().rev() {
+        let end_idx = start_idx + window_len - 1;
+        let matched_slice = &spans[start_idx..=end_idx];
+        let replacement_lines = build_lines(matched_slice);
+        let byte_start = spans[start_idx].start;
+        let (byte_end, append_trailing_sep) = if old_has_trailing_nl {
+            let has_nl_in_file = spans[end_idx].full_end > spans[end_idx].content_end;
+            (
+                spans[end_idx].full_end,
+                new_has_trailing_nl || has_nl_in_file,
+            )
+        } else {
+            (spans[end_idx].content_end, false)
+        };
+        let mut replacement = replacement_lines.join(line_sep);
+        if append_trailing_sep && !replacement_lines.is_empty() {
+            replacement.push_str(line_sep);
+        }
+        out.replace_range(byte_start..byte_end, &replacement);
+    }
+    Ok(out)
+}
+
+/// Applies a single `CodePatchHunk` using a 3-Tier fallback strategy (Claude Code / Cursor pattern):
+/// 1. Tier 1: Exact substring match.
+/// 2. Tier 2: Line-trimmed & CRLF-normalized match (exact leading indentation required, ignores trailing whitespace & `\r\n` vs `\n`).
+/// 3. Tier 3: Indentation-flexible block match (preserves relative indentation structure and auto-reindents `new_text` to match the file).
+fn apply_patch_hunk(
+    content: &str,
+    hunk: &CodePatchHunk,
+    path: &Path,
+    hunk_index: usize,
+) -> Result<String, CodeInspectionError> {
+    // Tier 1: Exact byte-for-byte substring match
+    let exact_occurrences = if hunk.old_text.is_empty() {
+        0
+    } else {
+        content.matches(hunk.old_text.as_str()).count()
+    };
+    if exact_occurrences == 1 || (exact_occurrences > 1 && hunk.replace_all) {
+        return Ok(if hunk.replace_all {
             content.replace(&hunk.old_text, &hunk.new_text)
         } else {
             content.replacen(&hunk.old_text, &hunk.new_text, 1)
-        };
+        });
     }
-    Ok(CodeEdit { path, content })
+    if exact_occurrences > 1 {
+        return Err(CodeInspectionError::AmbiguousPatchText {
+            path: path.to_path_buf(),
+            index: hunk_index,
+            occurrences: exact_occurrences,
+        });
+    }
+
+    let spans = split_file_line_spans(content);
+    let (old_lines, old_has_trailing_nl) = split_patch_lines(&hunk.old_text);
+    if old_lines.is_empty() || spans.len() < old_lines.len() {
+        return Err(CodeInspectionError::PatchTextNotFound {
+            path: path.to_path_buf(),
+            index: hunk_index,
+        });
+    }
+
+    let (new_lines, new_has_trailing_nl) = split_patch_lines(&hunk.new_text);
+    let line_sep = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let window_len = old_lines.len();
+
+    // Tier 2: Line-trimmed & CRLF-normalized match (exact leading whitespace preserved)
+    let mut tier2_matches: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i + window_len <= spans.len() {
+        let matched = spans[i..i + window_len]
+            .iter()
+            .zip(old_lines.iter())
+            .all(|(span, old)| span.text.trim_end() == old.trim_end());
+        if matched {
+            tier2_matches.push(i);
+            i += window_len;
+        } else {
+            i += 1;
+        }
+    }
+
+    if !tier2_matches.is_empty() {
+        return replace_matched_line_windows(
+            content,
+            &spans,
+            &tier2_matches,
+            window_len,
+            hunk.replace_all,
+            old_has_trailing_nl,
+            new_has_trailing_nl,
+            line_sep,
+            path,
+            hunk_index,
+            |_| new_lines.iter().map(|s| (*s).to_string()).collect(),
+        );
+    }
+
+    // Tier 3: Indentation-flexible match (requires at least one non-empty line and consistent relative indent)
+    let has_non_empty = old_lines.iter().any(|l| !l.trim().is_empty());
+    if has_non_empty {
+        let mut tier3_matches: Vec<usize> = Vec::new();
+        let mut idx = 0;
+        while idx + window_len <= spans.len() {
+            let candidate = &spans[idx..idx + window_len];
+            let text_matches = candidate
+                .iter()
+                .zip(old_lines.iter())
+                .all(|(span, old)| span.text.trim() == old.trim());
+            if text_matches {
+                // Verify consistent relative indentation across non-empty lines
+                let mut deltas: Vec<isize> = Vec::new();
+                for (span, old) in candidate.iter().zip(old_lines.iter()) {
+                    if !span.text.trim().is_empty() {
+                        let fw = leading_indent_width(span.text) as isize;
+                        let ow = leading_indent_width(old) as isize;
+                        deltas.push(fw - ow);
+                    }
+                }
+                let relative_indent_consistent = deltas
+                    .first()
+                    .is_some_and(|first| deltas.iter().all(|d| *d == *first));
+                if relative_indent_consistent {
+                    tier3_matches.push(idx);
+                    idx += window_len;
+                    continue;
+                }
+            }
+            idx += 1;
+        }
+
+        if !tier3_matches.is_empty() {
+            return replace_matched_line_windows(
+                content,
+                &spans,
+                &tier3_matches,
+                window_len,
+                hunk.replace_all,
+                old_has_trailing_nl,
+                new_has_trailing_nl,
+                line_sep,
+                path,
+                hunk_index,
+                |matched_slice| reindent_replacement_lines(matched_slice, &old_lines, &new_lines),
+            );
+        }
+    }
+
+    Err(CodeInspectionError::PatchTextNotFound {
+        path: path.to_path_buf(),
+        index: hunk_index,
+    })
 }
 
 pub fn propose_code_edits(
@@ -1120,6 +1420,130 @@ mod tests {
 
         let hits_all = search_code(&root, "keyword", 10, &config).unwrap();
         assert_eq!(hits_all.len(), 4);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn patch_matches_with_trailing_whitespace_and_crlf_differences() {
+        let root = std::env::temp_dir().join("mint-code-tools-patch-tier2");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        // File has CRLF line endings and trailing spaces on line 2
+        fs::write(
+            root.join("app.rs"),
+            "fn compute() {\r\n    let x = 10;   \r\n    let y = 20;\r\n}\r\n",
+        )
+        .unwrap();
+
+        let edit = build_code_patch(
+            &root,
+            PathBuf::from("app.rs"),
+            &[CodePatchHunk {
+                old_text: "    let x = 10;\n    let y = 20;".into(),
+                new_text: "    let x = 100;\n    let y = 200;".into(),
+                replace_all: false,
+            }],
+            &config_for(&root),
+        )
+        .unwrap();
+
+        assert_eq!(
+            edit.content,
+            "fn compute() {\r\n    let x = 100;\r\n    let y = 200;\r\n}\r\n"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn patch_matches_with_indentation_shift_and_reindents_new_text() {
+        let root = std::env::temp_dir().join("mint-code-tools-patch-tier3");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        // File is indented by 8 spaces inside an impl block
+        fs::write(
+            root.join("service.rs"),
+            "impl Service {\n    fn run(&self) {\n        if self.ready {\n            self.execute();\n        }\n    }\n}\n",
+        )
+        .unwrap();
+
+        // Model supplied hunk with only 2-space base indent instead of 8-space base indent
+        let edit = build_code_patch(
+            &root,
+            PathBuf::from("service.rs"),
+            &[CodePatchHunk {
+                old_text: "  if self.ready {\n      self.execute();\n  }".into(),
+                new_text: "  if self.ready {\n      self.prepare();\n      self.execute();\n  }"
+                    .into(),
+                replace_all: false,
+            }],
+            &config_for(&root),
+        )
+        .unwrap();
+
+        assert_eq!(
+            edit.content,
+            "impl Service {\n    fn run(&self) {\n        if self.ready {\n            self.prepare();\n            self.execute();\n        }\n    }\n}\n"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn patch_fuzzy_tiers_still_reject_ambiguous_matches() {
+        let root = std::env::temp_dir().join("mint-code-tools-patch-tier3-ambiguous");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("dup.rs"),
+            "fn a() {\n    let val = 1;\n}\nfn b() {\n        let val = 1;\n}\n",
+        )
+        .unwrap();
+
+        let err = build_code_patch(
+            &root,
+            PathBuf::from("dup.rs"),
+            &[CodePatchHunk {
+                old_text: "  let val = 1;".into(),
+                new_text: "  let val = 2;".into(),
+                replace_all: false,
+            }],
+            &config_for(&root),
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            err,
+            CodeInspectionError::AmbiguousPatchText { occurrences: 2, .. }
+        ));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn patch_reindents_pure_tabs_cleanly_when_hunk_uses_spaces() {
+        let root = std::env::temp_dir().join("mint-code-tools-patch-tabs");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("tabs.go"),
+            "func run() {\n\tif ready {\n\t\texecute()\n\t}\n}\n",
+        )
+        .unwrap();
+
+        let edit = build_code_patch(
+            &root,
+            PathBuf::from("tabs.go"),
+            &[CodePatchHunk {
+                old_text: "    if ready {\n        execute()\n    }".into(),
+                new_text: "    if ready {\n        prepare()\n        execute()\n    }".into(),
+                replace_all: false,
+            }],
+            &config_for(&root),
+        )
+        .unwrap();
+
+        assert_eq!(
+            edit.content,
+            "func run() {\n\tif ready {\n\t\tprepare()\n\t\texecute()\n\t}\n}\n"
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

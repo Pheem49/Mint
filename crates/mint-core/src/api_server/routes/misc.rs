@@ -1,4 +1,5 @@
 use super::RequestCtx;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpStream;
 
 use super::super::*;
@@ -23,7 +24,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
         route,
         query,
         body,
-        request_str: _request_str,
+        request_str,
         request_bytes,
         header_end,
         auth_label: _auth_label,
@@ -499,13 +500,40 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             match prepared {
                 Ok(media) => match tokio::fs::File::open(&media.path).await {
                     Ok(mut file) => {
-                        let headers = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-                            media.mime_type, media.byte_length
-                        );
+                        let range_header = extract_range_header(request_str, header_end);
                         let mut socket = socket;
-                        if socket.write_all(headers.as_bytes()).await.is_ok() {
-                            let _ = tokio::io::copy(&mut file, &mut socket).await;
+                        if let Some(range_val) = range_header {
+                            match parse_byte_range(range_val, media.byte_length) {
+                                Some((start, end)) => {
+                                    let len = end - start + 1;
+                                    if file.seek(std::io::SeekFrom::Start(start)).await.is_ok() {
+                                        let headers = format!(
+                                            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                                            media.mime_type, len, start, end, media.byte_length
+                                        );
+                                        if socket.write_all(headers.as_bytes()).await.is_ok() {
+                                            let mut limited = file.take(len);
+                                            let _ =
+                                                tokio::io::copy(&mut limited, &mut socket).await;
+                                        }
+                                    }
+                                }
+                                None => {
+                                    let headers = format!(
+                                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                                        media.byte_length
+                                    );
+                                    let _ = socket.write_all(headers.as_bytes()).await;
+                                }
+                            }
+                        } else {
+                            let headers = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                                media.mime_type, media.byte_length
+                            );
+                            if socket.write_all(headers.as_bytes()).await.is_ok() {
+                                let _ = tokio::io::copy(&mut file, &mut socket).await;
+                            }
                         }
                     }
                     Err(error) => {
@@ -674,9 +702,64 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
     }
 }
 
+fn extract_range_header(request_str: &str, header_end: usize) -> Option<&str> {
+    let head = &request_str[..header_end.min(request_str.len())];
+    for line in head.lines().skip(1) {
+        if let Some((name, val)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("range")
+        {
+            return Some(val.trim());
+        }
+    }
+    None
+}
+
+/// Parse a single HTTP `Range: bytes=<start>-<end>` header into inclusive `(start, end)` offsets.
+fn parse_byte_range(header_val: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header_val
+        .trim()
+        .strip_prefix("bytes=")?
+        .split(',')
+        .next()?
+        .trim();
+    let (start_str, end_str) = spec.split_once('-')?;
+    if start_str.is_empty() {
+        let suffix: u64 = end_str.trim().parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+    let start: u64 = start_str.trim().parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_str.trim().is_empty() {
+        total - 1
+    } else {
+        end_str.trim().parse::<u64>().ok()?.min(total - 1)
+    };
+    (start <= end).then_some((start, end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_byte_range_handles_open_closed_and_suffix_ranges() {
+        assert_eq!(parse_byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_byte_range("bytes=10-49", 100), Some((10, 49)));
+        assert_eq!(parse_byte_range("bytes=80-200", 100), Some((80, 99)));
+        assert_eq!(parse_byte_range("bytes=-25", 100), Some((75, 99)));
+        assert_eq!(parse_byte_range("bytes=100-", 100), None);
+        assert_eq!(parse_byte_range("bytes=50-10", 100), None);
+        assert_eq!(parse_byte_range("bytes=0-0", 0), None);
+    }
 
     #[test]
     fn review_model_query_preserves_literal_plus_percent_and_utf8() {

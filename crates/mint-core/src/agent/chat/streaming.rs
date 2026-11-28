@@ -2,7 +2,7 @@ use futures_util::StreamExt;
 use serde_json::Value;
 
 use super::{ProviderReply, anthropic_input_tokens, decode_tool_arguments, extract_think_tag};
-use crate::{ChatError, ChatStreamEvent, ToolCall};
+use crate::{ChatError, ChatStreamEvent, ContentBlock, ToolCall};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StreamFormat {
@@ -21,6 +21,11 @@ pub(super) struct StreamToolCall {
     pub(super) thought_signature: Option<String>,
 }
 
+pub(super) enum StreamThinkingEntry {
+    Thinking { thinking: String, signature: String },
+    RedactedThinking { data: String },
+}
+
 #[derive(Default)]
 pub(super) struct StreamReplyAccumulator {
     pub(super) text: String,
@@ -32,6 +37,7 @@ pub(super) struct StreamReplyAccumulator {
     pub(super) input_tokens: Option<u32>,
     pub(super) output_tokens: Option<u32>,
     pub(super) anthropic_blocks: std::collections::HashMap<usize, usize>,
+    pub(super) anthropic_thinking_blocks: std::collections::BTreeMap<usize, StreamThinkingEntry>,
 }
 
 impl StreamReplyAccumulator {
@@ -325,21 +331,53 @@ impl StreamReplyAccumulator {
             Some("content_block_start") => {
                 let block_index = value["index"].as_u64().unwrap_or(0) as usize;
                 let block = &value["content_block"];
-                if block["type"].as_str() == Some("tool_use") {
-                    let tool_index = self.tool_calls.len();
-                    let tool = self.tool_at(tool_index);
-                    tool.id = block["id"].as_str().unwrap_or_default().to_owned();
-                    tool.name = block["name"].as_str().unwrap_or_default().to_owned();
-                    self.anthropic_blocks.insert(block_index, tool_index);
-                    on_event(ChatStreamEvent::ToolCallDelta {
-                        index: tool_index,
-                        name: block["name"].as_str().map(str::to_owned),
-                        arguments: None,
-                        input: None,
-                    });
+                match block["type"].as_str() {
+                    Some("tool_use") => {
+                        let tool_index = self.tool_calls.len();
+                        let tool = self.tool_at(tool_index);
+                        tool.id = block["id"].as_str().unwrap_or_default().to_owned();
+                        tool.name = block["name"].as_str().unwrap_or_default().to_owned();
+                        self.anthropic_blocks.insert(block_index, tool_index);
+                        on_event(ChatStreamEvent::ToolCallDelta {
+                            index: tool_index,
+                            name: block["name"].as_str().map(str::to_owned),
+                            arguments: None,
+                            input: None,
+                        });
+                    }
+                    Some("thinking") => {
+                        let initial_thinking =
+                            block["thinking"].as_str().unwrap_or_default().to_owned();
+                        let initial_signature =
+                            block["signature"].as_str().unwrap_or_default().to_owned();
+                        if !initial_thinking.is_empty() {
+                            self.push_reasoning(&initial_thinking, on_event);
+                        }
+                        self.anthropic_thinking_blocks.insert(
+                            block_index,
+                            StreamThinkingEntry::Thinking {
+                                thinking: initial_thinking,
+                                signature: initial_signature,
+                            },
+                        );
+                    }
+                    Some("redacted_thinking") => {
+                        if let Some(data) = block["data"].as_str()
+                            && !data.is_empty()
+                        {
+                            self.anthropic_thinking_blocks.insert(
+                                block_index,
+                                StreamThinkingEntry::RedactedThinking {
+                                    data: data.to_owned(),
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
                 }
             }
             Some("content_block_delta") => {
+                let block_index = value["index"].as_u64().unwrap_or(0) as usize;
                 let delta = &value["delta"];
                 match delta["type"].as_str() {
                     Some("text_delta") => {
@@ -350,10 +388,41 @@ impl StreamReplyAccumulator {
                     Some("thinking_delta") => {
                         if let Some(thinking) = delta["thinking"].as_str() {
                             self.push_reasoning(thinking, on_event);
+                            if let Some(StreamThinkingEntry::Thinking {
+                                thinking: acc_thinking,
+                                ..
+                            }) = self.anthropic_thinking_blocks.get_mut(&block_index)
+                            {
+                                acc_thinking.push_str(thinking);
+                            } else {
+                                self.anthropic_thinking_blocks.insert(
+                                    block_index,
+                                    StreamThinkingEntry::Thinking {
+                                        thinking: thinking.to_owned(),
+                                        signature: String::new(),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    Some("signature_delta") => {
+                        if let Some(sig) = delta["signature"].as_str() {
+                            if let Some(StreamThinkingEntry::Thinking { signature, .. }) =
+                                self.anthropic_thinking_blocks.get_mut(&block_index)
+                            {
+                                signature.push_str(sig);
+                            } else {
+                                self.anthropic_thinking_blocks.insert(
+                                    block_index,
+                                    StreamThinkingEntry::Thinking {
+                                        thinking: String::new(),
+                                        signature: sig.to_owned(),
+                                    },
+                                );
+                            }
                         }
                     }
                     Some("input_json_delta") => {
-                        let block_index = value["index"].as_u64().unwrap_or(0) as usize;
                         if let Some(tool_index) = self.anthropic_blocks.get(&block_index).copied()
                             && let Some(json) = delta["partial_json"].as_str()
                         {
@@ -406,7 +475,35 @@ impl StreamReplyAccumulator {
                 }
             })
             .collect();
-        if clean_text.is_empty() && calls.is_empty() && thought.is_none() {
+        let thinking_blocks: Vec<ContentBlock> = self
+            .anthropic_thinking_blocks
+            .into_values()
+            .filter_map(|entry| match entry {
+                StreamThinkingEntry::Thinking {
+                    thinking,
+                    signature,
+                } => {
+                    let sig = (!signature.is_empty()).then_some(signature);
+                    if !thinking.is_empty() || sig.is_some() {
+                        Some(ContentBlock::Thinking {
+                            thinking,
+                            signature: sig,
+                        })
+                    } else {
+                        None
+                    }
+                }
+                StreamThinkingEntry::RedactedThinking { data } => {
+                    (!data.is_empty()).then_some(ContentBlock::RedactedThinking { data })
+                }
+            })
+            .collect();
+        let thinking_blocks = (!thinking_blocks.is_empty()).then_some(thinking_blocks);
+        if clean_text.is_empty()
+            && calls.is_empty()
+            && thought.is_none()
+            && thinking_blocks.is_none()
+        {
             return Err(ChatError::MissingResponseText);
         }
         Ok(ProviderReply {
@@ -417,6 +514,7 @@ impl StreamReplyAccumulator {
                 clean_text
             },
             thought,
+            thinking_blocks,
             tool_calls: (!calls.is_empty()).then_some(calls),
             stop_reason: self.stop_reason,
             input_tokens: self.input_tokens,

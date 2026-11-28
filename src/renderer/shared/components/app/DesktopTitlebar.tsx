@@ -13,7 +13,6 @@ interface DesktopTitlebarProps {
   onOpenWorkspace: () => void
   onShowWorkspace: () => void
   onOpenTerminal: () => void
-  onToggleTerminal: () => void
   onOpenBrowser: () => void
   toolsPanelOpen: boolean
   backgroundTaskCount?: number
@@ -39,7 +38,6 @@ export default function DesktopTitlebar({
   onOpenWorkspace,
   onShowWorkspace,
   onOpenTerminal,
-  onToggleTerminal,
   onOpenBrowser,
   toolsPanelOpen,
   backgroundTaskCount,
@@ -202,14 +200,15 @@ export default function DesktopTitlebar({
       else if (key === 'b') { event.preventDefault(); onToggleSidebar() }
       else if (key === ',') { event.preventDefault(); onOpenSettings() }
       else if (key === '/') { event.preventDefault(); setShortcutsOpen(true) }
-      else if (event.code === 'Backquote') { event.preventDefault(); onToggleTerminal() }
+      else if (event.code === 'Backquote' && event.shiftKey) { event.preventDefault(); onOpenTerminal() }
+      else if (event.code === 'Backquote') { event.preventDefault(); onToggleToolsPanel() }
       else if (key === '+' || key === '=') { event.preventDefault(); updateZoom(zoom + 0.1) }
       else if (key === '-') { event.preventDefault(); updateZoom(zoom - 0.1) }
       else if (key === '0') { event.preventDefault(); updateZoom(1) }
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [zoom, onNewChat, onOpenWorkspace, onOpenBrowser, onOpenSettings, onToggleSidebar, onToggleTerminal, workspaceActive, history.undo, history.busy, sending])
+  }, [zoom, onNewChat, onOpenWorkspace, onOpenBrowser, onOpenSettings, onToggleSidebar, onOpenTerminal, onToggleToolsPanel, workspaceActive, history.undo, history.busy, sending])
 
   const runMenuAction = (action: () => void | Promise<void>) => {
     void action()
@@ -234,7 +233,7 @@ export default function DesktopTitlebar({
     ],
     View: [
       { label: sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar', shortcut: 'Ctrl+B', action: onToggleSidebar },
-      { label: 'Toggle terminal', shortcut: 'Ctrl+`', action: onToggleTerminal },
+      { label: toolsPanelOpen ? 'Hide tools panel' : 'Show tools panel', shortcut: 'Ctrl+`', action: onToggleToolsPanel },
       { label: 'Open in default browser', shortcut: 'Ctrl+Shift+B', action: onOpenBrowser },
       { label: 'Zoom in', shortcut: 'Ctrl++', action: () => updateZoom(zoom + 0.1) },
       { label: 'Zoom out', shortcut: 'Ctrl+-', action: () => updateZoom(zoom - 0.1) },
@@ -327,7 +326,7 @@ export default function DesktopTitlebar({
               <div><dt>New chat</dt><dd><kbd>Ctrl+N</kbd></dd></div>
               <div><dt>Open workspace</dt><dd><kbd>Ctrl+O</kbd></dd></div>
               <div><dt>Toggle sidebar</dt><dd><kbd>Ctrl+B</kbd></dd></div>
-              <div><dt>Toggle terminal</dt><dd><kbd>Ctrl+`</kbd></dd></div>
+              <div><dt>Toggle tools panel</dt><dd><kbd>Ctrl+`</kbd></dd></div>
               <div><dt>Open in default browser</dt><dd><kbd>Ctrl+Shift+B</kbd></dd></div>
               <div><dt>Settings</dt><dd><kbd>Ctrl+,</kbd></dd></div>
               <div><dt>Zoom</dt><dd><kbd>Ctrl++</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></dd></div>

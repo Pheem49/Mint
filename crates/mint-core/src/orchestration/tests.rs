@@ -100,6 +100,30 @@ fn patch_decoding_preserves_strict_types_and_rejects_ambiguous_targets() {
     );
 }
 
+#[test]
+fn empty_string_collection_fields_in_finish_input_are_pruned_cleanly() {
+    let input = parse_tool_input(
+        "finish",
+        serde_json::json!({
+            "summary": "All done",
+            "completionStatus": "verified",
+            "verification": "ls -la images/ succeeded",
+            "inputs": "",
+            "commands": "",
+            "steps": "",
+            "tasks": "",
+            "options": "",
+            "order": "",
+            "emotions": ""
+        }),
+    )
+    .expect("empty strings in collection fields should be pruned to defaults");
+    assert_eq!(input.summary, "All done");
+    assert_eq!(input.completion_status, "verified");
+    assert!(input.inputs.is_empty());
+    assert!(input.commands.is_empty());
+}
+
 fn test_list_call(id: &str, input: Value) -> crate::chat::ToolCall {
     crate::chat::ToolCall {
         id: id.into(),
@@ -1289,19 +1313,11 @@ async fn multi_turn_conversation_continuity_propagates_into_native_messages_and_
 
     // System prompt in native mode must NOT contain duplicate text transcript
     let config = MintConfig::default();
-    let root = std::path::PathBuf::from("/tmp");
-    let system_prompt = construct_system_prompt(
-        &config,
-        &store,
-        chat_id,
-        &root,
-        current_task,
-        false,
-        true,
-        None,
-        None,
-    );
+    let system_prompt = construct_system_prompt(&config, &store, chat_id, false, true, None, None);
     assert!(!system_prompt.contains("Recent conversation context:"));
+    let system_prompt_other_query =
+        construct_system_prompt(&config, &store, chat_id, false, true, None, None);
+    assert_eq!(system_prompt, system_prompt_other_query);
 
     // Verify compaction boundary preserves all 4 historical turns + initial task
     for i in 0..5 {
@@ -1373,9 +1389,13 @@ fn shorthand_finish_allows_string_finish_as_summary() {
     assert_eq!(decision.input.summary, "all done!");
 }
 
-#[test]
-fn write_file_policy_rejects_existing_workspace_file() {
-    let root = std::env::temp_dir().join(format!("mint-write-file-policy-{}", std::process::id()));
+#[tokio::test]
+async fn write_file_policy_blocks_blind_overwrite_until_file_is_read_in_turn() {
+    let root = std::env::temp_dir().join(format!(
+        "mint-write-file-policy-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     std::fs::create_dir_all(&root).unwrap();
     let target = root.join("existing.txt");
     std::fs::write(&target, "already here").unwrap();
@@ -1387,13 +1407,60 @@ fn write_file_policy_rejects_existing_workspace_file() {
         ..MintConfig::default()
     };
 
-    let result = validate_new_workspace_file(&root, &config, Path::new("existing.txt"));
+    reliability::scope(async {
+        // 1. New file creation works immediately without prior read
+        assert!(validate_workspace_file_write(&root, &config, Path::new("brand_new.txt")).is_ok());
 
-    assert!(
-        matches!(result, Err(OrchestrationError::Agent(message)) if message.contains("Use apply_patch"))
-    );
-    let _ = std::fs::remove_file(target);
-    let _ = std::fs::remove_dir(root);
+        // 2. Existing file is blocked from blind overwrite before read_file
+        let blind = validate_workspace_file_write(&root, &config, Path::new("existing.txt"));
+        assert!(
+            matches!(blind, Err(OrchestrationError::Agent(ref msg)) if msg.contains("Call read_file")),
+            "expected read-before-overwrite error, got: {blind:?}"
+        );
+
+        // 3. Reading the file via tools::files::execute unlocks write_file overwrite for this turn
+        let read_input = AgentInput {
+            path: "existing.txt".into(),
+            ..Default::default()
+        };
+        let read_out = tools::files::execute(
+            "read_file",
+            &read_input,
+            &root,
+            &config,
+            "test-turn",
+            &mut |_| Ok(ApprovalOutcome::Approved),
+        )
+        .await
+        .unwrap();
+        assert!(read_out.contains("already here"));
+
+        assert!(validate_workspace_file_write(&root, &config, Path::new("existing.txt")).is_ok());
+
+        // 4. Executing write_file now overwrites cleanly after approval
+        let write_input = AgentInput {
+            path: "existing.txt".into(),
+            file_content: "completely rewritten content\n".into(),
+            ..Default::default()
+        };
+        tools::files::execute(
+            "write_file",
+            &write_input,
+            &root,
+            &config,
+            "test-turn",
+            &mut |_| Ok(ApprovalOutcome::Approved),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "completely rewritten content\n"
+        );
+    })
+    .await;
+
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

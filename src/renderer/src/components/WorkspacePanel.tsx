@@ -54,10 +54,11 @@ interface TreeNodeProps {
   level: number
   expanded: Set<string>
   onToggle: (path: string) => void
+  onOpenFile?: (entry: WorkspaceTreeEntry) => void
   onContextMenu: (event: React.MouseEvent<HTMLButtonElement>, entry: WorkspaceTreeEntry) => void
 }
 
-function TreeNode({ workspacePath, entry, level, expanded, onToggle, onContextMenu }: TreeNodeProps) {
+function TreeNode({ workspacePath, entry, level, expanded, onToggle, onOpenFile, onContextMenu }: TreeNodeProps) {
   const open = expanded.has(entry.path)
   const isDirectory = entry.kind === 'directory'
   const hasChildren = entry.children.length > 0
@@ -72,7 +73,13 @@ function TreeNode({ workspacePath, entry, level, expanded, onToggle, onContextMe
         type="button"
         className={`workspace-tree-row ${isDirectory ? 'is-directory' : 'is-file'}`}
         style={{ paddingLeft: `${level * 16 + 8}px` }}
-        onClick={() => isDirectory && hasChildren && onToggle(entry.path)}
+        onClick={() => {
+          if (isDirectory) {
+            if (hasChildren) onToggle(entry.path)
+          } else {
+            onOpenFile?.(entry)
+          }
+        }}
         onContextMenu={(event) => onContextMenu(event, entry)}
         aria-haspopup="menu"
         aria-expanded={isDirectory ? open : undefined}
@@ -101,7 +108,7 @@ function TreeNode({ workspacePath, entry, level, expanded, onToggle, onContextMe
       {isDirectory && open && hasChildren && (
         <div className="workspace-tree-children">
           {entry.children.map((child) => (
-            <TreeNode key={child.path} workspacePath={workspacePath} entry={child} level={level + 1} expanded={expanded} onToggle={onToggle} onContextMenu={onContextMenu} />
+            <TreeNode key={child.path} workspacePath={workspacePath} entry={child} level={level + 1} expanded={expanded} onToggle={onToggle} onOpenFile={onOpenFile} onContextMenu={onContextMenu} />
           ))}
         </div>
       )}
@@ -109,9 +116,10 @@ function TreeNode({ workspacePath, entry, level, expanded, onToggle, onContextMe
   )
 }
 
-function WorkspaceTree({ workspacePath, entries, onContextMenu }: {
+function WorkspaceTree({ workspacePath, entries, onOpenFile, onContextMenu }: {
   workspacePath: string
   entries: WorkspaceTreeEntry[]
+  onOpenFile?: TreeNodeProps['onOpenFile']
   onContextMenu: TreeNodeProps['onContextMenu']
 }) {
   const storageKey = `mint:workspace-expanded-folders:${encodeURIComponent(workspacePath)}`
@@ -129,7 +137,7 @@ function WorkspaceTree({ workspacePath, entries, onContextMenu }: {
     try { window.localStorage.setItem(storageKey, JSON.stringify([...next])) } catch { /* Keep this view usable when storage is unavailable. */ }
   }
   return <div className="workspace-tree">
-    {entries.map(entry => <TreeNode key={entry.path} workspacePath={workspacePath} entry={entry} level={0} expanded={expanded} onToggle={toggle} onContextMenu={onContextMenu} />)}
+    {entries.map(entry => <TreeNode key={entry.path} workspacePath={workspacePath} entry={entry} level={0} expanded={expanded} onToggle={toggle} onOpenFile={onOpenFile} onContextMenu={onContextMenu} />)}
   </div>
 }
 
@@ -257,9 +265,8 @@ export default function WorkspacePanel({ agentMode, sending, workspacePath, onEn
     finally { setMutationPending(false) }
   }
 
-  const openPreview = async () => {
-    if (!menu || !onOpenPreview || mutationPending) return
-    const { entry } = menu
+  const previewEntry = async (entry: WorkspaceTreeEntry) => {
+    if (entry.kind !== 'file' || !onOpenPreview || mutationPending) return
     const root = workspacePath
     closeMenu()
     setMutationPending(true)
@@ -267,6 +274,10 @@ export default function WorkspacePanel({ agentMode, sending, workspacePath, onEn
     try { await onOpenPreview(root, entry.path) }
     catch (reason) { if (workspacePathRef.current === root) setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setMutationPending(false) }
+  }
+
+  const openPreview = () => {
+    if (menu) void previewEntry(menu.entry)
   }
 
   const openMoveDialog = (mode: 'rename' | 'move') => {
@@ -411,7 +422,7 @@ export default function WorkspacePanel({ agentMode, sending, workspacePath, onEn
               </span>
               <span>{tree.name}</span>
             </div>
-            <WorkspaceTree key={normalizeWorkspacePath(workspacePath)} workspacePath={normalizeWorkspacePath(workspacePath)} entries={tree.children} onContextMenu={handleContextMenu} />
+            <WorkspaceTree key={normalizeWorkspacePath(workspacePath)} workspacePath={normalizeWorkspacePath(workspacePath)} entries={tree.children} onOpenFile={(entry) => { void previewEntry(entry) }} onContextMenu={handleContextMenu} />
           </>
         ) : (
           <div className="workspace-tree-empty">Select a project to show workspace files.</div>

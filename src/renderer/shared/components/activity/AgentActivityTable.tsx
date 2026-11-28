@@ -1,4 +1,4 @@
-import type { ArtifactFile } from '../../utils/artifacts'
+import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
 import { Fragment, useState } from 'react'
 import type { AgentActivityView, AgentActivity, AgentActivityGroup, TimelineItem, DirectoryEntryItem } from '../../utils/agentActivity'
 import {
@@ -35,6 +35,7 @@ export function InlineThoughtNote({ thought }: { thought: string }) {
 import {
   Brain,
   Calculator,
+  CircleDot,
   FileCode,
   Folder,
   Search,
@@ -52,6 +53,7 @@ interface Props {
   workspacePath?: string
   onReferenceFile?: (filePath: string) => void
   onOpenArtifact?: (artifact: ArtifactFile) => void
+  onInspectSubagent?: (subagentName: string) => void
 }
 
 function getFilename(target: string): string {
@@ -100,7 +102,7 @@ function extractResultPreview(action: string | undefined, result: string | undef
   if (action === 'read_file' || action === 'write_file' || action === 'edit_file' || action === 'apply_patch') return null
   if (action === 'list_files' || action === 'list_directory' || action === 'list_dir') {
     const summary = summarizeDirectoryListing(result)
-    if (summary) return `→ ${summary}`
+    if (summary) return `· ${summary}`
   }
   const cleaned = cleanCommandOutput(result)
   const firstLine = cleaned.trim().split('\n')[0].trim()
@@ -110,11 +112,11 @@ function extractResultPreview(action: string | undefined, result: string | undef
     const eqIdx = firstLine.indexOf('=')
     if (eqIdx !== -1) {
       const val = firstLine.slice(eqIdx + 1).trim()
-      if (val.length > 0 && val.length < 30) return `→ ${val}`
+      if (val.length > 0 && val.length < 30) return `· ${val}`
     }
   }
   if (firstLine.length > 0 && firstLine.length <= 35) {
-    return `→ ${firstLine}`
+    return `· ${firstLine}`
   }
   return null
 }
@@ -132,14 +134,30 @@ function renderStatusIndicator(state: AgentActivity['state']) {
   return <Check size={13} className="agent-activity-status-check" />
 }
 
+function resolveActivityFilePath(rawPath: string, workspacePath?: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed.startsWith('~/') || !workspacePath) return trimmed
+  const normWorkspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const rest = trimmed.slice(2)
+  const parts = normWorkspace.split('/').filter(Boolean)
+  for (let i = 0; i < parts.length; i += 1) {
+    const suffix = parts.slice(i).join('/')
+    if (rest === suffix) return '.'
+    if (rest.startsWith(`${suffix}/`)) return rest.slice(suffix.length + 1)
+  }
+  return trimmed
+}
+
 function DirectoryListingView({
   entries,
   workspacePath,
   onReferenceFile,
+  onOpenFile,
 }: {
   entries: DirectoryEntryItem[]
   workspacePath?: string
   onReferenceFile?: (filePath: string) => void
+  onOpenFile?: (filePath: string) => void
 }) {
   if (entries.length === 0) {
     return <div className="modern-directory-empty">(empty directory)</div>
@@ -191,6 +209,15 @@ function DirectoryListingView({
 
             <span
               className="modern-directory-item-name"
+              style={!isDir && onOpenFile ? { cursor: 'pointer' } : undefined}
+              onClick={
+                !isDir && onOpenFile
+                  ? (e) => {
+                      e.stopPropagation()
+                      onOpenFile(fullPath)
+                    }
+                  : undefined
+              }
               draggable={!isDir}
               onDragStart={
                 !isDir
@@ -231,7 +258,7 @@ function DirectoryListingView({
   )
 }
 
-export function AgentActivityTable({ activityView, progress, chatId, workspacePath, onReferenceFile, onOpenArtifact }: Props) {
+export function AgentActivityTable({ activityView, progress, chatId, workspacePath, onReferenceFile, onOpenArtifact, onInspectSubagent }: Props) {
   const groups: AgentActivityGroup[] = activityView.groups || groupActivities(activityView.items)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [expandedIndices, setExpandedIndices] = useState<Record<string, boolean>>({})
@@ -248,6 +275,16 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
       ...prev,
       [key]: !(prev[key] ?? defaultExpanded),
     }))
+  }
+
+  const openFilePreview = (filePath: string) => {
+    if (!onOpenArtifact || !filePath) return
+    const resolved = resolveActivityFilePath(filePath, workspacePath)
+    onOpenArtifact({
+      path: resolved,
+      workspacePath: workspacePath || undefined,
+      type: detectArtifactType(resolved),
+    })
   }
 
   const renderSingleItem = (activity: AgentActivity, itemKey: string) => {
@@ -274,6 +311,49 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
     const isItemExpanded = Boolean(expandedIndices[itemKey])
     const output = activity.result?.trim()
     const inlineResult = extractResultPreview(activity.action, output)
+    const isSubagentSpawn = activity.action === 'subagent_spawn'
+    if (isSubagentSpawn) {
+      const subName = activity.subagentName || activity.target
+      return (
+        <Fragment key={itemKey}>
+          <div
+            className={`agent-activity-item modern-timeline-row modern-timeline-subagent-row ${isItemExpanded ? 'is-expanded' : ''}`}
+            data-kind="subagent"
+            data-state={activity.state}
+            style={{ cursor: onInspectSubagent || output ? 'pointer' : 'default' }}
+            onClick={() => {
+              if (onInspectSubagent) {
+                onInspectSubagent(subName)
+              } else if (output) {
+                toggleExpandItem(itemKey)
+              }
+            }}
+          >
+            <span className="modern-timeline-verb">Started</span>
+            <span className="modern-timeline-icon-wrap modern-timeline-subagent-icon" aria-hidden="true">
+              <CircleDot size={14} className="agent-activity-subagent-dot-icon" />
+            </span>
+            <span
+              className="agent-activity-text modern-timeline-target modern-timeline-subagent-target"
+              title={`Inspect subagent: ${subName}`}
+            >
+              <span className="agent-activity-target-text modern-timeline-subagent-name">
+                {subName}
+              </span>
+            </span>
+            <span className="agent-activity-status-col modern-timeline-status-col">
+              {renderStatusIndicator(activity.state)}
+            </span>
+          </div>
+          {!onInspectSubagent && isItemExpanded && output && (
+            <div className="agent-activity-thought-body modern-thought-body modern-timeline-prose">
+              {renderFormattedMessage(cleanMarkdownOutput(output)) ?? output}
+            </div>
+          )}
+        </Fragment>
+      )
+    }
+
     const isFileAction =
       activity.kind === 'file' ||
       activity.action === 'write_file' ||
@@ -303,7 +383,9 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
           : isFileAction
             ? activity.action === 'read_file'
               ? 'Analyzed'
-              : 'Edited'
+              : activity.action === 'write_file' || activity.action === 'note_write'
+                ? 'Created'
+                : 'Edited'
             : activity.label || activity.action || 'Executed')
 
     return (
@@ -327,12 +409,21 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
             className={`agent-activity-text modern-timeline-target ${isFileAction ? 'is-file-target' : ''}`}
             title={
               isFileAction
-                ? `Drag file to chat or click @ to reference: ${cleanTarget}`
+                ? `${onOpenArtifact ? 'Click to preview, drag' : 'Drag file'} to chat or click @ to reference: ${cleanTarget}`
                 : activity.target
             }
           >
             <span
               className={`agent-activity-target-text ${isFileAction ? 'is-file-target' : ''}`}
+              style={isFileAction && cleanTarget && onOpenArtifact ? { cursor: 'pointer' } : undefined}
+              onClick={
+                isFileAction && cleanTarget && onOpenArtifact
+                  ? (e) => {
+                      e.stopPropagation()
+                      openFilePreview(cleanTarget)
+                    }
+                  : undefined
+              }
               draggable={isFileAction}
               onDragStart={
                 isFileAction
@@ -424,6 +515,7 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
                       entries={dirEntries}
                       workspacePath={workspacePath}
                       onReferenceFile={onReferenceFile}
+                      onOpenFile={onOpenArtifact ? openFilePreview : undefined}
                     />
                   )
                 }

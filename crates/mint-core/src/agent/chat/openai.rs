@@ -278,12 +278,19 @@ pub(super) fn parse_openai_style_reply(
                 .collect()
         })
         .unwrap_or_default();
+    let thinking_blocks = thought.as_ref().map(|t| {
+        vec![ContentBlock::Thinking {
+            thinking: t.clone(),
+            signature: None,
+        }]
+    });
     if text.is_empty() && tool_calls.is_empty() {
         if let Some(th) = &thought {
             return Ok(ProviderReply {
                 model,
                 text: th.clone(),
                 thought: Some(th.clone()),
+                thinking_blocks,
                 tool_calls: None,
                 stop_reason: response["choices"][0]["finish_reason"]
                     .as_str()
@@ -302,6 +309,7 @@ pub(super) fn parse_openai_style_reply(
         model,
         text,
         thought,
+        thinking_blocks,
         tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
         stop_reason: response["choices"][0]["finish_reason"]
             .as_str()
@@ -343,7 +351,9 @@ pub(super) fn openai_chat_payload(
             }),
         ]
     };
-    let max_tokens = {
+    let max_tokens = if let Some(explicit) = request.max_tokens {
+        explicit
+    } else {
         let is_groq = config
             .resolve_custom_provider(&config.ai_provider)
             .map(|cp| cp.base_url.contains("groq.com"))
@@ -362,6 +372,17 @@ pub(super) fn openai_chat_payload(
     });
     if stream {
         payload["stream_options"] = json!({ "include_usage": true });
+    }
+    if provider == "local_openai" {
+        payload["cache_prompt"] = json!(true);
+    } else if provider == "openai"
+        && let Some(chat_id) = request
+            .chat_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        payload["prompt_cache_key"] = json!(format!("mint:{chat_id}"));
     }
     let clean_model = model
         .trim()
@@ -460,6 +481,15 @@ pub(super) fn openai_native_messages(messages: &[ChatMessage]) -> Result<Vec<Val
             }
             ChatRole::Assistant => {
                 let text = super::message_text(message);
+                let reasoning: String = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Thinking { thinking, .. } => Some(thinking.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 let tool_calls: Vec<Value> = message
                     .content
                     .iter()
@@ -482,7 +512,9 @@ pub(super) fn openai_native_messages(messages: &[ChatMessage]) -> Result<Vec<Val
                 };
                 if !tool_calls.is_empty() {
                     entry["tool_calls"] = json!(tool_calls);
-                    entry["reasoning_content"] = json!("");
+                    entry["reasoning_content"] = json!(reasoning);
+                } else if !reasoning.is_empty() {
+                    entry["reasoning_content"] = json!(reasoning);
                 }
                 result.push(entry);
             }
@@ -552,7 +584,9 @@ pub(super) fn openai_user_content(message: &ChatMessage) -> Result<Value, ChatEr
                     json!({ "type": "image_url", "image_url": { "url": data_uri } })
                 }
                 ContentBlock::Audio { data_uri } => openai_audio_part(data_uri)?,
-                ContentBlock::ToolUse { .. }
+                ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. }
+                | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Video { .. } => Value::Null,
             })

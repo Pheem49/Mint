@@ -8,4 +8,5 @@ pub mod mcp;
 pub mod mcp_result;
 pub mod oauth;
 pub mod plugins;
+pub mod remote_session;
 pub mod webhooks;

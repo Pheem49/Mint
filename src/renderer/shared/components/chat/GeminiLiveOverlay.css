@@ -68,6 +68,19 @@
 .live-orb-dialog .gemini-live-end:hover { background: color-mix(in srgb, var(--danger) 85%, black); }
 .live-orb-dialog button:disabled { opacity: .5; cursor: default; }
 .live-orb-dialog button:focus-visible, .live-orb-dialog .gemini-live-transcript:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.gemini-live-panel.live-orb-dialog {
+  display: flex; align-items: center; justify-content: center;
+  box-sizing: border-box; width: 100%; height: 100%; padding: 20px 16px;
+  overflow-y: auto; overscroll-behavior: contain; font-family: inherit;
+}
+.gemini-live-panel.live-orb-dialog .gemini-live-card {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  box-sizing: border-box; width: 100%; max-width: 440px; margin: auto 0;
+  padding: 8px 4px; gap: 16px; background: transparent; border: 0;
+  color: var(--text-main); box-shadow: none;
+}
+.gemini-live-panel .live-orb-stage { width: min(100%, 220px); }
+.gemini-live-panel .gemini-live-transcript { max-height: 180px; }
 @media (max-width: 560px) {
   .gemini-live-overlay.live-orb-dialog { padding: 12px; }
   .live-orb-dialog .gemini-live-card { padding: 22px 18px; max-height: calc(100dvh - 24px); gap: 16px; }

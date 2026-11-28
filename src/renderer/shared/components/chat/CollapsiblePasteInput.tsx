@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type RefObject, type TextareaHTMLAttributes } from 'react'
-import { insertPastedText, pastedTextLabel } from '../../utils/pastedText'
+import {
+  collapsePasteTokens,
+  expandPasteTokens,
+  insertPastedText,
+  makePasteToken,
+  pruneMissingPastes,
+  splitDisplayValueByTokens,
+  type PastedBlock,
+} from '../../utils/pastedText'
 import '../../css/collapsed-paste.css'
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value'> & {
@@ -12,61 +20,79 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value'> & {
 export function CollapsiblePasteInput({ value, inputRef, onValueChange, onResizeInput, ...props }: Props) {
   // The owner always keeps the complete prompt. Folding changes presentation,
   // so every submit path (including queued messages) receives the real text.
-  const [folded, setFolded] = useState<{ value: string; text: string } | null>(null)
+  const [pastes, setPastes] = useState<PastedBlock[]>([])
   const [expanded, setExpanded] = useState(false)
-  const badgeRef = useRef<HTMLButtonElement>(null)
-  const collapsed = folded !== null && folded.value === value && !expanded
+
   useEffect(() => {
-    if (folded && folded.value !== value) { setFolded(null); setExpanded(false) }
-    if (collapsed) badgeRef.current?.focus()
-  }, [value, folded, collapsed])
-  const open = () => {
-    setExpanded(true)
+    setPastes((prev) => {
+      if (prev.length === 0) return prev
+      const next = prev.filter((paste) => value.includes(paste.text))
+      if (next.length === prev.length) return prev
+      if (next.length === 0) setExpanded(false)
+      return next
+    })
+  }, [value])
+
+  const mirrorRef = useRef<HTMLDivElement>(null)
+  const isCollapsed = pastes.length > 0 && !expanded
+  const displayValue = isCollapsed ? collapsePasteTokens(value, pastes) : value
+  const mirrorParts = isCollapsed
+    ? splitDisplayValueByTokens(displayValue, pastes.map((paste) => paste.token))
+    : []
+
+  const toggleExpanded = () => {
+    setExpanded((prev) => !prev)
     setTimeout(() => {
       const input = inputRef.current
       if (!input) return
       input.focus()
-      input.setSelectionRange(0, 0)
       onResizeInput?.(input)
     }, 0)
   }
+
   return <>
-    {collapsed && <button
-      type="button"
-      ref={badgeRef}
-      className="chat-pasted-content"
-      aria-label={`${pastedTextLabel(folded.text)} — view or edit full prompt`}
-      onClick={open}
+    <div className={`chat-paste-input-wrap${isCollapsed ? ' is-mirrored' : ''}`}>
+      {isCollapsed && (
+        <div ref={mirrorRef} className="chat-paste-mirror" aria-hidden="true">
+          {mirrorParts.map((part, index) => (
+            part.isToken
+              ? <span key={index} className="chat-paste-token">{part.text}</span>
+              : <span key={index}>{part.text}</span>
+          ))}
+          {displayValue.endsWith('\n') ? '\n' : null}
+        </div>
+      )}
+      <textarea
+        {...props}
+        ref={inputRef}
+        value={displayValue}
+        aria-keyshortcuts={pastes.length > 0 ? 'F2' : props['aria-keyshortcuts']}
+        title={pastes.length > 0 ? 'F2: open/collapse pasted content' : props.title}
+        onScroll={event => {
+          if (mirrorRef.current) {
+            mirrorRef.current.scrollTop = event.currentTarget.scrollTop
+          }
+          props.onScroll?.(event)
+        }}
       onKeyDown={event => {
-        if (event.key === 'F2') { event.preventDefault(); open() }
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-          event.preventDefault()
-          event.currentTarget.form?.requestSubmit()
-        }
-      }}
-    >
-      <span>{pastedTextLabel(folded.text)}</span>
-      <span className="chat-pasted-content-action">View / edit</span>
-    </button>}
-    <textarea
-      {...props}
-      ref={inputRef}
-      value={value}
-      hidden={collapsed}
-      style={{ ...props.style, display: collapsed ? 'none' : props.style?.display }}
-      aria-keyshortcuts={folded ? 'F2' : props['aria-keyshortcuts']}
-      title={folded ? 'F2: open/collapse pasted content' : props.title}
-      onKeyDown={event => {
-        if (event.key === 'F2' && folded && folded.value === value && !event.nativeEvent.isComposing) {
+        if (event.key === 'F2' && pastes.length > 0 && !event.nativeEvent.isComposing) {
           event.preventDefault()
           event.stopPropagation()
-          setFolded({ value, text: value })
-          setExpanded(false)
+          toggleExpanded()
         } else props.onKeyDown?.(event)
       }}
       onChange={event => {
-        if (folded) setFolded({ value: event.target.value, text: event.target.value })
-        props.onChange?.(event)
+        if (isCollapsed) {
+          const nextDisplay = event.target.value
+          const nextPastes = pruneMissingPastes(nextDisplay, pastes)
+          if (nextPastes.length !== pastes.length) {
+            setPastes(nextPastes)
+          }
+          onValueChange(expandPasteTokens(nextDisplay, nextPastes))
+          onResizeInput?.(event.currentTarget)
+        } else {
+          props.onChange?.(event)
+        }
       }}
       onPaste={event => {
         props.onPaste?.(event)
@@ -76,15 +102,42 @@ export function CollapsiblePasteInput({ value, inputRef, onValueChange, onResize
         event.preventDefault()
         event.stopPropagation()
         const input = event.currentTarget
-        const draft = insertPastedText(value, input.selectionStart, input.selectionEnd, text)
-        setFolded(draft.collapsed ? { value: draft.value, text: draft.text } : folded ? { value: draft.value, text: draft.value } : null)
-        setExpanded(!draft.collapsed && folded !== null)
-        onValueChange(draft.value)
-        if (!draft.collapsed) setTimeout(() => {
-          input.setSelectionRange(draft.caret, draft.caret)
-          onResizeInput?.(input)
-        }, 0)
+        const start = input.selectionStart ?? displayValue.length
+        const end = input.selectionEnd ?? displayValue.length
+        const draft = insertPastedText(displayValue, start, end, text)
+        if (draft.collapsed) {
+          const token = makePasteToken(draft.text, pastes.map((paste) => paste.token))
+          const nextPastes = [...pastes, { token, text: draft.text }]
+          const nextDisplay = displayValue.slice(0, start) + token + displayValue.slice(end)
+          const nextFull = expandPasteTokens(nextDisplay, nextPastes)
+          setPastes(nextPastes)
+          setExpanded(false)
+          onValueChange(nextFull)
+          const caret = start + token.length
+          setTimeout(() => {
+            input.focus()
+            input.setSelectionRange(caret, caret)
+            onResizeInput?.(input)
+          }, 0)
+        } else {
+          const nextFull = isCollapsed ? expandPasteTokens(draft.value, pastes) : draft.value
+          onValueChange(nextFull)
+          setTimeout(() => {
+            input.setSelectionRange(draft.caret, draft.caret)
+            onResizeInput?.(input)
+          }, 0)
+        }
       }}
     />
+    {pastes.length > 0 && (
+      <button
+        type="button"
+        className="chat-pasted-content-hint"
+        onClick={toggleExpanded}
+      >
+        <span>{isCollapsed ? 'F2: View / edit pasted content' : 'F2: Collapse pasted content'}</span>
+      </button>
+    )}
+    </div>
   </>
 }

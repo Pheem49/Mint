@@ -2,9 +2,11 @@ import { SpeechPlayer } from '../../speech/player'
 import McpToolResults from '../activity/McpToolResults'
 import ViewedImages from '../activity/ViewedImages'
 import { CollapsiblePasteInput } from './CollapsiblePasteInput'
+import { QuickSetupBanner } from './QuickSetupBanner'
 import { ContextCompactionStatus } from './ContextCompactionStatus'
 import { activeCompactionFrom } from '../../utils/contextCompaction'
 import { useEffect, useMemo, useRef, useState, useCallback, Fragment, lazy, Suspense, useSyncExternalStore, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { EMPTY_AGENT_PROGRESS, hasAgentToolActivity, thoughtsFrom, extendedThoughtsFrom, mergeFileChanges, parseFileChangesFromProgress } from '../../agentProgress'
 import { visibleInteractionsDuringRun } from '../../conversation/syncView'
 import {
@@ -33,6 +35,7 @@ import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
+import { SubagentInspectorPanel } from '../activity/SubagentInspectorPanel'
 import { VirtualChatHistory, type VirtualChatHistoryHandle } from './VirtualChatHistory'
 import type { ArtifactFile } from '../../utils/artifacts'
 import type { AgentProgress, ChatResponse, DiffHunk, FileChange, GitCheckpoint, QueuedPrompt, RuntimeStatus } from '../../types'
@@ -43,6 +46,9 @@ import { useGeminiLiveVoice } from '../../utils/useGeminiLiveVoice'
 import GeminiLiveOverlay from './GeminiLiveOverlay'
 import { isSupportedDocument, SUPPORTED_DOCUMENT_ACCEPT } from '../../utils/documentTypes'
 import ModelSelectorPopover from './ModelSelectorPopover'
+import { worktreeTasksPlatform } from '../../platform'
+import { extractArtifacts } from './ArtifactCards'
+import { detectArtifactType } from '../../utils/artifacts'
 import ChatModeSelector from './ChatModeSelector'
 import GitBranchSelector from '../workspace/GitBranchSelector'
 import WorkspaceSelector from '../workspace/WorkspaceSelector'
@@ -234,7 +240,16 @@ export function useComposerDraft(
 interface ChatPanelProps {
   conversation: ConversationViewModel
   actions: ConversationActions
-  tools?: { modsPanelTarget: HTMLElement | null; onOpenMods: () => void; onToggle?: () => void; open: boolean; backgroundTaskCount: number }
+  tools?: {
+    modsPanelTarget: HTMLElement | null
+    onOpenMods: () => void
+    livePanelTarget?: HTMLElement | null
+    onOpenLive?: () => void
+    onCloseLive?: () => void
+    onToggle?: () => void
+    open: boolean
+    backgroundTaskCount: number
+  }
 }
 
 export default function ChatPanel({
@@ -378,18 +393,96 @@ export default function ChatPanel({
   const [openActivityIds, setOpenActivityIds] = useState<Record<string, boolean>>({})
   const [reviewPage, setReviewPage] = useState<{ title: string; changes: FileChange[] } | null>(null)
   const [activeArtifact, setActiveArtifact] = useState<ArtifactFile | null>(null)
+  const [inspectedSubagent, setInspectedSubagent] = useState<{
+    turnId: string
+    subagentName: string
+    mode?: 'timeline' | 'dag'
+  } | null>(null)
   const [toolMenuOpen, setToolMenuOpen] = useState(false)
+  const [worktreeMode, setWorktreeMode] = useState(false)
+  const [worktreeNotice, setWorktreeNotice] = useState('')
   const [dynamicOllamaModels, setDynamicOllamaModels] = useState<string[]>(OLLAMA_MODELS)
   const toggleActivity = useCallback((id: string) => {
     setOpenActivityIds(current => ({ ...current, [id]: !(current[id] ?? (id === 'live')) }))
   }, [])
 
+  const handleInspectSubagent = useCallback(
+    (turnId: string, subagentName: string, mode: 'timeline' | 'dag' = 'timeline') => {
+      setInspectedSubagent({ turnId, subagentName, mode })
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!sending && inspectedSubagent?.turnId === 'live') {
+      const targetId =
+        sendingInteractionId != null
+          ? String(sendingInteractionId)
+          : interactions.length > 0
+            ? String(interactions[interactions.length - 1].id)
+            : null
+      if (targetId) {
+        setInspectedSubagent((prev) =>
+          prev && prev.turnId === 'live' ? { ...prev, turnId: targetId } : prev,
+        )
+      }
+    }
+  }, [sending, sendingInteractionId, interactions, inspectedSubagent?.turnId])
+
+  const inspectedSubagentProgress = useMemo(() => {
+    if (!inspectedSubagent) return EMPTY_AGENT_PROGRESS
+    if (inspectedSubagent.turnId === 'live') {
+      if (agentProgress.length > 0) return agentProgress
+      const latest = interactions[interactions.length - 1]
+      if (latest) {
+        return agentActivitySnapshots[String(latest.id)] ?? latest.agentActivity ?? EMPTY_AGENT_PROGRESS
+      }
+      return EMPTY_AGENT_PROGRESS
+    }
+    const found = interactions.find((it) => String(it.id) === inspectedSubagent.turnId)
+    return agentActivitySnapshots[inspectedSubagent.turnId] ?? found?.agentActivity ?? EMPTY_AGENT_PROGRESS
+  }, [inspectedSubagent, agentProgress, interactions, agentActivitySnapshots])
+
+  useEffect(() => {
+    setInspectedSubagent(null)
+  }, [chatId])
+
   const openArtifact = useLatestCallback((artifact: ArtifactFile) => {
+    setInspectedSubagent(null)
     if (onOpenArtifact) onOpenArtifact(artifact)
     else setActiveArtifact({ ...artifact, workspacePath: artifact.workspacePath ?? workspacePath })
   })
 
+  const lastAutoOpenedIdRef = useRef<string | number | null>(
+    interactions.length > 0 ? interactions[interactions.length - 1].id : null,
+  )
+  const prevAutoOpenChatIdRef = useRef(chatId)
+  useEffect(() => {
+    const latest = interactions[interactions.length - 1]
+    if (prevAutoOpenChatIdRef.current !== chatId) {
+      prevAutoOpenChatIdRef.current = chatId
+      lastAutoOpenedIdRef.current = latest?.id ?? null
+      return
+    }
+    if (sending || !latest || latest.id === lastAutoOpenedIdRef.current) return
+    lastAutoOpenedIdRef.current = latest.id
+    const aiText = latest.aiText || ''
+    if (!aiText.trim()) return
+    const artifacts = extractArtifacts([], aiText, workspacePath)
+    const interactive = artifacts.find((art) => {
+      const kind = art.type ?? detectArtifactType(art.path)
+      return kind === 'html' || kind === 'svg'
+    })
+    if (interactive) {
+      const kind = interactive.type === 'html' || interactive.type === 'svg'
+        ? interactive.type
+        : detectArtifactType(interactive.path)
+      openArtifact({ ...interactive, type: kind })
+    }
+  }, [interactions, sending, chatId, workspacePath, openArtifact])
+
   const openReview = useLatestCallback((title: string, changes: FileChange[]) => {
+    setInspectedSubagent(null)
     if (onOpenReview) {
       setReviewPage(null)
       onOpenReview({ id: `review:${Date.now()}`, kind: 'review', title: 'Review', reviewTitle: title, changes })
@@ -880,6 +973,7 @@ export default function ChatPanel({
   useEffect(() => {
     const onTriggerVoice = () => {
       if (geminiLiveEnabled) {
+        tools?.onOpenLive?.()
         geminiLive.setVoiceMode(true)
       } else {
         setVoiceMode(true)
@@ -889,6 +983,22 @@ export default function ChatPanel({
     window.addEventListener('mint:trigger-voice', onTriggerVoice)
     return () => window.removeEventListener('mint:trigger-voice', onTriggerVoice)
   }, [geminiLiveEnabled, geminiLive, setVoiceMode, startRecognition])
+
+  const prevLiveVoiceModeRef = useRef(false)
+  useEffect(() => {
+    if (geminiLive.voiceMode && !prevLiveVoiceModeRef.current) {
+      tools?.onOpenLive?.()
+    }
+    prevLiveVoiceModeRef.current = geminiLive.voiceMode
+  }, [geminiLive.voiceMode, tools])
+
+  useEffect(() => {
+    const onEndLive = () => {
+      geminiLive.setVoiceMode(false)
+    }
+    window.addEventListener('mint:end-live', onEndLive)
+    return () => window.removeEventListener('mint:end-live', onEndLive)
+  }, [geminiLive])
 
   const canSubmit = Boolean(message.trim() || imageAttachments.length > 0 || videoAttachments.length > 0 || documentName)
   const sendingImageMarkers = Array.from({ length: sendingImageCount }, (_, index) => `[Image #${index + 1}]`).join(' ')
@@ -1315,8 +1425,15 @@ export default function ChatPanel({
               workspacePath={workspacePath}
               onReferenceFile={handleReferenceFile}
               onOpenArtifact={openArtifact}
+              onInspectSubagent={(name) => handleInspectSubagent('live', name)}
             />
           )}
+          <SubagentStatusStrip
+            progress={agentProgress}
+            activeSubagentName={inspectedSubagent?.turnId === 'live' ? inspectedSubagent.subagentName : null}
+            onSelectSubagent={(name) => handleInspectSubagent('live', name, 'timeline')}
+            onOpenDetails={() => handleInspectSubagent('live', '', 'dag')}
+          />
           <TurnFileChanges
             changes={composerChanges}
             isLive
@@ -1414,6 +1531,8 @@ export default function ChatPanel({
     </>
   ) : null
 
+  const hasSplitPreview = Boolean(activeArtifact || reviewPage || inspectedSubagent)
+
   const sectionContent = (
     <section
       className={`conversation-panel ${isEmptyChat ? 'is-empty' : ''}`}
@@ -1421,7 +1540,7 @@ export default function ChatPanel({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      style={activeArtifact || reviewPage ? { flex: '0 0 calc(100% - var(--preview-width, 50%))', width: 'calc(100% - var(--preview-width, 50%))', minWidth: '320px', maxWidth: 'none', margin: 0, position: 'relative' } : undefined}
+      style={hasSplitPreview ? { flex: '0 0 calc(100% - var(--preview-width, 50%))', width: 'calc(100% - var(--preview-width, 50%))', minWidth: '320px', maxWidth: 'none', margin: 0, position: 'relative' } : undefined}
     >
         {speechError && <p role="status" style={{ padding: '8px 16px', fontSize: '12px', color: 'var(--text-muted)' }}>{speechError} <button type="button" onClick={() => setSpeechError('')}>Dismiss</button></p>}
         {isDragging && (
@@ -1615,6 +1734,12 @@ export default function ChatPanel({
                   onOpenReview={openAllConversationReview}
                   onRewindRequest={handleRewindRequest}
                   onRewindError={handleRewindError}
+                  activeSubagentName={
+                    inspectedSubagent?.turnId === String(interaction.id)
+                      ? inspectedSubagent.subagentName
+                      : null
+                  }
+                  onInspectSubagent={handleInspectSubagent}
                 />
               </Fragment>
             )
@@ -1639,10 +1764,6 @@ export default function ChatPanel({
 
       <div className="input-area">
         <ModsPanel workspacePath={workspacePath} chatId={chatId} panelTarget={tools?.modsPanelTarget} onOpen={tools?.onOpenMods ?? (() => {})} />
-        <SubagentStatusStrip
-          progress={agentProgress}
-          onOpenDetails={() => toggleActivity('live')}
-        />
         {composerChanges.length > 0 && (
           <button
             type="button"
@@ -1671,6 +1792,22 @@ export default function ChatPanel({
                 <span>Working in <strong>{projectName}</strong></span>
               </div>
             )}
+            <QuickSetupBanner
+              onApplyProvider={async (item) => {
+                const patch: Record<string, unknown> = { aiProvider: item.provider }
+                if (item.provider === 'local_openai') {
+                  if (item.baseUrl) patch.localApiBaseUrl = item.baseUrl
+                  if (item.defaultModel) patch.localModel = item.defaultModel
+                } else if (item.provider === 'ollama') {
+                  if (item.baseUrl) patch.ollamaHost = item.baseUrl
+                  if (item.defaultModel) patch.ollamaModel = item.defaultModel
+                }
+                if (typeof window !== 'undefined' && (window as any).settingsApi?.saveSettings) {
+                  await (window as any).settingsApi.saveSettings(patch)
+                }
+                await runtimePlatform.setActiveModel(item.provider, item.defaultModel || undefined)
+              }}
+            />
           </div>
         )}
         {onSelectWorkspace && (
@@ -1702,6 +1839,21 @@ export default function ChatPanel({
           onSubmit={(event) => {
             setHistoryIndex(null)
             historyDraftRef.current = ''
+            const trimmedPrompt = message.trim()
+            if (worktreeMode && workspacePath && trimmedPrompt && !trimmedPrompt.startsWith('/')) {
+              event.preventDefault()
+              void (async () => {
+                try {
+                  const created = await worktreeTasksPlatform.start(workspacePath, trimmedPrompt)
+                  onSetMessage('')
+                  setWorktreeMode(false)
+                  setWorktreeNotice(`Started background worktree task ${created.id} (${created.branchName})`)
+                } catch (err) {
+                  setWorktreeNotice(`Failed to start worktree task: ${String(err)}`)
+                }
+              })()
+              return
+            }
             onSubmit(event)
           }}
           onDragOver={(event) => {
@@ -1937,9 +2089,12 @@ export default function ChatPanel({
               onSetAgentMode={onSetAgentMode}
               planMode={planMode}
               onSetPlanMode={onSetPlanMode}
+              worktreeMode={worktreeMode}
+              onSetWorktreeMode={workspacePath ? setWorktreeMode : undefined}
               disabled={sending}
             />
           </div>
+          {worktreeNotice && <span className="chat-worktree-notice" role="status">{worktreeNotice}</span>}
           <VoicePill
             id="voice-input-btn"
             className="composer-voice-pill"
@@ -1981,7 +2136,10 @@ export default function ChatPanel({
             <button
               id="gemini-live-btn"
               type="button"
-              onClick={() => geminiLive.setVoiceMode(true)}
+              onClick={() => {
+                tools?.onOpenLive?.()
+                geminiLive.setVoiceMode(true)
+              }}
               title="Start Gemini Live conversation"
               style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >
@@ -2036,37 +2194,48 @@ export default function ChatPanel({
           <p className="composer-voice-feedback" role="status">{voiceTranscript}</p>
         )}
       </div>
-      {geminiLive.voiceMode && (
-        <GeminiLiveOverlay
-          status={
-            geminiLive.errorMessage
-              ? 'error'
-              : !geminiLive.isRecording
-              ? 'connecting'
-              : geminiLive.isPaused
-              ? 'paused'
-              : geminiLive.isSpeaking
-              ? 'speaking'
-              : geminiLive.voiceAwaitingResponse
-              ? 'thinking'
-              : 'listening'
-          }
-          userTranscript={geminiLive.userTranscript}
-          assistantTranscript={geminiLive.assistantTranscript}
-          isPaused={geminiLive.isPaused}
-          analyserRef={geminiLive.analyserRef}
-          onTogglePause={geminiLive.togglePause}
-          onEndCall={() => geminiLive.setVoiceMode(false)}
-          voice={settingsConfig?.geminiLiveVoice || 'Puck'}
-          voices={GEMINI_LIVE_VOICES}
-          pendingApproval={pendingApproval}
-          onApproval={onApproval}
-          onChangeVoice={async (voiceName) => {
-            await onSetGeminiLiveVoice(voiceName)
-            geminiLive.restart()
-          }}
-        />
-      )}
+      {geminiLive.voiceMode && (() => {
+        const useSidePanel = Boolean(tools?.onOpenLive)
+        if (useSidePanel && !tools?.livePanelTarget) return null
+        const liveNode = (
+          <GeminiLiveOverlay
+            variant={useSidePanel ? 'panel' : 'overlay'}
+            status={
+              geminiLive.errorMessage
+                ? 'error'
+                : !geminiLive.isRecording
+                ? 'connecting'
+                : geminiLive.isPaused
+                ? 'paused'
+                : geminiLive.isSpeaking
+                ? 'speaking'
+                : geminiLive.voiceAwaitingResponse
+                ? 'thinking'
+                : 'listening'
+            }
+            userTranscript={geminiLive.userTranscript}
+            assistantTranscript={geminiLive.assistantTranscript}
+            isPaused={geminiLive.isPaused}
+            analyserRef={geminiLive.analyserRef}
+            onTogglePause={geminiLive.togglePause}
+            onEndCall={() => {
+              geminiLive.setVoiceMode(false)
+              tools?.onCloseLive?.()
+            }}
+            voice={settingsConfig?.geminiLiveVoice || 'Puck'}
+            voices={GEMINI_LIVE_VOICES}
+            pendingApproval={pendingApproval}
+            onApproval={onApproval}
+            onChangeVoice={async (voiceName) => {
+              await onSetGeminiLiveVoice(voiceName)
+              geminiLive.restart()
+            }}
+          />
+        )
+        return useSidePanel && tools?.livePanelTarget
+          ? createPortal(liveNode, tools.livePanelTarget)
+          : liveNode
+      })()}
       {undoToastState.visible && (
         <div className={`rewind-toast-banner ${undoToastState.type === 'error' ? 'is-error' : 'is-success'}`}>
           <div className="rewind-toast-content">
@@ -2124,13 +2293,13 @@ export default function ChatPanel({
   return (
     <div
       ref={wrapperRef}
-      className={`chat-panel-split-wrapper ${activeArtifact || reviewPage ? 'has-preview' : 'no-preview'}`}
+      className={`chat-panel-split-wrapper ${hasSplitPreview ? 'has-preview' : 'no-preview'}`}
       style={{
         '--preview-width': `${(splitRatio * 100).toFixed(2)}%`,
       } as React.CSSProperties}
     >
       {sectionContent}
-      {(activeArtifact || reviewPage) && (
+      {hasSplitPreview && (
         <>
           <div
             className="preview-split-resizer"
@@ -2141,7 +2310,23 @@ export default function ChatPanel({
             <div className="preview-split-resizer-grip" />
           </div>
           <Suspense fallback={null}>
-            {reviewPage ? (
+            {inspectedSubagent ? (
+              <SubagentInspectorPanel
+                progress={inspectedSubagentProgress}
+                subagentName={inspectedSubagent.subagentName}
+                initialMode={inspectedSubagent.mode}
+                onSelectSubagent={(name) =>
+                  setInspectedSubagent((prev) =>
+                    prev ? { ...prev, subagentName: name, mode: 'timeline' } : null,
+                  )
+                }
+                onClose={() => setInspectedSubagent(null)}
+                chatId={chatId}
+                workspacePath={workspacePath}
+                onReferenceFile={handleReferenceFile}
+                onOpenArtifact={openArtifact}
+              />
+            ) : reviewPage ? (
               <CodeReviewPage
                 title={reviewPage.title}
                 changes={reviewPage.changes}
@@ -2149,7 +2334,24 @@ export default function ChatPanel({
                 onBack={() => setReviewPage(null)}
               />
             ) : activeArtifact ? (
-              <ArtifactPreviewPanel artifact={activeArtifact} onClose={() => setActiveArtifact(null)} workspacePath={workspacePath} />
+              <ArtifactPreviewPanel
+                artifact={activeArtifact}
+                onClose={() => setActiveArtifact(null)}
+                workspacePath={workspacePath}
+                onArtifactChange={(updated) => setActiveArtifact(updated)}
+                onRequestCanvasEdit={(req) => {
+                  onSetMessage(
+                    `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,
+                  )
+                  textareaRef.current?.focus()
+                }}
+                onFixRuntimeError={(art, errMsg) => {
+                  onSetMessage(
+                    `Fix this runtime error in \`${art.path}\`:\n${errMsg}`,
+                  )
+                  textareaRef.current?.focus()
+                }}
+              />
             ) : null}
           </Suspense>
         </>

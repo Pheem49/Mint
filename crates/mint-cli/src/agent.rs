@@ -21,7 +21,7 @@ use syntect::util::as_24_bit_terminal_escaped;
 use crate::markdown;
 
 mod approval_prompts;
-mod diff_render;
+pub(crate) mod diff_render;
 mod live_status;
 mod markdown_render;
 use approval_prompts::*;
@@ -404,28 +404,37 @@ fn tui_approval(
         _ => ApprovalOutcome::Denied,
     };
     Ok(match approval {
-        AgentApproval::SkillWrite { path, diff, .. } => yes_no(
-            "Save skill?",
-            format!("Changes instructions used in future tasks.\nPath: {path}\n\n{diff}"),
-        ),
-        AgentApproval::WriteFile { path, diff, .. } => tui_persistable_approval(
-            tui,
-            "write_file",
-            path,
-            "Create file",
-            format!("Path: {path}\n\n{diff}"),
-            root,
-            permission_rules,
-        ),
-        AgentApproval::ApplyPatch { path, diff, .. } => tui_persistable_approval(
-            tui,
-            "apply_patch",
-            path,
-            "Update file",
-            format!("Path: {path}\n\n{diff}"),
-            root,
-            permission_rules,
-        ),
+        AgentApproval::SkillWrite { path, diff, .. } => {
+            tui.record_tool_diff("skill_write", path, diff);
+            yes_no(
+                "Save skill?",
+                format!("Changes instructions used in future tasks.\nPath: {path}\n\n{diff}"),
+            )
+        }
+        AgentApproval::WriteFile { path, diff, .. } => {
+            tui.record_tool_diff("write_file", path, diff);
+            tui_persistable_approval(
+                tui,
+                "write_file",
+                path,
+                "Create file",
+                format!("Path: {path}\n\n{diff}"),
+                root,
+                permission_rules,
+            )
+        }
+        AgentApproval::ApplyPatch { path, diff, .. } => {
+            tui.record_tool_diff("apply_patch", path, diff);
+            tui_persistable_approval(
+                tui,
+                "apply_patch",
+                path,
+                "Update file",
+                format!("Path: {path}\n\n{diff}"),
+                root,
+                permission_rules,
+            )
+        }
         AgentApproval::RunShell {
             command,
             mode,

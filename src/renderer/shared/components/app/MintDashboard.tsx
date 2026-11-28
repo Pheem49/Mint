@@ -571,6 +571,7 @@ export default function MintDashboard() {
   )
   const [modsPanelTarget, setModsPanelTarget] = useState<HTMLDivElement | null>(null)
   const [backgroundPanelTarget, setBackgroundPanelTarget] = useState<HTMLDivElement | null>(null)
+  const [livePanelTarget, setLivePanelTarget] = useState<HTMLDivElement | null>(null)
   const [backgroundTaskCount, setBackgroundTaskCount] = useState(0)
   const [terminalRightWidth, setTerminalRightWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem('mint:terminal-right-width'))
@@ -799,9 +800,16 @@ export default function MintDashboard() {
     })
   }
 
-  const openUtilitySurface = (kind: 'sources' | 'mods' | 'background') => {
+  const openUtilitySurface = (kind: 'sources' | 'mods' | 'background' | 'live') => {
     setToolsPanelOpen(true)
-    setToolSurfaces(current => current.some(surface => surface.id === kind) ? current : [...current, { id: kind, kind, title: kind === 'sources' ? 'Sources' : kind === 'mods' ? 'Mods' : 'Background tasks' }])
+    const title = kind === 'sources'
+      ? 'Sources'
+      : kind === 'mods'
+      ? 'Mods'
+      : kind === 'live'
+      ? 'Live conversation'
+      : 'Background tasks'
+    setToolSurfaces(current => current.some(surface => surface.id === kind) ? current : [...current, { id: kind, kind, title }])
     setActiveSurfaceId(kind)
   }
 
@@ -818,7 +826,7 @@ export default function MintDashboard() {
     setToolSurfaces((current) => {
       const source = current.find((surface) => surface.id === id)
       if (!source) return current
-      if (source.kind === 'sources' || source.kind === 'mods' || source.kind === 'background') return current
+      if (source.kind === 'sources' || source.kind === 'mods' || source.kind === 'background' || source.kind === 'live') return current
       const duplicateId = `${source.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`
       const duplicate = { ...source, id: duplicateId, title: `${source.title} copy` } as ToolSurface
       setActiveSurfaceId(duplicateId)
@@ -835,21 +843,11 @@ export default function MintDashboard() {
   }
 
   const closeOtherToolSurfaces = (id: string) => {
+    if (id !== 'live' && toolSurfaces.some((surface) => surface.id === 'live')) {
+      window.dispatchEvent(new CustomEvent('mint:end-live'))
+    }
     setToolSurfaces((current) => current.filter((surface) => surface.id === id))
     setActiveSurfaceId(id)
-  }
-
-  const toggleTerminalSurface = () => {
-    setToolSurfaces((current) => {
-      const terminal = current.find((surface) => surface.kind === 'terminal')
-      if (!terminal) {
-        const id = `terminal:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`
-        setActiveSurfaceId(id)
-        return [...current, { id, kind: 'terminal' as const, title: 'Terminal' }]
-      }
-      setActiveSurfaceId((active) => active === terminal.id ? null : terminal.id)
-      return current
-    })
   }
 
   const checkForUpdatesFromMenu = async () => {
@@ -868,8 +866,10 @@ export default function MintDashboard() {
     artifact = { ...artifact, workspacePath: artifact.workspacePath ?? workspacePath }
     const id = `preview:${JSON.stringify([artifact.workspacePath, artifact.path])}`
     setToolSurfaces((current) => {
-      const next = current.filter((surface) => surface.id !== id)
-      return [...next, { id, kind: 'preview', title: fileName, artifact }]
+      const exists = current.some((surface) => surface.id === id)
+      return exists
+        ? current.map((surface) => surface.id === id ? { id, kind: 'preview', title: fileName, artifact } : surface)
+        : [...current, { id, kind: 'preview', title: fileName, artifact }]
     })
     setActiveSurfaceId(id)
   }
@@ -893,7 +893,11 @@ export default function MintDashboard() {
 
   const openReviewSurface = (review: Extract<ToolSurface, { kind: 'review' }>) => {
     setToolsPanelOpen(true)
-    setToolSurfaces((current) => [...current.filter((surface) => surface.id !== review.id), review])
+    setToolSurfaces((current) =>
+      current.some((surface) => surface.id === review.id)
+        ? current.map((surface) => surface.id === review.id ? review : surface)
+        : [...current, review]
+    )
     setActiveSurfaceId(review.id)
   }
 
@@ -906,23 +910,26 @@ export default function MintDashboard() {
       parseFileChangesFromProgress(agentProgress),
     ])
     setToolsPanelOpen(true)
-    setToolSurfaces((current) => {
-      const reviewCount = current.filter((surface) => surface.kind === 'review').length
-      const id = `review:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`
-      const title = reviewCount === 0 ? 'Review' : `Review (${reviewCount + 1})`
-      const next = {
-        id,
-        kind: 'review' as const,
-        title,
-        reviewTitle: 'All conversation changes',
-        changes: conversationReviewChanges,
-      }
-      setActiveSurfaceId(id)
-      return [...current, next]
-    })
+    const id = 'review:conversation'
+    const next = {
+      id,
+      kind: 'review' as const,
+      title: 'Review',
+      reviewTitle: 'All conversation changes',
+      changes: conversationReviewChanges,
+    }
+    setToolSurfaces((current) =>
+      current.some((surface) => surface.id === id)
+        ? current.map((surface) => surface.id === id ? next : surface)
+        : [...current, next]
+    )
+    setActiveSurfaceId(id)
   }
 
   const closeToolSurface = (id: string) => {
+    if (id === 'live') {
+      window.dispatchEvent(new CustomEvent('mint:end-live'))
+    }
     setToolSurfaces((current) => {
       const index = current.findIndex((surface) => surface.id === id)
       const next = current.filter((surface) => surface.id !== id)
@@ -935,6 +942,9 @@ export default function MintDashboard() {
   }
 
   const closeAllToolSurfaces = () => {
+    if (toolSurfaces.some((surface) => surface.id === 'live')) {
+      window.dispatchEvent(new CustomEvent('mint:end-live'))
+    }
     setToolSurfaces([])
     setActiveSurfaceId(null)
   }
@@ -1818,7 +1828,6 @@ export default function MintDashboard() {
           onOpenWorkspace={() => selectWorkspace(undefined, true)}
           onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
           onOpenTerminal={openTerminalSurface}
-          onToggleTerminal={toggleTerminalSurface}
           onOpenBrowser={() => openNativeBrowser()}
           toolsPanelOpen={toolsPanelOpen}
           backgroundTaskCount={backgroundTaskCount}
@@ -1952,6 +1961,7 @@ export default function MintDashboard() {
           )}
         <ChatPanel conversation={chatConversation} actions={chatActions} tools={{
           modsPanelTarget, onOpenMods: () => openUtilitySurface('mods'),
+          livePanelTarget, onOpenLive: () => openUtilitySurface('live'), onCloseLive: () => closeToolSurface('live'),
           open: toolsPanelOpen, backgroundTaskCount,
           onToggle: isDesktopApp ? undefined : () => setToolsPanelOpen(open => !open),
         }} />
@@ -1976,6 +1986,7 @@ export default function MintDashboard() {
               onOpenBackgroundTasks={() => openUtilitySurface('background')}
               onModsPanelTarget={setModsPanelTarget}
               onBackgroundPanelTarget={setBackgroundPanelTarget}
+              onLivePanelTarget={setLivePanelTarget}
               terminalSize={terminalRightWidth}
               onSelect={setActiveSurfaceId}
               onClose={closeToolSurface}

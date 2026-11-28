@@ -4,7 +4,7 @@ use crate::commands::workspace::{background_owner, bind_background_owner, worksp
 use mint_core::{
     AgentProgress, ChatRequest, ChatResponse, ChatSession, ConversationChanges,
     ConversationSnapshot, InteractionMemory, MemoryStore, load_config, orchestrate_agent_loop,
-    orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback, save_config,
+    orchestrate_chat_events_with_fallback, orchestrate_chat_with_fallback, save_config,
     with_turn_start_listener,
 };
 use serde::Serialize;
@@ -77,6 +77,11 @@ pub(crate) async fn send_chat_message(
     if request.message.starts_with("/chat ") {
         let mut clean_request = request.clone();
         clean_request.message = request.message.strip_prefix("/chat ").unwrap().to_owned();
+        clean_request.system_instruction =
+            mint_core::prompts::chat::resolve_plain_chat_system_instruction(
+                &config,
+                &clean_request.system_instruction,
+            );
         let config_clone = config.clone();
         let chat_id_str = request.chat_id.clone().unwrap_or_default();
 
@@ -217,6 +222,7 @@ pub(crate) async fn send_chat_message(
         input_tokens: None,
         output_tokens: None,
         thought: None,
+        thinking_blocks: None,
     })
 }
 
@@ -251,7 +257,13 @@ pub(crate) async fn stream_chat_message(
     if request.message.starts_with("/chat ") {
         let mut clean_request = request.clone();
         clean_request.message = request.message.strip_prefix("/chat ").unwrap().to_owned();
+        clean_request.system_instruction =
+            mint_core::prompts::chat::resolve_plain_chat_system_instruction(
+                &config,
+                &clean_request.system_instruction,
+            );
         let config_clone = config.clone();
+        let on_event_progress = on_event.clone();
         let on_event_clone = on_event.clone();
         let on_event_started = on_event.clone();
         let chat_id_str = request.chat_id.clone().unwrap_or_default();
@@ -272,9 +284,12 @@ pub(crate) async fn stream_chat_message(
                     let _ =
                         on_event_started.send(DesktopStreamEvent::Started { interaction_id: id });
                 },
-                orchestrate_chat_stream_with_fallback(
+                orchestrate_chat_events_with_fallback(
                     &config_clone,
                     &clean_request,
+                    move |progress| {
+                        let _ = on_event_progress.send(DesktopStreamEvent::Progress { progress });
+                    },
                     move |chunk| {
                         let _ = on_event_clone.send(DesktopStreamEvent::Chunk { chunk });
                     },
@@ -430,6 +445,7 @@ pub(crate) async fn stream_chat_message(
         input_tokens: None,
         output_tokens: None,
         thought: None,
+        thinking_blocks: None,
     })
 }
 

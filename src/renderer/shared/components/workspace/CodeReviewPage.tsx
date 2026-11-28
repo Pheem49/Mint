@@ -2,7 +2,8 @@ import SelectField from '../ui/SelectField'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { FileChange, GitBranchInfo, WorkspaceHistoryEntry } from '../../types'
-import { workspacePlatform } from '../../platform'
+import { gitOpsPlatform, workspacePlatform } from '../../platform'
+import '../../css/canvas.css'
 import { useWorkspaceUndo } from '../../workspaceUndo'
 import GitBranchSelector from './GitBranchSelector'
 import {
@@ -157,6 +158,13 @@ export default function CodeReviewPage({
   workspaceRef.current = workspacePath
   const diffRequest = useRef(0)
   const [tab, setTab] = useState<'changes' | 'history'>('changes')
+  const [commitMenuOpen, setCommitMenuOpen] = useState(false)
+  const [commitModalOpen, setCommitModalOpen] = useState(false)
+  const [commitPushAfter, setCommitPushAfter] = useState(false)
+  const [commitMessage, setCommitMessage] = useState('')
+  const [commitBranch, setCommitBranch] = useState('')
+  const [commitBusy, setCommitBusy] = useState(false)
+  const [commitNotice, setCommitNotice] = useState('')
   const [historyRevision, setHistoryRevision] = useState(0)
   const [historySelection, setHistorySelection] = useState('')
   const [confirmation, setConfirmation] = useState<{ root: string; entry: WorkspaceHistoryEntry } | null>(null)
@@ -493,6 +501,92 @@ export default function CodeReviewPage({
             </button>
           )}
 
+          {workspacePath && (
+            <div className="review-commit-split">
+              <button
+                type="button"
+                className="review-commit-main"
+                disabled={commitBusy || filteredChanges.length === 0}
+                title={filteredChanges.length === 0 ? 'Working tree is clean' : 'Stage and commit changes'}
+                onClick={() => {
+                  setCommitMenuOpen(false)
+                  setCommitPushAfter(false)
+                  setCommitModalOpen(true)
+                  setCommitNotice('')
+                  void gitOpsPlatform.suggestCommitMessage(workspacePath)
+                    .then((res) => {
+                      setCommitMessage((prev) => prev || res.message)
+                      setCommitBranch(res.branch)
+                    })
+                    .catch(() => {})
+                }}
+              >
+                Commit
+              </button>
+              <button
+                type="button"
+                className="review-commit-caret"
+                aria-label="Commit and push options"
+                aria-expanded={commitMenuOpen}
+                disabled={commitBusy}
+                onClick={() => setCommitMenuOpen((v) => !v)}
+              >
+                ▾
+              </button>
+              {commitMenuOpen && (
+                <div className="review-commit-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={filteredChanges.length === 0}
+                    onClick={() => {
+                      setCommitMenuOpen(false)
+                      setCommitPushAfter(false)
+                      setCommitModalOpen(true)
+                      void gitOpsPlatform.suggestCommitMessage(workspacePath)
+                        .then((res) => { setCommitMessage(res.message); setCommitBranch(res.branch) })
+                        .catch(() => {})
+                    }}
+                  >
+                    Commit
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={filteredChanges.length === 0}
+                    onClick={() => {
+                      setCommitMenuOpen(false)
+                      setCommitPushAfter(true)
+                      setCommitModalOpen(true)
+                      void gitOpsPlatform.suggestCommitMessage(workspacePath)
+                        .then((res) => { setCommitMessage(res.message); setCommitBranch(res.branch) })
+                        .catch(() => {})
+                    }}
+                  >
+                    Commit &amp; Push
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCommitMenuOpen(false)
+                      setCommitBusy(true)
+                      setCommitNotice('')
+                      void gitOpsPlatform.push(workspacePath)
+                        .then((res) => {
+                          setCommitNotice(`Pushed to ${res.branch} (${res.commitHash.slice(0, 7)})`)
+                        })
+                        .catch((err) => setCommitNotice(`Push failed: ${String(err)}`))
+                        .finally(() => setCommitBusy(false))
+                    }}
+                  >
+                    Push
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Sidebar tree toggle button */}
           <button
             type="button"
@@ -520,6 +614,46 @@ export default function CodeReviewPage({
       </div>
       {history.error && <p className="review-feedback" role="alert">{history.error}</p>}
       {undoNotice && <p className="review-feedback" role="status">{undoNotice}</p>}
+      {commitNotice && <p className="review-feedback" role="status">{commitNotice}</p>}
+      {commitModalOpen && workspacePath && (
+        <form
+          className="review-commit-bar"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const msg = commitMessage.trim()
+            if (!msg || commitBusy) return
+            setCommitBusy(true)
+            setCommitNotice('')
+            void gitOpsPlatform.commit(workspacePath, msg, commitPushAfter)
+              .then((res) => {
+                setCommitModalOpen(false)
+                setCommitMessage('')
+                setCommitNotice(
+                  `${res.pushed ? 'Committed & pushed' : 'Committed'} on ${res.branch} (${res.commitHash.slice(0, 7)})`,
+                )
+                void loadWorkspaceDiff()
+              })
+              .catch((err) => setCommitNotice(`Commit failed: ${String(err)}`))
+              .finally(() => setCommitBusy(false))
+          }}
+        >
+          {commitBranch && <span className="review-commit-branch">→ {commitBranch}</span>}
+          <input
+            type="text"
+            value={commitMessage}
+            onChange={(e) => setCommitMessage(e.target.value)}
+            placeholder="Commit message…"
+            aria-label="Commit message"
+            disabled={commitBusy}
+          />
+          <button type="submit" className="review-commit-submit" disabled={commitBusy || !commitMessage.trim()}>
+            {commitBusy ? 'Working…' : commitPushAfter ? 'Commit & Push' : 'Commit'}
+          </button>
+          <button type="button" className="review-commit-cancel" onClick={() => setCommitModalOpen(false)} disabled={commitBusy}>
+            Cancel
+          </button>
+        </form>
+      )}
       {tab === 'history' && <section id="review-history" role="tabpanel" aria-labelledby="review-history-tab" className="review-history-panel">
         {!workspacePath ? <p>Select a workspace to view file history.</p> : history.loading && history.entries.length === 0 ? <p>Loading file history…</p> : history.entries.length === 0 ? <p>No saved file history in this workspace.</p> : <>
           <label className="review-history-picker">Saved action

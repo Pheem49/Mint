@@ -274,7 +274,7 @@ export interface WorkspaceTreeEntry {
   children: WorkspaceTreeEntry[]
 }
 export interface WorkspaceSnapshot { path: string; tree: WorkspaceTreeEntry; git: GitBranchInfo; revision: number }
-export interface WorkspaceMediaSource { url: string; mimeType: string; byteLength?: number; objectUrl?: boolean; range?: boolean }
+export interface WorkspaceMediaSource { url: string; fallbackUrl?: string; mimeType: string; byteLength?: number; objectUrl?: boolean; range?: boolean }
 export interface WorkspaceOperation { root: string; relativePath: string; revision: number }
 export interface WorkspaceHistoryEntry { id: string; label: string; path: string; kind: string; destination: string | null; expected: string | null; backup: string | null }
 
@@ -461,4 +461,40 @@ export interface BackgroundJobOutput extends BackgroundJob {
   stdout: string
   stderr: string
   truncated: boolean
+}
+
+export type WorktreeTaskStatus = 'queued' | 'running' | 'needs_review' | 'merged' | 'failed' | 'discarded'
+
+export interface WorktreeTask {
+  id: string
+  chatId: string
+  repoRoot: string
+  worktreePath: string
+  branchName: string
+  baseBranch: string
+  prompt: string
+  status: WorktreeTaskStatus
+  summary?: string | null
+  error?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DiffHunk {
+  oldText: string
+  newText: string
+}
+
+export interface WorkspaceFileChange {
+  path: string
+  created: boolean
+  additions: number
+  deletions: number
+  hunks: DiffHunk[]
+}
+
+export interface WorktreeMergeOutcome {
+  mergedCommit: string
+  filesChanged: number
+  cleanedUp: boolean
 }

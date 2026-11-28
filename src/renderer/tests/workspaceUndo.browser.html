@@ -36,7 +36,7 @@ installWorkspacePlatform({
 });
 createRoot(document.getElementById('root')).render(React.createElement(React.Fragment, null,
   React.createElement(DesktopTitlebar, { sidebarCollapsed: false, onToggleSidebar: noop, onNewChat: noop, onOpenWorkspace: () => { pickWorkspaceCalls++; }, onShowWorkspace: () => { showWorkspaceCalls++; },
-    onOpenTerminal: noop, onToggleTerminal: noop, onOpenBrowser: noop, toolsPanelOpen: false, onToggleToolsPanel: noop,
+    onOpenTerminal: noop, onOpenBrowser: noop, toolsPanelOpen: false, onToggleToolsPanel: noop,
     onOpenSettings: noop, onCheckForUpdates: noop, onShowAbout: noop, workspacePath: root, workspaceActive: true,
     workspaceRevision: 0, sending: false, onWorkspaceUndoError: noop, onRefreshWorkspace: noop }),
   React.createElement('textarea', { id: 'composer' }),

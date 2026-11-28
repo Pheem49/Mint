@@ -1,0 +1,13 @@
+{
+  "id": "P004",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "I hate adding another $15/month subscription when the MIT CLI version is free and I already rely on open-source tools like Aider, Cline, and Goose. Even though setting up API keys and local Ollama models is annoying, I only check agent status from my phone occasionally and won't pay monthly just to skip a one-time config.",
+  "objection": "Paying $15 every month just for signed desktop builds, model routing, and a chat relay feels like paying a recurring tax for convenience I can mostly script or use for free in the OSS tier.",
+  "would_change_my_mind": "Offering a one-time license or pay-as-you-go model credits with genuinely zero-config local/cloud setup and instant Telegram/Slack handoff that actually saves me hours each week.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

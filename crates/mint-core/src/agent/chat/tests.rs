@@ -1477,3 +1477,343 @@ async fn collect_stream_reply_preserves_multibyte_utf8_split_across_chunks() {
     assert_eq!(reply.text, expected_text);
     assert_eq!(streamed, expected_text);
 }
+
+#[test]
+fn payloads_enable_kv_and_prompt_caching_for_local_openai_openai_and_ollama() {
+    let mut req = ChatRequest::default();
+    req.message = "hello".into();
+    req.chat_id = Some("chat-42".into());
+
+    let mut local_cfg = MintConfig::default();
+    local_cfg.ai_provider = "local_openai".into();
+    let local_payload = openai_chat_payload(&local_cfg, "qwen3.5", &req, true).unwrap();
+    assert_eq!(local_payload["cache_prompt"], json!(true));
+    assert!(local_payload.get("prompt_cache_key").is_none());
+
+    let mut openai_cfg = MintConfig::default();
+    openai_cfg.ai_provider = "openai".into();
+    let openai_payload = openai_chat_payload(&openai_cfg, "gpt-4o", &req, true).unwrap();
+    assert_eq!(openai_payload["prompt_cache_key"], json!("mint:chat-42"));
+    assert!(openai_payload.get("cache_prompt").is_none());
+
+    let mut ollama_cfg = MintConfig::default();
+    ollama_cfg.ai_provider = "ollama".into();
+    let ollama_payload = ollama_stream_payload(&ollama_cfg, &req, "qwen3.5:2b").unwrap();
+    assert_eq!(ollama_payload["keep_alive"], json!("15m"));
+}
+
+#[test]
+fn parses_anthropic_reply_captures_thinking_signature_and_redacted_thinking() {
+    let response = json!({
+        "content": [
+            {
+                "type": "thinking",
+                "thinking": "Let me inspect the main module first.",
+                "signature": "sig-cryptographic-123"
+            },
+            {
+                "type": "redacted_thinking",
+                "data": "encrypted-blob-xyz"
+            },
+            {
+                "type": "text",
+                "text": "I will read src/main.rs."
+            },
+            {
+                "type": "tool_use",
+                "id": "toolu_01",
+                "name": "read_file",
+                "input": { "path": "src/main.rs" }
+            }
+        ],
+        "stop_reason": "tool_use",
+        "usage": { "input_tokens": 120, "output_tokens": 45 }
+    });
+
+    let reply = parse_anthropic_reply("claude-sonnet-4-5".into(), &response).unwrap();
+    assert_eq!(
+        reply.thought.as_deref(),
+        Some("Let me inspect the main module first.")
+    );
+    assert_eq!(reply.text, "I will read src/main.rs.");
+    let blocks = reply
+        .thinking_blocks
+        .expect("should capture thinking_blocks");
+    assert_eq!(
+        blocks,
+        vec![
+            ContentBlock::Thinking {
+                thinking: "Let me inspect the main module first.".into(),
+                signature: Some("sig-cryptographic-123".into()),
+            },
+            ContentBlock::RedactedThinking {
+                data: "encrypted-blob-xyz".into(),
+            },
+        ]
+    );
+    assert_eq!(reply.tool_calls.unwrap()[0].name, "read_file");
+}
+
+#[test]
+fn anthropic_stream_accumulator_captures_thinking_delta_and_signature_delta() {
+    let mut acc = StreamReplyAccumulator::default();
+    let mut streamed_reasoning = String::new();
+    let mut on_event = |event: ChatStreamEvent| {
+        if let ChatStreamEvent::ReasoningDelta { delta } = event {
+            streamed_reasoning.push_str(&delta);
+        }
+    };
+
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": { "type": "thinking", "thinking": "" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "thinking_delta", "thinking": "Analyzing edge cases..." }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "signature_delta", "signature": "sig-part-1-" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "signature_delta", "signature": "sig-part-2" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": { "type": "redacted_thinking", "data": "redacted-payload-99" }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_start",
+            "index": 2,
+            "content_block": {
+                "type": "tool_use",
+                "id": "toolu_02",
+                "name": "read_file",
+                "input": {}
+            }
+        }),
+        &mut on_event,
+    );
+    acc.consume(
+        StreamFormat::Anthropic,
+        &json!({
+            "type": "content_block_delta",
+            "index": 2,
+            "delta": { "type": "input_json_delta", "partial_json": "{\"path\":\"Cargo.toml\"}" }
+        }),
+        &mut on_event,
+    );
+
+    let reply = acc.finish("claude-sonnet-4-5".into()).unwrap();
+    assert_eq!(streamed_reasoning, "Analyzing edge cases...");
+    assert_eq!(reply.thought.as_deref(), Some("Analyzing edge cases..."));
+    let blocks = reply
+        .thinking_blocks
+        .expect("should capture streamed thinking_blocks");
+    assert_eq!(
+        blocks,
+        vec![
+            ContentBlock::Thinking {
+                thinking: "Analyzing edge cases...".into(),
+                signature: Some("sig-part-1-sig-part-2".into()),
+            },
+            ContentBlock::RedactedThinking {
+                data: "redacted-payload-99".into(),
+            },
+        ]
+    );
+    let calls = reply.tool_calls.unwrap();
+    assert_eq!(calls[0].id, "toolu_02");
+    assert_eq!(calls[0].input["path"], "Cargo.toml");
+}
+
+#[test]
+fn anthropic_payload_replays_signed_thinking_blocks_before_tool_use_and_filters_unsigned() {
+    let messages = vec![
+        ChatMessage::text(ChatRole::User, "Read Cargo.toml"),
+        ChatMessage {
+            role: ChatRole::Assistant,
+            content: vec![
+                ContentBlock::Thinking {
+                    thinking: "Signed thinking block".into(),
+                    signature: Some("valid-sig-abc".into()),
+                },
+                ContentBlock::Thinking {
+                    thinking: "Unsigned thinking from non-Anthropic provider".into(),
+                    signature: None,
+                },
+                ContentBlock::RedactedThinking {
+                    data: "redacted-bytes".into(),
+                },
+                ContentBlock::Text {
+                    text: "Reading Cargo.toml now.".into(),
+                },
+                ContentBlock::ToolUse {
+                    id: "toolu_1".into(),
+                    name: "read_file".into(),
+                    input: json!({"path": "Cargo.toml"}),
+                    thought_signature: None,
+                },
+            ],
+        },
+        ChatMessage {
+            role: ChatRole::Tool,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "toolu_1".into(),
+                content: "[package]\nname = \"mint\"".into(),
+                is_error: false,
+            }],
+        },
+    ];
+
+    let built = anthropic_messages(&messages).unwrap();
+    let assistant_blocks = built[1]["content"].as_array().unwrap();
+    // Unsigned thinking block is filtered out; order is [thinking, redacted_thinking, text, tool_use]
+    assert_eq!(assistant_blocks.len(), 4);
+    assert_eq!(assistant_blocks[0]["type"], "thinking");
+    assert_eq!(assistant_blocks[0]["thinking"], "Signed thinking block");
+    assert_eq!(assistant_blocks[0]["signature"], "valid-sig-abc");
+    assert_eq!(assistant_blocks[1]["type"], "redacted_thinking");
+    assert_eq!(assistant_blocks[1]["data"], "redacted-bytes");
+    assert_eq!(assistant_blocks[2]["type"], "text");
+    assert_eq!(assistant_blocks[3]["type"], "tool_use");
+
+    // Cross-provider safety: Gemini filters Thinking/RedactedThinking blocks cleanly
+    let gemini_built = gemini_native_contents(&messages).unwrap();
+    let gemini_parts = gemini_built[1]["parts"].as_array().unwrap();
+    assert_eq!(gemini_parts.len(), 2);
+    assert_eq!(gemini_parts[0]["text"], "Reading Cargo.toml now.");
+    assert_eq!(gemini_parts[1]["functionCall"]["name"], "read_file");
+
+    // Disabled thinking filters out thinking/redacted_thinking blocks in anthropic_messages_with_thinking
+    let disabled_built = anthropic_messages_with_thinking(&messages, false).unwrap();
+    let disabled_blocks = disabled_built[1]["content"].as_array().unwrap();
+    assert_eq!(disabled_blocks.len(), 2);
+    assert_eq!(disabled_blocks[0]["type"], "text");
+    assert_eq!(disabled_blocks[1]["type"], "tool_use");
+
+    // OpenAI / DeepSeek forwards thinking into reasoning_content on the assistant turn
+    let openai_built = openai_native_messages(&messages).unwrap();
+    assert!(
+        openai_built[1]["reasoning_content"]
+            .as_str()
+            .unwrap()
+            .contains("Signed thinking block")
+    );
+}
+
+#[test]
+fn ollama_payload_omits_empty_system_message_and_respects_modelfile_metadata_and_max_tokens() {
+    let dir = std::env::temp_dir().join(format!(
+        "mint-ollama-test-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let manifest_dir = dir.join("manifests/registry.ollama.ai/library/custom-luna");
+    let blobs_dir = dir.join("blobs");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    std::fs::create_dir_all(&blobs_dir).unwrap();
+
+    let cfg_digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    let sys_digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    let prm_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
+
+    std::fs::write(
+        blobs_dir.join(cfg_digest.replace(':', "-")),
+        r#"{"model_format":"gguf","model_family":"gemma3","model_type":"268.10M"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        blobs_dir.join(sys_digest.replace(':', "-")),
+        "You are Luna, a friendly female conversational companion.",
+    )
+    .unwrap();
+    std::fs::write(
+        blobs_dir.join(prm_digest.replace(':', "-")),
+        r#"{"num_ctx":1024,"temperature":0.5,"top_k":20,"top_p":0.8}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        manifest_dir.join("270m"),
+        serde_json::to_string(&json!({
+            "schemaVersion": 2,
+            "config": { "digest": cfg_digest },
+            "layers": [
+                { "mediaType": "application/vnd.ollama.image.system", "digest": sys_digest },
+                { "mediaType": "application/vnd.ollama.image.params", "digest": prm_digest }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let meta = inspect_ollama_modelfile_in(&dir, "custom-luna:270m");
+    assert!(meta.has_custom_system);
+    assert_eq!(meta.modelfile_num_ctx, Some(1024));
+    assert_eq!(meta.modelfile_temperature, Some(0.5));
+    assert_eq!(meta.parameter_size_millions, Some(268));
+
+    // When system_instruction is empty, non-native payload must NOT emit { "role": "system", "content": "" }
+    let mut cfg = MintConfig::default();
+    cfg.ai_provider = "ollama".into();
+    cfg.ollama_model = "custom-luna:270m".into();
+    cfg.thinking_enabled = false;
+
+    let mut req = ChatRequest::default();
+    req.message = "what you name".into();
+    req.system_instruction = String::new();
+
+    let payload = ollama_stream_payload_with_meta(&cfg, &req, "custom-luna:270m", &meta).unwrap();
+    let msgs = payload["messages"].as_array().unwrap();
+    assert_eq!(
+        msgs.len(),
+        1,
+        "must omit empty system message so Modelfile SYSTEM survives: {msgs:?}"
+    );
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs[0]["content"], "what you name");
+    assert_eq!(payload["options"]["num_ctx"], json!(1024));
+    assert_eq!(payload["options"]["temperature"], json!(0.5));
+    assert!(
+        payload["options"]["num_predict"].as_u64().unwrap() <= 1024,
+        "small model num_predict must be bounded: {:?}",
+        payload["options"]
+    );
+
+    // Explicit request.max_tokens overrides num_predict
+    req.max_tokens = Some(256);
+    let payload_max =
+        ollama_stream_payload_with_meta(&cfg, &req, "custom-luna:270m", &meta).unwrap();
+    assert_eq!(payload_max["options"]["num_predict"], json!(256));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

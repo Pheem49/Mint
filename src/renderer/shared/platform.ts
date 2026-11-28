@@ -66,6 +66,20 @@ export type SlashResponse =
   | { kind: 'exit' }
   | { kind: 'not_handled' }
 
+export interface DetectedProvider {
+  provider: string
+  label: string
+  source: string
+  baseUrl?: string
+  models: string[]
+  defaultModel?: string
+}
+
+export interface EnvironmentDiscovery {
+  hasConfiguredProvider: boolean
+  detected: DetectedProvider[]
+}
+
 export interface MintPlatformApi {
   modsOperation(operation: import("./mods").ModOperation): Promise<import("./mods").ModResponse>
   readMcpArtifact(id: string, chatId?: string): Promise<string>
@@ -73,6 +87,15 @@ export interface MintPlatformApi {
   getBackgroundJob(id: string): Promise<import("./types").BackgroundJobOutput>
   stopBackgroundJob(id: string): Promise<import("./types").BackgroundJob>
   deleteBackgroundJob(id: string): Promise<void>
+  listWorktreeTasks(workspace?: string): Promise<import("./types").WorktreeTask[]>
+  startWorktreeTask(workspace: string, prompt: string, baseBranch?: string): Promise<import("./types").WorktreeTask>
+  getWorktreeTaskDiff(id: string): Promise<import("./types").WorkspaceFileChange[]>
+  mergeWorktreeTask(id: string): Promise<import("./types").WorktreeMergeOutcome>
+  discardWorktreeTask(id: string): Promise<void>
+  cancelWorktreeTask(id: string): Promise<boolean>
+  suggestCommitMessage(workspace: string): Promise<{ message: string; branch: string }>
+  gitCommitWorkspace(workspace: string, message: string, push?: boolean): Promise<{ commitHash: string; branch: string; pushed: boolean; message: string }>
+  gitPushWorkspace(workspace: string): Promise<{ commitHash: string; branch: string; pushed: boolean; message: string }>
   authRegister(name: string | undefined, email: string, password: string): Promise<AuthUser>
   runSlashCommand(input: string, cwd?: string | null, chatId?: string | null): Promise<SlashResponse>
   authLogin(email: string, password: string): Promise<AuthUser>
@@ -81,6 +104,8 @@ export interface MintPlatformApi {
   authUpdateProfile(name?: string, image?: string): Promise<AuthUser>
   authUploadAvatar(fileDataUri: string, fileName: string): Promise<AuthUser>
   getRuntimeStatus(): Promise<RuntimeStatus>
+  discoverEnvironment?: () => Promise<EnvironmentDiscovery>
+  testBridgeConnection?: (channel: string) => Promise<{ ok: boolean; detail: string }>
   detectSystemTools(): Promise<DetectedTools>
   sendChatMessage(
     message: string,
@@ -318,9 +343,36 @@ export const backgroundPlatform = {
   delete: operation("deleteBackgroundJob"),
 }
 
+export const worktreeTasksPlatform = {
+  list: operation("listWorktreeTasks"),
+  start: operation("startWorktreeTask"),
+  diff: operation("getWorktreeTaskDiff"),
+  merge: operation("mergeWorktreeTask"),
+  discard: operation("discardWorktreeTask"),
+  cancel: operation("cancelWorktreeTask"),
+}
+
+export const gitOpsPlatform = {
+  suggestCommitMessage: operation("suggestCommitMessage"),
+  commit: operation("gitCommitWorkspace"),
+  push: operation("gitPushWorkspace"),
+}
+
 export const runtimePlatform = {
   appIconPath: () => String(requireRendererPlatform().APP_ICON_PATH ?? './assets/icon.png'),
   getRuntimeStatus: operation('getRuntimeStatus'), setActiveModel: operation('setActiveModel'),
+  discoverEnvironment: (): Promise<EnvironmentDiscovery> => {
+    const platform = requireRendererPlatform()
+    return platform.discoverEnvironment
+      ? platform.discoverEnvironment()
+      : Promise.resolve({ hasConfiguredProvider: true, detected: [] })
+  },
+  testBridgeConnection: (channel: string): Promise<{ ok: boolean; detail: string }> => {
+    const platform = requireRendererPlatform()
+    return platform.testBridgeConnection
+      ? platform.testBridgeConnection(channel)
+      : Promise.resolve({ ok: false, detail: 'Not supported in this environment' })
+  },
   selectWorkspaceDirectory: operation('selectWorkspaceDirectory'), selectLinkedFolderPath: operation('selectLinkedFolderPath'),
   isTauriRuntime: operation('isTauriRuntime'), readWorkspaceFile: operation('readWorkspaceFile'), readWorkspaceImage: operation('readWorkspaceImage'), readWorkspaceMedia: operation('readWorkspaceMedia'),
   openExternal: operation('openExternal'),

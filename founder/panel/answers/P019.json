@@ -1,0 +1,13 @@
+{
+  "id": "P019",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "I keep a terminal open all day and already pay for Cursor or Claude Code, so if I try Mint I'll just run the free MIT BYOK CLI with Ollama or my own keys instead of paying $15/month for Pro.",
+  "objection": "Why pay another monthly subscription for signed desktop builds, model routing, and a hosted chat relay when I can configure the open-source CLI myself for free and don't want another recurring bill?",
+  "would_change_my_mind": "If the hosted remote chat relay and git worktree handoff let me reliably kick off and merge real multi-file tasks from Telegram on my phone without babysitting SSH or tmux, and saved me enough hours to replace my existing $20-$30 coding subscription.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 15
+}

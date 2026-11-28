@@ -1,0 +1,13 @@
+{
+  "id": "P017",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "quality",
+  "reason": "With a free MIT BYOK CLI on the table, I wouldn't pay $15/month before proving the core diff and rollback loop actually works in under 5 minutes. Stretching across CLI, Desktop, Web, and five chat apps makes me suspect the core agent is spread too thin.",
+  "objection": "Supporting CLI, Desktop, Web, and messaging relays all at once screams half-baked core editor, and as a privacy-bound tech lead I don't want hosted chat relays or managed model routing anyway.",
+  "would_change_my_mind": "Running the free CLI and getting a clean, reliable, approval-gated diff with effortless worktree rollback in under 5 minutes, plus a local-only signed desktop build option without hosted relay bloat.",
+  "price_too_cheap": 3,
+  "price_cheap": 10,
+  "price_expensive": 20,
+  "price_too_expensive": 35
+}

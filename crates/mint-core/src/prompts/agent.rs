@@ -339,7 +339,7 @@ pub fn build_system_prompt(
     }
     if allowed_actions.contains(&"write_file") {
         input_formats.push(
-            "- write_file: {\"path\":\"new/relative/path\",\"fileContent\":\"full file content\"}",
+            "- write_file: {\"path\":\"relative/path\",\"fileContent\":\"full file content\"}",
         );
     }
     if allowed_actions.contains(&"video_trim") {
@@ -440,7 +440,7 @@ pub fn build_system_prompt(
         );
     }
     if allowed_actions.contains(&"apply_patch") && allowed_actions.contains(&"write_file") {
-        rules.push("3. Use apply_patch for all edits to existing files (write_file is only for creating new files). For edits across multiple sections of a file, supply separate small hunks in the 'hunks' array (one hunk per edit location). Keep oldText in each hunk minimal (only 1-3 exact lines needed to pinpoint the edit). NEVER bundle multiple separate edits into a single giant hunk that spans the entire file.");
+        rules.push("3. Prefer apply_patch for targeted edits to existing files, and use write_file to create new files or completely rewrite an existing file that you have already read via read_file in this turn. For edits across multiple sections of a file with apply_patch, supply separate small hunks in the 'hunks' array (one hunk per edit location). Keep oldText in each hunk minimal (only 1-3 exact lines needed to pinpoint the edit). NEVER bundle multiple separate edits into a single giant hunk that spans the entire file.");
     }
     if allowed_actions.contains(&"run_shell")
         || allowed_actions.contains(&"write_file")
@@ -483,7 +483,7 @@ pub fn build_system_prompt(
         rules.push("7a. Headless Chrome through run_shell is for deep webpage inspection or rendering, NOT for routine web searches. Use it ONLY when: (a) the user explicitly requests inspecting, reading, or scraping a specific webpage/URL, (b) web_search snippets were blocked or insufficient and direct page reading is required, or (c) rendering local HTML. Never recursively crawl external links found on a page. Mint adds the reliability flags, a throw-away profile and a timeout for you, so write the plain command. (1) Read a page first with `google-chrome --dump-dom <url>` (runs JavaScript, so SPAs work; far cheaper than an image). (2) Only when the visual layout matters: `google-chrome --screenshot=<file>.png <url>` (add --window-size=W,H for a tall or narrow view), then call view_image with that path exactly once per image; a repeated image is not attached again. (3) Never capture the same URL with the same options twice in a turn; Mint refuses repeats unless you pass retryReason because the page really changed. If a result is not what you need, change the URL or options instead of repeating. (4) For clicking, typing or multi-step flows, write a JSON steps file and run `mint browser run --file <file>`. Do NOT scrape modern pages with ad-hoc Python (urllib, requests) or raw curl.");
     }
     if allowed_actions.contains(&"memory_recall") {
-        rules.push("8. Use memory_recall to search past interactions before asking the user to repeat context.");
+        rules.push("8. Use memory_recall to search long-term remembered facts and past conversations across sessions before asking the user to repeat context.");
     }
     if allowed_actions.contains(&"git_status") {
         rules.push("8a. Use git_status and git_diff before summarizing local code changes.");

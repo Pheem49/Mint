@@ -1,10 +1,42 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { DEFAULT_CONFIG } from '../../constants/config'
+import { runtimePlatform } from '../../platform'
 import ApiKeyInput from './ApiKeyInput'
 
 interface AutomationTabProps {
   config: typeof DEFAULT_CONFIG
   updateField: (field: keyof typeof DEFAULT_CONFIG, value: any) => void
+}
+
+function TestBridgeButton({ channel }: { channel: 'telegram' | 'slack' | 'line' }) {
+  const [state, setState] = useState<{ testing: boolean; ok?: boolean; detail?: string }>({ testing: false })
+  const runTest = async () => {
+    setState({ testing: true })
+    try {
+      const res = await runtimePlatform.testBridgeConnection(channel)
+      setState({ testing: false, ok: res.ok, detail: res.detail })
+    } catch (error) {
+      setState({ testing: false, ok: false, detail: String(error) })
+    }
+  }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
+      <button
+        type="button"
+        className="settings-btn-secondary"
+        disabled={state.testing}
+        onClick={() => { void runTest() }}
+        style={{ padding: '5px 10px', fontSize: '12px' }}
+      >
+        {state.testing ? 'Testing…' : 'Test Connection'}
+      </button>
+      {state.detail && (
+        <span style={{ fontSize: '12px', color: state.ok ? 'var(--success, #22c55e)' : 'var(--danger, #ef4444)' }}>
+          {state.ok ? `✓ ${state.detail}` : `✕ ${state.detail}`}
+        </span>
+      )}
+    </div>
+  )
 }
 
 export default function AutomationTab({
@@ -153,6 +185,32 @@ export default function AutomationTab({
           )}
         </div>
 
+        {/* Mobile Approval Gate */}
+        <div className={`bridge-card ${config.bridgeRequireApproval !== false ? 'active' : ''}`} style={{ marginBottom: '16px' }}>
+          <div className="bridge-card-header">
+            <div className="bridge-info">
+              <div className="bridge-title-group">
+                <span className="bridge-title">
+                  Require Mobile Approval
+                  <span className={`bridge-status-pill ${config.bridgeRequireApproval !== false ? 'active' : 'inactive'}`}>
+                    {config.bridgeRequireApproval !== false ? 'Required' : 'Auto'}
+                  </span>
+                </span>
+                <span className="bridge-subtitle">Ask for Approve / Always / Reject on Telegram, LINE, or Slack before editing files or running risky commands</span>
+              </div>
+            </div>
+            <label className="settings-toggle-switch">
+              <input
+                type="checkbox"
+                checked={config.bridgeRequireApproval !== false}
+                onChange={(e) => updateField('bridgeRequireApproval', e.target.checked)}
+              />
+              <span className="settings-toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <p className="section-kicker" style={{ marginBottom: '8px' }}>Recommended for Remote Coding</p>
         <div className="bridge-cards-container">
           {/* Telegram Bot Card */}
           <div className={`bridge-card ${config.enableTelegramBridge ? 'active' : ''}`}>
@@ -170,7 +228,7 @@ export default function AutomationTab({
                       {config.enableTelegramBridge ? 'Active' : 'Disabled'}
                     </span>
                   </span>
-                  <span className="bridge-subtitle">Long polling engine (getUpdates)</span>
+                  <span className="bridge-subtitle">Recommended · Easiest (no public webhook needed)</span>
                 </div>
               </div>
               <label className="settings-toggle-switch">
@@ -189,51 +247,7 @@ export default function AutomationTab({
                 value={config.telegramBotToken}
                 onChange={(value) => updateField('telegramBotToken', value)}
               />
-            </div>
-          </div>
-
-          {/* Discord Gateway Card */}
-          <div className={`bridge-card ${config.enableDiscordBridge ? 'active' : ''}`}>
-            <div className="bridge-card-header">
-              <div className="bridge-info">
-                <div className="bridge-icon-badge bridge-icon-discord">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.893.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
-                  </svg>
-                </div>
-                <div className="bridge-title-group">
-                  <span className="bridge-title">
-                    Discord Gateway
-                    <span className={`bridge-status-pill ${config.enableDiscordBridge ? 'active' : 'inactive'}`}>
-                      {config.enableDiscordBridge ? 'Active' : 'Disabled'}
-                    </span>
-                  </span>
-                  <span className="bridge-subtitle">WebSocket Gateway (wss://gateway.discord.gg)</span>
-                </div>
-              </div>
-              <label className="settings-toggle-switch">
-                <input
-                  type="checkbox"
-                  checked={config.enableDiscordBridge}
-                  onChange={(e) => updateField('enableDiscordBridge', e.target.checked)}
-                />
-                <span className="settings-toggle-slider"></span>
-              </label>
-            </div>
-            <div className="bridge-inputs">
-              <ApiKeyInput
-                className="bridge-input"
-                placeholder="Discord Bot Token"
-                value={config.discordBotToken}
-                onChange={(value) => updateField('discordBotToken', value)}
-              />
-              <input
-                type="text"
-                className="bridge-input"
-                placeholder="Discord Application ID (for Rich Presence)"
-                value={config.discordApplicationId}
-                onChange={(e) => updateField('discordApplicationId', e.target.value)}
-              />
+              <TestBridgeButton channel="telegram" />
             </div>
           </div>
 
@@ -278,6 +292,7 @@ export default function AutomationTab({
                 value={config.slackAppToken}
                 onChange={(value) => updateField('slackAppToken', value)}
               />
+              <TestBridgeButton channel="slack" />
             </div>
           </div>
 
@@ -339,8 +354,64 @@ export default function AutomationTab({
                   style={{ width: '120px' }}
                 />
               </div>
+              <TestBridgeButton channel="line" />
             </div>
           </div>
+        </div>
+
+        <details
+          className="bridge-more-channels"
+          open={Boolean(config.enableDiscordBridge || config.enableWhatsappBridge)}
+          style={{ marginTop: '14px' }}
+        >
+          <summary style={{ cursor: 'pointer', fontSize: '13px', fontWeight: 500, color: 'var(--text-soft)', marginBottom: '10px' }}>
+            More Channels (Discord, WhatsApp)
+          </summary>
+          <div className="bridge-cards-container">
+            {/* Discord Gateway Card */}
+            <div className={`bridge-card ${config.enableDiscordBridge ? 'active' : ''}`}>
+              <div className="bridge-card-header">
+                <div className="bridge-info">
+                  <div className="bridge-icon-badge bridge-icon-discord">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.893.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
+                    </svg>
+                  </div>
+                  <div className="bridge-title-group">
+                    <span className="bridge-title">
+                      Discord Gateway
+                      <span className={`bridge-status-pill ${config.enableDiscordBridge ? 'active' : 'inactive'}`}>
+                        {config.enableDiscordBridge ? 'Active' : 'Disabled'}
+                      </span>
+                    </span>
+                    <span className="bridge-subtitle">WebSocket Gateway (wss://gateway.discord.gg)</span>
+                  </div>
+                </div>
+                <label className="settings-toggle-switch">
+                  <input
+                    type="checkbox"
+                    checked={config.enableDiscordBridge}
+                    onChange={(e) => updateField('enableDiscordBridge', e.target.checked)}
+                  />
+                  <span className="settings-toggle-slider"></span>
+                </label>
+              </div>
+              <div className="bridge-inputs">
+                <ApiKeyInput
+                  className="bridge-input"
+                  placeholder="Discord Bot Token"
+                  value={config.discordBotToken}
+                  onChange={(value) => updateField('discordBotToken', value)}
+                />
+                <input
+                  type="text"
+                  className="bridge-input"
+                  placeholder="Discord Application ID (for Rich Presence)"
+                  value={config.discordApplicationId}
+                  onChange={(e) => updateField('discordApplicationId', e.target.value)}
+                />
+              </div>
+            </div>
 
           {/* WhatsApp Cloud API Card */}
           <div className={`bridge-card ${config.enableWhatsappBridge ? 'active' : ''}`}>
@@ -415,7 +486,8 @@ export default function AutomationTab({
               </div>
             </div>
           </div>
-        </div>
+          </div>
+        </details>
       </section>
 
     </div>

@@ -3,10 +3,12 @@ import * as PIXI from 'pixi.js'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { Status } from './state'
-import { calculateGazeTarget, smoothGaze, calculateStatusGesture } from './tracking'
+import { calculateAmbientMotion, calculateGazeTarget, smoothGaze, calculateStatusGesture, calculateInteractionGesture } from './tracking'
 
 // Ensure PIXI is available globally for the live2d library
 ;(window as any).PIXI = PIXI
+
+export type InteractionPulse = { area: string; seq: number } | null
 
 interface Live2DStageProps {
   mouthLevel?: RefObject<number>
@@ -20,6 +22,7 @@ interface Live2DStageProps {
   onLoadComplete?: () => void
   onLoadError?: (message: string) => void
   status?: Status | 'idle'
+  interactionPulse?: InteractionPulse
 }
 
 // Map Expression Index to Live2D Expression Name
@@ -30,14 +33,25 @@ const EXPRESSION_MAP: Record<number, string | null> = {
   3: 'Photo',       // 拍照 (Take Photo)
   4: 'Click',       // 点一下 (Poke)
   5: 'CatFilter',   // 猫咪滤镜 (Cat Filter)
+  6: 'Blush',       // 脸红 (Blush)
+  7: 'Angry',       // 生气 (Angry)
 }
 
-// Map Accessory Index to Live2D Expression Name
-const ACCESSORY_MAP: Record<number, string | null> = {
-  0: null,          // Default (none)
-  1: 'Apron',       // ผ้ากันเปื้อน (Apron)
-  2: 'Glasses',     // 眼鏡 (Glasses)
-  3: 'Pen',         // 拿笔 (Hold Pen)
+// Outfit / prop bitmask -> Live2D parameter ID
+const OUTFIT_PARAMS: Array<{ bit: number; paramId: string }> = [
+  { bit: 1, paramId: 'Param55' },  // Apron
+  { bit: 2, paramId: 'Param96' },  // Glasses
+  { bit: 4, paramId: 'Param68' },  // Pen
+  { bit: 16, paramId: 'Param54' }, // CatFilter
+]
+
+const SYNTHETIC_EXPRESSIONS: Record<string, Array<{ Id: string; Value: number; Blend: string }>> = {
+  Blush: [{ Id: 'Param91', Value: 1, Blend: 'Overwrite' }],
+  Angry: [
+    { Id: 'Param92', Value: 1, Blend: 'Overwrite' },
+    { Id: 'Param27', Value: 1, Blend: 'Overwrite' },
+    { Id: 'ParamMouthForm', Value: -0.8, Blend: 'Overwrite' },
+  ],
 }
 
 const MAX_DEVICE_PIXEL_RATIO = 1.25
@@ -46,7 +60,7 @@ const GAZE_TRACKING_FACTOR = 0.22
 const GAZE_DEADZONE = 0.003
 const GLOBAL_POLL_INTERVAL_MS = 20
 
-export default function Live2DStage({ mouthLevel, mouthActive, scale, offsetY = 0, expressionIndex, accessoryIndex, isLocked, isActive = true, onLoadComplete, onLoadError, status = 'idle' }: Live2DStageProps) {
+export default function Live2DStage({ mouthLevel, mouthActive, scale, offsetY = 0, expressionIndex, accessoryIndex, isLocked, isActive = true, onLoadComplete, onLoadError, status = 'idle', interactionPulse = null }: Live2DStageProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const modelRef = useRef<any>(null)
@@ -56,8 +70,13 @@ export default function Live2DStage({ mouthLevel, mouthActive, scale, offsetY = 
   const baseWidthRef = useRef<number | null>(null)
   const baseHeightRef = useRef<number | null>(null)
   const targetGazeRef = useRef({ x: 0, y: 0 })
-  const live = useRef({ scale, offsetY, expressionIndex, accessoryIndex, isLocked, isActive, status, changedAt: performance.now() })
+  const live = useRef({ scale, offsetY, expressionIndex, accessoryIndex, isLocked, isActive, status, changedAt: performance.now(), interactionArea: '' as string, interactionSeq: 0, interactionAt: 0 })
   if (live.current.status !== status) live.current.changedAt = performance.now()
+  if (interactionPulse && interactionPulse.seq !== live.current.interactionSeq) {
+    live.current.interactionSeq = interactionPulse.seq
+    live.current.interactionArea = interactionPulse.area
+    live.current.interactionAt = performance.now()
+  }
   Object.assign(live.current, { scale, offsetY, expressionIndex, accessoryIndex, isLocked, isActive, status })
   const mouth = useRef(mouthLevel); mouth.current = mouthLevel
   const speaking = useRef(mouthActive); speaking.current = mouthActive
@@ -229,10 +248,20 @@ export default function Live2DStage({ mouthLevel, mouthActive, scale, offsetY = 
           coreModel.setParameterValueById('Param78', focus.y)
           coreModel.setParameterValueById('Param83', focus.x)
           coreModel.setParameterValueById('Param86', focus.y)
+          const now = performance.now()
+          const interactElapsed = live.current.interactionAt > 0 ? (now - live.current.interactionAt) / 1000 : -1
+          const interactionGesture = !reducedMotion.current
+            ? calculateInteractionGesture(live.current.interactionArea, interactElapsed)
+            : calculateInteractionGesture(undefined, -1)
+          const activeExpression =
+            (live.current.expressionIndex === 0 ? interactionGesture.expressionOverride : null) ??
+            EXPRESSION_MAP[live.current.expressionIndex]
+
           // The Cubism update restores its saved baseline after each frame,
           // so accessories and expressions can be composed without accumulation.
-          for (const name of [EXPRESSION_MAP[live.current.expressionIndex], ACCESSORY_MAP[live.current.accessoryIndex]]) {
-            for (const parameter of name ? expressions.current[name] || [] : []) {
+          if (activeExpression) {
+            const params = expressions.current[activeExpression] || SYNTHETIC_EXPRESSIONS[activeExpression] || []
+            for (const parameter of params) {
               const value = coreModel.getParameterValueById(parameter.Id)
               coreModel.setParameterValueById(
                 parameter.Id,
@@ -244,15 +273,46 @@ export default function Live2DStage({ mouthLevel, mouthActive, scale, offsetY = 
               )
             }
           }
+          for (const { bit, paramId } of OUTFIT_PARAMS) {
+            if ((live.current.accessoryIndex & bit) !== 0) {
+              coreModel.setParameterValueById(paramId, 1)
+            }
+          }
           if (speaking.current?.current) coreModel.setParameterValueById('ParamMouthOpenY', Math.max(0, Math.min(1, mouth.current?.current ?? 0)))
           if (!reducedMotion.current) {
-            const elapsed = (performance.now() - live.current.changedAt) / 1000
+            const elapsed = (now - live.current.changedAt) / 1000
             const gesture = calculateStatusGesture(live.current.status, elapsed)
-            if (gesture.angleZ !== 0) {
-              coreModel.addParameterValueById('ParamAngleZ', gesture.angleZ)
+            const ambient = calculateAmbientMotion(now / 1000)
+
+            coreModel.setParameterValueById('ParamBreath', ambient.breath)
+
+            const totalX = interactionGesture.angleX
+            const totalY = gesture.angleY + interactionGesture.angleY
+            const totalZ = gesture.angleZ + interactionGesture.angleZ
+            if (totalX !== 0) coreModel.addParameterValueById('ParamAngleX', totalX)
+            if (totalZ !== 0) coreModel.addParameterValueById('ParamAngleZ', totalZ)
+            if (totalY !== 0) coreModel.addParameterValueById('ParamAngleY', totalY)
+            if (interactionGesture.bodyAngleZ !== 0) {
+              coreModel.addParameterValueById('ParamBodyAngleZ', interactionGesture.bodyAngleZ)
             }
-            if (gesture.angleY !== 0) {
-              coreModel.addParameterValueById('ParamAngleY', gesture.angleY)
+            if (interactionGesture.bodyX !== 0) coreModel.addParameterValueById('ParamBodyAngleX', interactionGesture.bodyX)
+            if (interactionGesture.bodyY !== 0) coreModel.addParameterValueById('ParamBodyAngleY', interactionGesture.bodyY)
+
+            if (interactionGesture.eyeSmile > 0) {
+              coreModel.setParameterValueById('ParamEyeLSmile', interactionGesture.eyeSmile)
+              coreModel.setParameterValueById('ParamEyeRSmile', interactionGesture.eyeSmile)
+            }
+            if (interactionGesture.pout > 0) {
+              coreModel.setParameterValueById('Param27', interactionGesture.pout)
+              coreModel.setParameterValueById('ParamMouthForm', -0.8 * interactionGesture.pout)
+            }
+
+            const earTotal = ambient.earIdle + interactionGesture.earTwitch
+            if (earTotal !== 0) {
+              coreModel.addParameterValueById('Param43', earTotal)
+              coreModel.addParameterValueById('Param44', earTotal * 0.7)
+              coreModel.addParameterValueById('Param46', -earTotal)
+              coreModel.addParameterValueById('Param47', -earTotal * 0.7)
             }
           }
         })

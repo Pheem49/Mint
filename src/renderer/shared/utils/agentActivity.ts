@@ -22,7 +22,7 @@ export interface AgentActivity {
   /** Raw ToolEnd output text, shown when the row is expanded in the UI. */
   result?: string
   viewedImage?: ViewedImageItem
-  /** Semantic verb (e.g. 'Analyzed', 'Edited', 'Created', 'Ran', 'Searched') */
+  /** Semantic verb (e.g. 'Analyzed', 'Edited', 'Created', 'Ran', 'Searched', 'Started') */
   semanticVerb?: string
   /** Human-readable intent or title (e.g. toolSummary for commands, or skill title) */
   intentTitle?: string
@@ -32,11 +32,39 @@ export interface AgentActivity {
   diffStats?: { additions: number; deletions: number }
   /** Elapsed duration in ms or s */
   elapsedMs?: number
+  /** Subagent name when action === 'subagent_spawn' */
+  subagentName?: string
+  /** Subagent profile when action === 'subagent_spawn' */
+  subagentProfile?: string
+  /** Subagent task prompt when action === 'subagent_spawn' */
+  subagentTask?: string
   /** Structured ask_user questions and answers */
   askUserData?: {
     header?: string
     questions: AskUserItem[]
   }
+}
+
+export const SUBAGENT_SPAWN_ACTION = 'subagent_spawn' as const
+
+export interface SubagentSummary {
+  name: string
+  profile: string
+  task: string
+  taskSnippet?: string
+  status: 'running' | 'completed' | 'failed'
+  currentTool?: string
+  elapsedMs?: number
+  steps?: number
+  summaryPreview?: string
+  toolCount: number
+  currentActivityLabel?: string
+  tools: Array<{
+    action: string
+    input?: any
+    result?: string
+    isError?: boolean
+  }>
 }
 
 export interface AgentActivityGroup {
@@ -307,7 +335,7 @@ export function describeTool(action: string, input: Record<string, unknown>): Ag
   } else if (action === 'edit_file' || action === 'apply_patch' || action === 'apply_code_edits') {
     semanticVerb = 'Edited'
   } else if (action === 'write_file' || action === 'note_write') {
-    semanticVerb = 'Edited'
+    semanticVerb = 'Created'
   } else if (action === 'run_shell' || action === 'run_command' || action === 'bash') {
     semanticVerb = 'Ran'
   } else if (action?.includes('search')) {
@@ -671,6 +699,7 @@ export function generateNaturalActivitySummary(items: AgentActivity[], timeline?
   let hasCommand = false
   let hasSearch = false
   let hasExplore = false
+  let hasSubagent = false
   let hasThought = Boolean(timeline && timeline.some(t => t.kind === 'extendedThinking'))
 
   for (const item of items) {
@@ -679,6 +708,7 @@ export function generateNaturalActivitySummary(items: AgentActivity[], timeline?
     else if (item.action === 'run_shell' || item.action === 'run_command' || item.action === 'bash') hasCommand = true
     else if (item.action?.includes('search')) hasSearch = true
     else if (item.action === 'list_files' || item.action === 'list_directory' || item.action === 'list_dir' || item.kind === 'folder') hasExplore = true
+    else if (item.action === 'subagent_spawn') hasSubagent = true
   }
 
   const parts: string[] = []
@@ -687,6 +717,7 @@ export function generateNaturalActivitySummary(items: AgentActivity[], timeline?
   if (hasCommand) parts.push('ran commands')
   if (hasWrite) parts.push('edited files')
   if (hasSearch && !hasRead && !hasExplore) parts.push('searched codebase')
+  if (hasSubagent) parts.push('ran subagents')
   if (parts.length === 0) {
     if (hasThought) return 'Analyzed task'
     return 'Working through task'
@@ -788,7 +819,10 @@ function finalizeGroup(group: AgentActivityGroup): AgentActivityGroup {
   } else if (action === 'read_file') {
     group.semanticVerb = 'Analyzed'
     group.title = group.state === 'active' ? `reading files (${doneCount}/${count})` : `${count} files`
-  } else if (action === 'write_file' || action === 'edit_file' || action === 'apply_patch') {
+  } else if (action === 'write_file' || action === 'note_write') {
+    group.semanticVerb = 'Created'
+    group.title = group.state === 'active' ? `creating files (${doneCount}/${count})` : `${count} files`
+  } else if (action === 'edit_file' || action === 'apply_patch') {
     group.semanticVerb = 'Edited'
     group.title = group.state === 'active' ? `writing files (${doneCount}/${count})` : `${count} files`
   } else if (action === 'run_shell' || action === 'run_command' || action === 'bash') {
@@ -812,14 +846,154 @@ function finalizeGroup(group: AgentActivityGroup): AgentActivityGroup {
 export function activitiesFrom(progress: AgentProgress[]): AgentActivityView {
   const cached = activityCache.get(progress)
   if (cached?.length === progress.length) return cached.view
-  const view = deriveActivitiesFrom(progress)
+  const view = deriveActivitiesFrom(progress, null)
   activityCache.set(progress, { length: progress.length, view })
   return view
 }
 
+export function subagentActivitiesFrom(progress: AgentProgress[], subagentName: string): AgentActivityView {
+  return deriveActivitiesFrom(progress, subagentName)
+}
+
+function formatSubagentActivityLabel(action: string, input: Record<string, unknown>): string {
+  const described = describeTool(action, input)
+  return described.intentTitle
+    ? `${described.semanticVerb || described.label} ${described.intentTitle}`
+    : `${described.semanticVerb || described.label} ${described.target}`
+}
+
+export function deriveSubagentSummaries(progress: AgentProgress[]): SubagentSummary[] {
+  const map = new Map<string, SubagentSummary>()
+
+  const getOrCreate = (name: string, profile = '', task = ''): SubagentSummary => {
+    const existing = map.get(name)
+    if (existing) {
+      if (profile && !existing.profile) existing.profile = profile
+      if (task) {
+        existing.task = task
+        existing.taskSnippet = task.length > 80 ? `${task.slice(0, 77)}...` : task
+      }
+      return existing
+    }
+    const created: SubagentSummary = {
+      name,
+      profile,
+      task,
+      taskSnippet: task ? (task.length > 80 ? `${task.slice(0, 77)}...` : task) : undefined,
+      status: 'running',
+      toolCount: 0,
+      tools: [],
+    }
+    map.set(name, created)
+    return created
+  }
+
+  for (const event of progress || []) {
+    if (event.type === 'SubagentStarted') {
+      const entry = getOrCreate(event.data.subagent, event.data.profile, event.data.task)
+      entry.status = 'running'
+      if (event.data.profile) entry.profile = event.data.profile
+      if (event.data.task) {
+        entry.task = event.data.task
+        entry.taskSnippet = event.data.task.length > 80 ? `${event.data.task.slice(0, 77)}...` : event.data.task
+      }
+    } else if (event.type === 'SubagentFinished') {
+      const data = event.data as any
+      const entry = getOrCreate(event.data.subagent)
+      entry.status = event.data.status === 'failed' ? 'failed' : 'completed'
+      entry.currentTool = undefined
+      entry.elapsedMs = data.elapsedMs ?? event.data.elapsed_ms
+      entry.steps = event.data.steps
+      const summary = data.summaryPreview ?? event.data.summary_preview
+      if (summary) {
+        entry.summaryPreview = summary
+      }
+    } else if (event.type === 'ToolStart') {
+      const action = event.data.action
+      if (action === 'dispatch_agents') {
+        const tasks = (event.data.input as any)?.tasks || []
+        for (const t of tasks) {
+          const roleValid = t.role && typeof t.role === 'string' && t.role.toLowerCase() !== 'null'
+          const baseValid = t.base && typeof t.base === 'string' && t.base.toLowerCase() !== 'null'
+          const targetName = roleValid ? t.role : baseValid ? t.base : 'agent'
+          const rawInst = typeof t.instruction === 'string' ? t.instruction.trim() : ''
+          const instruction = rawInst && rawInst.toLowerCase() !== 'null' ? rawInst : 'Working on task...'
+          if (!map.has(targetName)) {
+            getOrCreate(targetName, '', instruction)
+          }
+        }
+      } else if (action === 'dispatch_subagent') {
+        const rawName = (event.data.input as any)?.name
+        const targetName =
+          typeof rawName === 'string' && rawName.toLowerCase() !== 'null' && rawName.trim()
+            ? rawName.trim()
+            : 'subagent'
+        const rawInst = (event.data.input as any)?.instruction
+        const instruction =
+          typeof rawInst === 'string' && rawInst.toLowerCase() !== 'null' && rawInst.trim()
+            ? rawInst.trim()
+            : 'Working on task...'
+        if (!map.has(targetName)) {
+          getOrCreate(targetName, '', instruction)
+        }
+      }
+
+      if (event.data.subagent) {
+        const entry = getOrCreate(event.data.subagent)
+        entry.status = 'running'
+        entry.currentTool = action
+        entry.toolCount += 1
+        entry.tools.push({
+          action,
+          input: event.data.input,
+        })
+        entry.currentActivityLabel = formatSubagentActivityLabel(action, event.data.input)
+      }
+    } else if (event.type === 'ToolEnd') {
+      const action = event.data.action
+      const result = event.data.result || ''
+      const isError = result.startsWith('Error:')
+
+      if (action === 'dispatch_subagent') {
+        const targetName = (event.data.input as any)?.name || 'subagent'
+        const entry = map.get(targetName)
+        if (entry) {
+          entry.status = isError ? 'failed' : 'completed'
+          entry.currentTool = undefined
+        }
+      }
+
+      if (event.data.subagent) {
+        const entry = getOrCreate(event.data.subagent)
+        const lastTool = entry.tools[entry.tools.length - 1]
+        if (lastTool && lastTool.action === action) {
+          lastTool.result = result
+          lastTool.isError = isError
+        }
+        entry.currentTool = undefined
+        entry.currentActivityLabel = formatSubagentActivityLabel(action, event.data.input)
+      }
+    }
+  }
+
+  const summaries = Array.from(map.values())
+  const hasModernLifecycle = (progress || []).some(
+    (e) => e.type === 'SubagentStarted' || e.type === 'SubagentFinished',
+  )
+  if (!hasModernLifecycle) {
+    for (const sub of summaries) {
+      if (!sub.currentTool && sub.status === 'running') {
+        sub.status = 'completed'
+      }
+    }
+  }
+
+  return summaries
+}
+
 const activityCache = new WeakMap<AgentProgress[], { length: number; view: AgentActivityView }>()
 
-function deriveActivitiesFrom(progress: AgentProgress[]): AgentActivityView {
+function deriveActivitiesFrom(progress: AgentProgress[], scopeSubagent: string | null = null): AgentActivityView {
   const activities: AgentActivity[] = []
   const timeline: TimelineItem[] = []
   let currentGroup: AgentActivityGroup | null = null
@@ -837,8 +1011,58 @@ function deriveActivitiesFrom(progress: AgentProgress[]): AgentActivityView {
   }
 
   for (const event of progress) {
+    if (scopeSubagent === null && event.type === 'SubagentStarted') {
+      flushGroup()
+      const subName = event.data.subagent || 'Subagent'
+      const item: AgentActivity = {
+        label: 'Started',
+        semanticVerb: 'Started',
+        target: subName,
+        kind: 'tool',
+        state: 'active',
+        action: SUBAGENT_SPAWN_ACTION,
+        subagentName: subName,
+        subagentProfile: event.data.profile,
+        subagentTask: event.data.task,
+        result: event.data.task
+          ? `Message from Parent Agent:\n${event.data.task}`
+          : undefined,
+      }
+      activities.push(item)
+      timeline.push({ id: `subagent-start-${nextId++}`, kind: 'activity', activity: item })
+      continue
+    }
+
+    if (scopeSubagent === null && event.type === 'SubagentFinished') {
+      const subName = event.data.subagent || 'Subagent'
+      let targetIdx = activities.findIndex(
+        (act) => act.action === SUBAGENT_SPAWN_ACTION && act.subagentName === subName && act.state === 'active',
+      )
+      if (targetIdx < 0) {
+        for (let index = activities.length - 1; index >= 0; index -= 1) {
+          if (activities[index].action === SUBAGENT_SPAWN_ACTION && activities[index].subagentName === subName) {
+            targetIdx = index
+            break
+          }
+        }
+      }
+      if (targetIdx >= 0) {
+        activities[targetIdx].state = event.data.status === 'failed' ? 'error' : 'done'
+        if (typeof event.data.elapsed_ms === 'number') {
+          activities[targetIdx].elapsedMs = event.data.elapsed_ms
+        }
+        if (event.data.summary_preview) {
+          const taskPrefix = activities[targetIdx].subagentTask
+            ? `Message from Parent Agent:\n${activities[targetIdx].subagentTask}\n\n`
+            : ''
+          activities[targetIdx].result = `${taskPrefix}Subagent Output:\n${event.data.summary_preview}`
+        }
+      }
+      continue
+    }
+
     if (event.type === 'ToolStart') {
-      if (event.data.subagent) continue
+      if ((event.data.subagent ?? null) !== scopeSubagent) continue
       const item = describeTool(event.data.action, event.data.input)
       item.callId = event.data.callId
       activities.push(item)
@@ -871,7 +1095,7 @@ function deriveActivitiesFrom(progress: AgentProgress[]): AgentActivityView {
         }
       }
     } else if (event.type === 'ToolEnd') {
-      if (event.data.subagent) continue
+      if ((event.data.subagent ?? null) !== scopeSubagent) continue
       const finished = describeTool(event.data.action, event.data.input)
       for (let index = activities.length - 1; index >= 0; index -= 1) {
         if (activities[index].state !== 'active') continue
@@ -953,12 +1177,12 @@ function deriveActivitiesFrom(progress: AgentProgress[]): AgentActivityView {
         currentGroup.state = hasActive ? 'active' : hasDone ? 'done' : hasRetry ? 'retry' : hasError ? 'error' : 'done'
       }
     } else if (event.type === 'ContextCompaction') {
-      if (event.data.subagent) continue
+      if ((event.data.subagent ?? null) !== scopeSubagent) continue
       if (event.data.status !== 'started') {
         flushGroup()
         timeline.push({ id: `context-${nextId++}`, kind: 'thought', thought: event.data.message })
       }
-    } else if (event.type === 'Thought') {
+    } else if (scopeSubagent === null && event.type === 'Thought') {
       const text = event.data?.thought?.trim()
       if (text) {
         flushGroup()
@@ -973,7 +1197,7 @@ function deriveActivitiesFrom(progress: AgentProgress[]): AgentActivityView {
           timeline.push({ id: `thought-${nextId++}`, kind, thought: text })
         }
       }
-    } else if (event.type === 'ThinkingDelta') {
+    } else if (scopeSubagent === null && event.type === 'ThinkingDelta') {
       const text = event.data?.delta
       if (text) {
         flushGroup()
@@ -985,7 +1209,7 @@ function deriveActivitiesFrom(progress: AgentProgress[]): AgentActivityView {
           elapsedMs: event.data.elapsed_ms,
         })
       }
-    } else if (event.type === 'ExtendedThinking') {
+    } else if (scopeSubagent === null && event.type === 'ExtendedThinking') {
       const text = event.data?.thought?.trim()
       if (text) {
         flushGroup()

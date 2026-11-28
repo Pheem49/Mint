@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import type { AgentProgress } from '../../types'
+import { deriveSubagentSummaries, subagentActivitiesFrom } from '../../utils/agentActivity'
+import { AgentActivityTable } from './AgentActivityTable'
 
 interface Props {
   progress: AgentProgress[]
@@ -25,136 +27,21 @@ export function parseSubagentGraph(progress: AgentProgress[]): {
   orchestratorStatus: 'running' | 'completed' | 'idle'
   subagents: SubagentNode[]
 } {
-  const subagentMap = new Map<string, SubagentNode>()
-  let isWorking = false
-
-  for (const event of progress || []) {
-    if (event.type === 'Thinking') {
-      isWorking = true
-    } else if (event.type === 'SubagentStarted') {
-      isWorking = true
-      const { subagent, task } = event.data
-      let node = subagentMap.get(subagent)
-      if (!node) {
-        node = {
-          name: subagent,
-          taskSnippet: task && task.length > 80 ? `${task.slice(0, 77)}...` : task,
-          status: 'running',
-          tools: [],
-        }
-        subagentMap.set(subagent, node)
-      } else {
-        node.status = 'running'
-        if (task) {
-          node.taskSnippet = task.length > 80 ? `${task.slice(0, 77)}...` : task
-        }
-      }
-    } else if (event.type === 'SubagentFinished') {
-      const { subagent, status, elapsedMs, elapsed_ms, summaryPreview, summary_preview } = event.data as any
-      const node = subagentMap.get(subagent)
-      if (node) {
-        node.status = status === 'completed' ? 'completed' : 'failed'
-        node.currentTool = undefined
-        node.elapsedMs = elapsedMs ?? elapsed_ms
-        node.summaryPreview = summaryPreview ?? summary_preview
-      }
-    } else if (event.type === 'ToolStart') {
-      isWorking = true
-      const action = event.data.action
-      const subagentName = event.data.subagent
-
-      // Detect dispatch_agents or dispatch_subagent call from parent
-      if (action === 'dispatch_agents') {
-        const tasks = (event.data.input as any)?.tasks || []
-        for (const t of tasks) {
-          const roleValid = t.role && typeof t.role === 'string' && t.role.toLowerCase() !== 'null'
-          const baseValid = t.base && typeof t.base === 'string' && t.base.toLowerCase() !== 'null'
-          const targetName = roleValid ? t.role : baseValid ? t.base : 'agent'
-          const rawInst = typeof t.instruction === 'string' ? t.instruction.trim() : ''
-          const instruction = rawInst && rawInst.toLowerCase() !== 'null' ? rawInst : 'Working on task...'
-          if (!subagentMap.has(targetName)) {
-            subagentMap.set(targetName, {
-              name: targetName,
-              taskSnippet: instruction.length > 80 ? `${instruction.slice(0, 77)}...` : instruction,
-              status: 'running',
-              tools: [],
-            })
-          }
-        }
-      } else if (action === 'dispatch_subagent') {
-        const rawName = (event.data.input as any)?.name
-        const targetName = typeof rawName === 'string' && rawName.toLowerCase() !== 'null' && rawName.trim() ? rawName.trim() : 'subagent'
-        const rawInst = (event.data.input as any)?.instruction
-        const instruction = typeof rawInst === 'string' && rawInst.toLowerCase() !== 'null' && rawInst.trim() ? rawInst.trim() : 'Working on task...'
-        if (!subagentMap.has(targetName)) {
-          subagentMap.set(targetName, {
-            name: targetName,
-            taskSnippet: instruction.length > 80 ? `${instruction.slice(0, 77)}...` : instruction,
-            status: 'running',
-            tools: [],
-          })
-        }
-      }
-
-      // Tool call inside a subagent
-      if (subagentName) {
-        let node = subagentMap.get(subagentName)
-        if (!node) {
-          node = {
-            name: subagentName,
-            status: 'running',
-            tools: [],
-          }
-          subagentMap.set(subagentName, node)
-        }
-        node.status = 'running'
-        node.currentTool = action
-        node.tools.push({
-          action,
-          input: event.data.input,
-        })
-      }
-    } else if (event.type === 'ToolEnd') {
-      const action = event.data.action
-      const subagentName = event.data.subagent
-      const result = event.data.result || ''
-      const isError = result.startsWith('Error:')
-
-      if (action === 'dispatch_subagent') {
-        const targetName = (event.data.input as any)?.name || 'subagent'
-        const node = subagentMap.get(targetName)
-        if (node) {
-          node.status = isError ? 'failed' : 'completed'
-          node.currentTool = undefined
-        }
-      }
-
-      if (subagentName) {
-        const node = subagentMap.get(subagentName)
-        if (node) {
-          const lastTool = node.tools[node.tools.length - 1]
-          if (lastTool && lastTool.action === action) {
-            lastTool.result = result
-            lastTool.isError = isError
-          }
-          node.currentTool = undefined
-        }
-      }
-    }
-  }
-
-  const subagents = Array.from(subagentMap.values())
-  // Only for legacy dispatch_subagent calls without lifecycle events:
-  const hasModernLifecycle = (progress || []).some(
-    e => e.type === 'SubagentStarted' || e.type === 'SubagentFinished'
+  const isWorking = (progress || []).some(
+    (event) =>
+      event.type === 'Thinking' ||
+      event.type === 'SubagentStarted' ||
+      event.type === 'ToolStart',
   )
-  if (!hasModernLifecycle) {
-    for (const sub of subagents) {
-      if (!sub.currentTool && sub.status === 'running') {
-        sub.status = 'completed'
-      }
-    }
-  }
+  const subagents: SubagentNode[] = deriveSubagentSummaries(progress || []).map((s) => ({
+    name: s.name,
+    taskSnippet: s.taskSnippet,
+    status: s.status,
+    currentTool: s.currentTool,
+    elapsedMs: s.elapsedMs,
+    summaryPreview: s.summaryPreview,
+    tools: s.tools,
+  }))
 
   return {
     orchestratorStatus: isWorking ? 'running' : 'completed',
@@ -372,46 +259,11 @@ export function SubagentDagView({ progress, isLive = false }: Props) {
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '300px', overflowY: 'auto' }}>
-            {activeSubagent.tools.map((tool, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: 'var(--bg-surface-soft)',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: 'var(--radius-xs, 6px)',
-                  padding: '8px 10px',
-                  fontSize: '0.76rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <span style={{ fontWeight: 600, color: 'var(--status-info, #38bdf8)' }}>{tool.action}</span>
-                  {tool.isError && <span style={{ color: 'var(--status-error, #f87171)', fontWeight: 600 }}>Failed</span>}
-                </div>
-                {tool.input && (
-                  <pre
-                    style={{
-                      margin: '4px 0',
-                      padding: '4px 6px',
-                      background: 'var(--bg-canvas)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 'var(--radius-2xs, 4px)',
-                      color: 'var(--text-secondary)',
-                      fontSize: '0.72rem',
-                      overflowX: 'auto',
-                    }}
-                  >
-                    {JSON.stringify(tool.input, null, 2)}
-                  </pre>
-                )}
-                {tool.result && (
-                  <div style={{ marginTop: '4px', color: 'var(--text-muted)', fontSize: '0.72rem', maxHeight: '100px', overflowY: 'auto' }}>
-                    <strong>Result:</strong> {tool.result.slice(0, 200)}
-                    {tool.result.length > 200 ? '...' : ''}
-                  </div>
-                )}
-              </div>
-            ))}
+          <div style={{ maxHeight: '320px', overflowY: 'auto' }}>
+            <AgentActivityTable
+              activityView={subagentActivitiesFrom(progress, activeSubagent.name)}
+              progress={progress}
+            />
           </div>
         </div>
       )}

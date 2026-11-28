@@ -24,6 +24,7 @@ mod skills;
 mod subagent_wizard;
 pub(crate) mod terminal_theme;
 mod updater;
+mod web_server;
 
 pub use commands::Command;
 

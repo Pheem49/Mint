@@ -160,6 +160,14 @@ describe('Live conversation', () => {
     expect(resolveLiveOverlayEscape({ voicePickerOpen: false, hasPendingApproval: true })).toBe('ignore')
     expect(resolveLiveOverlayEscape({ voicePickerOpen: false, hasPendingApproval: false })).toBe('end_call')
   })
+
+  it('renders embedded panel variant as a non-modal region without overlay backdrop', () => {
+    const html = renderToStaticMarkup(<GeminiLiveOverlay {...props} variant="panel" status="listening" />)
+    expect(html).toContain('gemini-live-panel')
+    expect(html).toContain('role="region"')
+    expect(html).not.toContain('aria-modal="true"')
+    expect(html).not.toContain('gemini-live-overlay')
+  })
 })
 
 

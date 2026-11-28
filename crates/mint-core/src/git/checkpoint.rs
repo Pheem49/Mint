@@ -474,6 +474,77 @@ pub fn commit_task_changes(root: &Path, message: &str) -> Result<String, String>
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitAndPushOutcome {
+    pub commit_hash: String,
+    pub branch: String,
+    pub pushed: bool,
+    pub message: String,
+}
+
+pub fn push_workspace(root: &Path) -> Result<CommitAndPushOutcome, String> {
+    if !is_git_repo(root) {
+        return Err("Workspace is not a git repository".into());
+    }
+    let branch = get_current_branch(root).unwrap_or_else(|| "HEAD".to_string());
+    let mut push_out = Command::new("git")
+        .args(["push"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("failed to run git push: {e}"))?;
+
+    if !push_out.status.success() && branch != "HEAD" {
+        let stderr = String::from_utf8_lossy(&push_out.stderr);
+        if stderr.contains("has no upstream branch") || stderr.contains("set-upstream") {
+            push_out = Command::new("git")
+                .args(["push", "-u", "origin", &branch])
+                .current_dir(root)
+                .output()
+                .map_err(|e| format!("failed to run git push -u: {e}"))?;
+        }
+    }
+
+    if !push_out.status.success() {
+        return Err(format!(
+            "git push failed: {}",
+            String::from_utf8_lossy(&push_out.stderr).trim()
+        ));
+    }
+
+    Ok(CommitAndPushOutcome {
+        commit_hash: get_head_hash(root).unwrap_or_default(),
+        branch,
+        pushed: true,
+        message: String::from_utf8_lossy(&push_out.stderr).trim().to_string(),
+    })
+}
+
+pub fn commit_workspace(
+    root: &Path,
+    message: &str,
+    push: bool,
+) -> Result<CommitAndPushOutcome, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Commit message cannot be empty".into());
+    }
+    let _ = commit_task_changes(root, trimmed)?;
+    let branch = get_current_branch(root).unwrap_or_else(|| "HEAD".to_string());
+    if push {
+        let mut outcome = push_workspace(root)?;
+        outcome.message = trimmed.to_string();
+        Ok(outcome)
+    } else {
+        Ok(CommitAndPushOutcome {
+            commit_hash: get_head_hash(root).unwrap_or_default(),
+            branch,
+            pushed: false,
+            message: trimmed.to_string(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

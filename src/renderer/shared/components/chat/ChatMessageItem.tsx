@@ -8,6 +8,7 @@ import { parseUtcDate } from '../../utils/ui'
 import { parseWebSearchSources } from '../../utils/agentActivity'
 import { EMPTY_AGENT_PROGRESS, hasAgentDrawerActivity, thoughtsFrom, extendedThoughtsFrom } from '../../agentProgress'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
+import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
 import { ThinkingBlock } from './ThinkingBlock'
 import SourcesBlock from './SourcesBlock'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
@@ -38,6 +39,8 @@ export interface ChatMessageItemProps {
   onOpenReview?: () => void
   onRewindRequest?: (payload: RewindRequestPayload) => void
   onRewindError?: (message: string) => void
+  activeSubagentName?: string | null
+  onInspectSubagent?: (turnId: string, subagentName: string, mode?: 'timeline' | 'dag') => void
 }
 
 const ChatMessageItem = React.memo(
@@ -59,6 +62,8 @@ const ChatMessageItem = React.memo(
       onOpenReview,
       onRewindRequest,
       onRewindError,
+      activeSubagentName,
+      onInspectSubagent,
     } = props
 
     const [isEditing, setIsEditing] = useState(false)
@@ -251,6 +256,27 @@ const ChatMessageItem = React.memo(
                 workspacePath={props.workspacePath}
                 onReferenceFile={props.onReferenceFile}
                 onOpenArtifact={onOpenArtifact}
+                onInspectSubagent={
+                  onInspectSubagent
+                    ? (name) => onInspectSubagent(String(interaction.id), name)
+                    : undefined
+                }
+              />
+            )}
+            {interaction.status !== 'queued' && (
+              <SubagentStatusStrip
+                progress={progress}
+                activeSubagentName={activeSubagentName}
+                onSelectSubagent={
+                  onInspectSubagent
+                    ? (name) => onInspectSubagent(String(interaction.id), name, 'timeline')
+                    : undefined
+                }
+                onOpenDetails={
+                  onInspectSubagent
+                    ? () => onInspectSubagent(String(interaction.id), '', 'dag')
+                    : undefined
+                }
               />
             )}
             {interaction.status !== 'queued' && !hasDrawerActivity && extendedThoughts.length > 0 && (

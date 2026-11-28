@@ -78,4 +78,16 @@ describe('Tools launcher', () => {
     const html = renderToStaticMarkup(<ToolSurfacePage {...previewProps} />)
     expect(html).toMatch(/class="tool-surface-tab[^"]*"[^>]*draggable="true"/)
   })
+
+  it('renders a host container for the live conversation surface', () => {
+    const liveProps = {
+      ...props,
+      surfaces: [{ id: 'live', kind: 'live' as const, title: 'Live conversation' }],
+      activeSurfaceId: 'live',
+      onLivePanelTarget: () => {},
+    }
+    const html = renderToStaticMarkup(<ToolSurfacePage {...liveProps} />)
+    expect(html).toContain('Live conversation')
+    expect(html).toContain('tool-surface-panel-host')
+  })
 })

@@ -1,0 +1,13 @@
+{
+  "id": "P013",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "The free MIT CLI already gives me Ollama support, diff approval, and worktree isolation, so I have no reason to pay $15/month for hosted chat relay or managed routing I don't want on sensitive codebases.",
+  "objection": "Running sensitive code through a hosted relay or managed cloud routing defeats why I use Ollama and llama.cpp locally, and I still worry an agent will spin in loops unless it proves a clean working diff within 5 minutes.",
+  "would_change_my_mind": "Reliable, zero-config local llama.cpp/Ollama tool-calling reliability and hard loop/step caps with a self-hosted local-network relay option instead of a cloud relay.",
+  "price_too_cheap": 2,
+  "price_cheap": 6,
+  "price_expensive": 12,
+  "price_too_expensive": 15
+}

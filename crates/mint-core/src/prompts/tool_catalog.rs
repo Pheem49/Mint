@@ -355,7 +355,7 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "memory_recall",
-            "Search past interactions/memory before asking the user to repeat context.",
+            "Search long-term remembered facts, user preferences, and past conversations (across this chat and previous sessions) on demand.",
             schema(json!({ "query": { "type": "string" } }), &["query"]),
         ),
         tool(
@@ -707,7 +707,7 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "apply_patch",
-            "Apply one or more find-and-replace hunks to an existing file. Pass patch as a JSON object, never a JSON-encoded string: {\"patch\":{\"path\":\"style.css\",\"hunks\":[{\"oldText\":\"exact existing text\",\"newText\":\"replacement text\"}]}}. This is the only way to edit existing files (write_file is for new files only). Keep oldText minimal (1-3 exact lines) per hunk; use separate hunks for separate edit locations.",
+            "Apply one or more find-and-replace hunks to an existing file. Pass patch as a JSON object, never a JSON-encoded string: {\"patch\":{\"path\":\"style.css\",\"hunks\":[{\"oldText\":\"exact existing text\",\"newText\":\"replacement text\"}]}}. Preferred for targeted edits to existing files. Keep oldText minimal (1-3 exact lines) per hunk; use separate hunks for separate edit locations.",
             schema(
                 json!({
                     "patch": {
@@ -738,10 +738,10 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "write_file",
-            "Create a new file with the given content. Do not use this to edit an existing file — use apply_patch instead.",
+            "Create a new file or overwrite an entire existing file with the given content. If overwriting an existing file, you must have read that file with read_file in the current turn first. Prefer apply_patch for targeted edits to existing files.",
             schema(
                 json!({
-                    "path": { "type": "string", "description": "New relative file path." },
+                    "path": { "type": "string", "description": "Relative file path to create or overwrite." },
                     "fileContent": { "type": "string" }
                 }),
                 &["path", "fileContent"],
