@@ -1,10 +1,32 @@
 use std::{
+    collections::HashSet,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::Mutex,
     time::{Duration, Instant},
 };
+
+// Serialize ephemeral port reservation and child process spawning so no sibling
+// thread can fork() while a reservation TcpListener FD is still open (before
+// execve closes FD_CLOEXEC), and never hand the same port to two tests in the
+// same process.
+static PORT_SPAWN_LOCK: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
+
+fn reserve_ephemeral_port(host: &str) -> SocketAddr {
+    let mut guard = PORT_SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let used = guard.get_or_insert_with(HashSet::new);
+    let mut held = Vec::new();
+    loop {
+        let reservation = TcpListener::bind((host, 0)).unwrap();
+        let addr = reservation.local_addr().unwrap();
+        if used.insert(addr.port()) {
+            return addr;
+        }
+        held.push(reservation);
+    }
+}
 
 struct Server {
     child: Child,
@@ -35,8 +57,7 @@ impl Server {
         host: &str,
         setup: impl FnOnce(&mut mint_core::MintConfig, SocketAddr, &std::path::Path),
     ) -> Self {
-        let reservation = TcpListener::bind((host, 0)).unwrap();
-        let address = reservation.local_addr().unwrap();
+        let address = reserve_ephemeral_port(host);
         let root = std::env::temp_dir().join(format!("mint-catalog-http-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let mut config = mint_core::MintConfig::default();
@@ -46,19 +67,21 @@ impl Server {
             serde_json::to_vec(&config).unwrap(),
         )
         .unwrap();
-        drop(reservation);
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "model_catalog_http_worker", "--nocapture"])
-            .env("MINT_CATALOG_TEST_ADDRESS", address.to_string())
-            .env("MINT_CONFIG_PATH", root.join("config.json"))
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_DATA_HOME", root.join("data"))
-            .env("XDG_CACHE_HOME", root.join("cache"))
-            .current_dir(&root)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let child = {
+            let _guard = PORT_SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "model_catalog_http_worker", "--nocapture"])
+                .env("MINT_CATALOG_TEST_ADDRESS", address.to_string())
+                .env("MINT_CONFIG_PATH", root.join("config.json"))
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("XDG_DATA_HOME", root.join("data"))
+                .env("XDG_CACHE_HOME", root.join("cache"))
+                .current_dir(&root)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
         let mut server = Self {
             child,
             address,
@@ -307,9 +330,7 @@ fn core_migration_webhook_signature_is_checked_against_exact_body_bytes() {
 
 #[test]
 fn core_webhooks_serve_dedicated_ports_when_the_api_uses_another_port() {
-    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
-    let webhook = reservation.local_addr().unwrap();
-    drop(reservation);
+    let webhook = reserve_ephemeral_port("127.0.0.1");
     let server = Server::configured(|config, _, _| {
         config.extra.extend([
             ("enableLineBridge".into(), serde_json::json!(true)),
