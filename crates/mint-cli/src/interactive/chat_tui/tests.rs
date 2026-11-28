@@ -2782,6 +2782,9 @@ mod swarm_panel_tests {
         assert_eq!(state.swarm_agents.len(), 1);
         assert_eq!(state.swarm_agents[0].label, "worker");
         assert_eq!(state.swarm_agents[0].status, SwarmUiStatus::Running);
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(state.tools.len(), 1);
+        assert_eq!(state.tools[0].action, "subagent_spawn");
 
         let tool_start = mint_core::AgentProgress::ToolStart {
             call_id: Some("call-1".to_string()),
@@ -2794,13 +2797,15 @@ mod swarm_panel_tests {
             state.swarm_agents[0].current_action.as_deref(),
             Some("Running `cargo test`")
         );
-        // Subagent tools must NOT be pushed to the main transcript or tools list!
-        assert!(
-            state.transcript.is_empty(),
+        // Subagent micro-tools must NOT be pushed to the main transcript or tools list!
+        assert_eq!(
+            state.transcript.len(),
+            1,
             "transcript must stay clean without subagent tool spam"
         );
-        assert!(
-            state.tools.is_empty(),
+        assert_eq!(
+            state.tools.len(),
+            1,
             "tools list must not include subagent micro-tools"
         );
 
@@ -2814,8 +2819,8 @@ mod swarm_panel_tests {
             elapsed_ms: Some(120),
         };
         state.record_tool_progress(&tool_end);
-        assert!(state.transcript.is_empty());
-        assert!(state.tools.is_empty());
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(state.tools.len(), 1);
 
         let finish_event = mint_core::AgentProgress::SubagentFinished {
             subagent: "worker".to_string(),
@@ -2831,7 +2836,8 @@ mod swarm_panel_tests {
             state.swarm_agents[0].summary_preview.as_deref(),
             Some("All queries optimized")
         );
-        assert!(state.transcript.is_empty());
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(state.tools.len(), 1);
     }
 
     #[test]
