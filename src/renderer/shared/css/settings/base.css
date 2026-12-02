@@ -46,8 +46,8 @@
     opacity: 1;
 }
 
-.settings-header,
-.settings-footer {
+.settings-container .settings-header,
+.settings-container .settings-footer {
     display: flex;
     align-items: center;
     background: var(--bg-overlay);
@@ -55,7 +55,7 @@
     backdrop-filter: var(--glass-blur);
 }
 
-.settings-header {
+.settings-container .settings-header {
     -webkit-app-region: drag;
     position: relative;
     z-index: 3;
@@ -95,7 +95,7 @@
     font-size: 0.78rem;
 }
 
-.close-btn {
+.settings-container .close-btn {
     position: absolute;
     top: 50%;
     transform: translateY(-50%);
