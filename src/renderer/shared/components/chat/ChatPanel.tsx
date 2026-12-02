@@ -1465,7 +1465,7 @@ export default function ChatPanel({
               )}
               <div className="message-bubble">
                 <McpToolResults progress={agentProgress} running chatId={chatId} mode="artifacts-only" />
-                <ViewedImages progress={agentProgress} chatId={chatId} onOpenArtifact={openArtifact} />
+                <ViewedImages progress={agentProgress} chatId={chatId} workspacePath={workspacePath || undefined} onOpenArtifact={openArtifact} />
                 <span>
                   {compaction ? (
                     <ContextCompactionStatus key={compaction.index} />

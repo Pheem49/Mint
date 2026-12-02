@@ -170,3 +170,27 @@ export function workspaceFileUrl(root: string, path: string): string {
   if (/^[a-z]:\//i.test(full)) return `file:///${full.slice(0, 2)}${encoded.slice(encoded.indexOf('/'))}`
   return `${full.startsWith('//') ? 'file:' : 'file://'}${encoded}`
 }
+
+/**
+ * Convert an absolute or `~/`-prefixed activity file path into a path relative
+ * to `workspacePath` when it lies inside that workspace.
+ */
+export function resolveWorkspaceRelativePath(rawPath: string, workspacePath?: string): string {
+  const trimmed = rawPath.trim()
+  if (!workspacePath) return trimmed
+  const normWorkspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const normPath = trimmed.replace(/\\/g, '/')
+  if (normPath === normWorkspace) return '.'
+  if (normPath.startsWith(`${normWorkspace}/`)) {
+    return normPath.slice(normWorkspace.length + 1)
+  }
+  if (!trimmed.startsWith('~/')) return trimmed
+  const rest = normPath.slice(2)
+  const parts = normWorkspace.split('/').filter(Boolean)
+  for (let i = 0; i < parts.length; i += 1) {
+    const suffix = parts.slice(i).join('/')
+    if (rest === suffix) return '.'
+    if (rest.startsWith(`${suffix}/`)) return rest.slice(suffix.length + 1)
+  }
+  return trimmed
+}

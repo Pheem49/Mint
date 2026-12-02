@@ -1973,7 +1973,7 @@ export default function MintDashboard() {
               activeSurfaceId={activeSurfaceId}
               workspacePath={workspacePath}
               desktopTools={isDesktopApp}
-              onDropWorkspaceFile={isDesktopApp ? file => openWorkspacePreview(file.root, file.path) : undefined}
+              onDropWorkspaceFile={file => openWorkspacePreview(file.root, file.path)}
               backgroundTaskCount={backgroundTaskCount}
               sourceCount={sessionSources.sources.length}
               onOpenSources={() => openUtilitySurface('sources')}

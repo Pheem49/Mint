@@ -1,20 +1,22 @@
 import type { ArtifactFile } from '../../utils/artifacts'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import { X } from 'lucide-react'
 import type { AgentProgress } from '../../types'
 import { viewedImagesFrom, type ViewedImageItem } from '../../utils/viewedImages'
-import { setWorkspaceDragData } from '../../utils/workspaceDrag'
+import { resolveWorkspaceRelativePath, setWorkspaceDragData } from '../../utils/workspaceDrag'
 import { mediaPlatform } from '../../platform'
 import '../../css/viewed-images.css'
 
 export function ViewedImage({
   image,
   chatId,
+  workspacePath,
   variant = 'card',
   onOpenArtifact,
 }: {
   image: ViewedImageItem
   chatId?: string
+  workspacePath?: string
   variant?: 'card' | 'inline'
   onOpenArtifact?: (artifact: ArtifactFile) => void
 }) {
@@ -55,12 +57,23 @@ export function ViewedImage({
     if (onOpenArtifact && src) {
       onOpenArtifact({
         path: image.path || image.name,
+        workspacePath: workspacePath || undefined,
         url: src,
         type: 'image',
       })
       return
     }
     setExpanded(true)
+  }
+
+  const handleDragStart = (event: ReactDragEvent) => {
+    event.stopPropagation()
+    const rawPath = image.path || image.name
+    setWorkspaceDragData(event.dataTransfer, {
+      path: resolveWorkspaceRelativePath(rawPath, workspacePath),
+      root: workspacePath,
+      url: src,
+    })
   }
 
   if (variant === 'inline') {
@@ -78,12 +91,7 @@ export function ViewedImage({
             title={onOpenArtifact ? 'Open full image in Tools Surface' : `Expand ${image.name}`}
             onClick={handleOpen}
             draggable
-            onDragStart={(event) => {
-              setWorkspaceDragData(event.dataTransfer, {
-                path: image.path || image.name,
-                url: src,
-              })
-            }}
+            onDragStart={handleDragStart}
           >
             <img
               src={src}
@@ -91,12 +99,7 @@ export function ViewedImage({
               loading="lazy"
               onError={() => setBroken(true)}
               draggable
-              onDragStart={(event) => {
-                setWorkspaceDragData(event.dataTransfer, {
-                  path: image.path || image.name,
-                  url: src,
-                })
-              }}
+              onDragStart={handleDragStart}
             />
             <span className="viewed-image-inline-overlay">
               <span className="viewed-image-inline-badge">{onOpenArtifact ? 'Open in Tools' : 'Click to zoom'}</span>
@@ -131,12 +134,7 @@ export function ViewedImage({
         title={onOpenArtifact ? 'Open full image in Tools Surface' : `Expand ${image.name}`}
         onClick={handleOpen}
         draggable
-        onDragStart={(event) => {
-          setWorkspaceDragData(event.dataTransfer, {
-            path: image.path || image.name,
-            url: src,
-          })
-        }}
+        onDragStart={handleDragStart}
       >
         <img
           src={src}
@@ -144,12 +142,7 @@ export function ViewedImage({
           loading="lazy"
           onError={() => setBroken(true)}
           draggable
-          onDragStart={(event) => {
-            setWorkspaceDragData(event.dataTransfer, {
-              path: image.path || image.name,
-              url: src,
-            })
-          }}
+          onDragStart={handleDragStart}
         />
       </button>}
     <figcaption title={image.path}>{image.name}</figcaption>
@@ -164,16 +157,18 @@ export function ViewedImage({
 export default memo(function ViewedImages({
   progress,
   chatId,
+  workspacePath,
   onOpenArtifact,
 }: {
   progress: AgentProgress[]
   chatId?: string
+  workspacePath?: string
   onOpenArtifact?: (artifact: ArtifactFile) => void
 }) {
   const images = useMemo(() => viewedImagesFrom(progress), [progress])
   if (!images.length) return null
   return <section className="viewed-images" aria-label="Images viewed by Mint">
-    {images.map(image => <ViewedImage key={image.id} image={image} chatId={chatId} onOpenArtifact={onOpenArtifact} />)}
+    {images.map(image => <ViewedImage key={image.id} image={image} chatId={chatId} workspacePath={workspacePath} onOpenArtifact={onOpenArtifact} />)}
   </section>
 })
 
