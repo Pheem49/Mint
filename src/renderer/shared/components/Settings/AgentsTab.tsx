@@ -25,9 +25,18 @@ interface AgentsTabProps {
   updateField: (field: any, value: any) => void
   dynamicOllamaModels?: string[]
   providerModels: Record<string, string[]>
+  onNotify?: (text: string, tone?: 'info' | 'error' | 'success') => void
+  onConfirm?: (options: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>
 }
 
-export default function AgentsTab({ config, updateField, dynamicOllamaModels = [], providerModels }: AgentsTabProps) {
+export default function AgentsTab({
+  config,
+  updateField,
+  dynamicOllamaModels = [],
+  providerModels,
+  onNotify,
+  onConfirm,
+}: AgentsTabProps) {
   const agents = config.agents || []
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null)
   const [name, setName] = useState('')
@@ -66,7 +75,7 @@ export default function AgentsTab({ config, updateField, dynamicOllamaModels = [
 
   const handleSaveAgent = () => {
     if (!name.trim()) {
-      alert('Please enter an agent name.')
+      onNotify?.('Please enter an agent name.', 'error')
       return
     }
 
@@ -106,8 +115,16 @@ export default function AgentsTab({ config, updateField, dynamicOllamaModels = [
     closeForm()
   }
 
-  const handleDeleteAgent = (id: string) => {
-    if (confirm('Are you sure you want to delete this agent?')) {
+  const handleDeleteAgent = async (id: string) => {
+    const confirmed = onConfirm
+      ? await onConfirm({
+          title: 'Delete agent',
+          message: 'Are you sure you want to delete this agent?',
+          confirmLabel: 'Delete Agent',
+          danger: true,
+        })
+      : true
+    if (confirmed) {
       const updatedAgents = agents.filter(a => a.id !== id)
       updateField('agents', updatedAgents)
     }
@@ -363,6 +380,8 @@ export default function AgentsTab({ config, updateField, dynamicOllamaModels = [
         onUpdateSwarmMaxParallel={val => updateField('swarmMaxParallel', val)}
         agentMaxSteps={config.agentMaxSteps ?? 40}
         onUpdateAgentMaxSteps={val => updateField('agentMaxSteps', val)}
+        onNotify={onNotify}
+        onConfirm={onConfirm}
       />
     </div>
   )
@@ -388,11 +407,15 @@ function SubagentsSection({
   onUpdateSwarmMaxParallel,
   agentMaxSteps = 40,
   onUpdateAgentMaxSteps,
+  onNotify,
+  onConfirm,
 }: {
   swarmMaxParallel?: number
   onUpdateSwarmMaxParallel?: (val: number) => void
   agentMaxSteps?: number
   onUpdateAgentMaxSteps?: (val: number) => void
+  onNotify?: (text: string, tone?: 'info' | 'error' | 'success') => void
+  onConfirm?: (options: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>
 }) {
   const [subagents, setSubagents] = useState<SubagentDefinition[]>([])
   const [loading, setLoading] = useState(true)
@@ -450,11 +473,11 @@ function SubagentsSection({
 
   const handleSave = async () => {
     if (!form.name.trim()) {
-      alert('Please enter a subagent name.')
+      onNotify?.('Please enter a subagent name.', 'error')
       return
     }
     if (!form.systemPrompt.trim()) {
-      alert('Please describe what this subagent should do (its system prompt).')
+      onNotify?.('Please describe what this subagent should do (its system prompt).', 'error')
       return
     }
     const draft: SubagentDraft = {
@@ -474,17 +497,25 @@ function SubagentsSection({
       closeForm()
       await refresh()
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Failed to save subagent.')
+      onNotify?.(e instanceof Error ? e.message : 'Failed to save subagent.', 'error')
     }
   }
 
   const handleDelete = async (subagent: SubagentDefinition) => {
-    if (!confirm(`Delete subagent "${subagent.name}"?`)) return
+    const confirmed = onConfirm
+      ? await onConfirm({
+          title: 'Delete subagent',
+          message: `Delete subagent "${subagent.name}"?`,
+          confirmLabel: 'Delete Subagent',
+          danger: true,
+        })
+      : true
+    if (!confirmed) return
     try {
       await deleteSubagent(subagent.sourcePath)
       await refresh()
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Failed to delete subagent.')
+      onNotify?.(e instanceof Error ? e.message : 'Failed to delete subagent.', 'error')
     }
   }
 

@@ -231,6 +231,30 @@ export default function GeneralTab({
     }
   }
 
+  const jumpToSection = (sectionKey: string) => {
+    setOpenSections((prev) => ({ ...prev, [sectionKey]: true }))
+    requestAnimationFrame(() => {
+      document.getElementById(`general-section-${sectionKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  const isProviderConfigured = (providerId: string): boolean => {
+    if (providerId === 'gemini') return Boolean(config.apiKey?.trim())
+    if (providerId === 'anthropic') return Boolean(config.anthropicApiKey?.trim())
+    if (providerId === 'openai') return Boolean(config.openaiApiKey?.trim())
+    if (providerId === 'openrouter') return Boolean(config.openrouterApiKey?.trim())
+    if (providerId === 'deepseek') return Boolean(config.deepseekApiKey?.trim())
+    if (providerId === 'ollama') return dynamicOllamaModels.length > 0 || Boolean(config.ollamaModel?.trim())
+    if (providerId === 'huggingface') return Boolean(config.hfApiKey?.trim())
+    if (providerId === 'local_openai') return Boolean(config.localApiBaseUrl?.trim())
+    if (providerId.startsWith('custom:')) {
+      const cpId = providerId.slice('custom:'.length)
+      const cp = (config.customProviders ?? []).find((p) => p.id === cpId)
+      return Boolean(cp?.baseUrl?.trim())
+    }
+    return false
+  }
+
   const renderCollapsibleSection = (
     key: string,
     kicker: string,
@@ -244,6 +268,7 @@ export default function GeneralTab({
 
     return (
       <section
+        id={`general-section-${key}`}
         className={`setting-section collapsible-section ${isOpen ? 'is-open' : 'is-collapsed'}`}
       >
         <div
@@ -287,10 +312,37 @@ export default function GeneralTab({
 
   return (
     <div className="tab-pane active">
-      {/* Accordion Quick Control Bar */}
-      <div className="accordion-controls">
-        <button type="button" onClick={() => setAllSections(true)}>Expand all</button>
-        <button type="button" onClick={() => setAllSections(false)}>Collapse all</button>
+      {/* Sticky Summary, Quick-Jump & Accordion Control Bar */}
+      <div className="general-sticky-bar" role="region" aria-label="General settings quick navigation">
+        <div className="general-quick-jumps">
+          {[
+            { key: 'ai_routing', label: 'AI', value: activeProviderLabel },
+            { key: 'search', label: 'Search', value: activeSearchLabel },
+            { key: 'image_gen', label: 'Image', value: activeImageLabel },
+            { key: 'video_gen', label: 'Video', value: activeVideoLabel },
+            { key: 'custom_providers', label: 'Custom', value: String(customProviderCount) },
+            ...(isDesktopApp
+              ? [
+                  { key: 'desktop_updates', label: 'Updates', value: updateAvailable ? 'Available' : 'Current' },
+                  { key: 'assistant_presence', label: 'Presence', value: '' },
+                ]
+              : []),
+          ].map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`general-jump-pill ${openSections[item.key] ? 'is-open' : ''}`}
+              onClick={() => jumpToSection(item.key)}
+            >
+              <span className="general-jump-label">{item.label}</span>
+              {item.value && <span className="general-jump-value">{item.value}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="accordion-controls">
+          <button type="button" onClick={() => setAllSections(true)}>Expand all</button>
+          <button type="button" onClick={() => setAllSections(false)}>Collapse all</button>
+        </div>
       </div>
 
       {/* ── Section 1: AI Routing ── */}
@@ -318,19 +370,23 @@ export default function GeneralTab({
                     label: cp.displayName || cp.id,
                     title: `${cp.displayName || cp.id} (Custom)`,
                   })),
-                ].map(o => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={config.aiProvider === o.id}
-                    title={o.title}
-                    className={`pill-segmented-btn ${config.aiProvider === o.id ? 'active' : ''}`}
-                    onClick={() => updateField('aiProvider', o.id)}
-                  >
-                    {o.label}
-                  </button>
-                ))}
+                ].map(o => {
+                  const configured = isProviderConfigured(o.id)
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={config.aiProvider === o.id}
+                      title={configured ? `${o.title} • Configured` : o.title}
+                      className={`pill-segmented-btn ${config.aiProvider === o.id ? 'active' : ''}`}
+                      onClick={() => updateField('aiProvider', o.id)}
+                    >
+                      {configured && <span className="provider-configured-dot" aria-hidden="true" />}
+                      <span>{o.label}</span>
+                    </button>
+                  )
+                })}
               </div>
             </div>
             {config.aiProvider.startsWith('custom:') && (() => {
@@ -669,9 +725,9 @@ export default function GeneralTab({
                                 padding: '0.2rem 0.6rem',
                                 fontSize: '0.75rem',
                                 fontWeight: currentEffort === eff ? 600 : 400,
-                                background: currentEffort === eff ? 'var(--accent-subtle)' : undefined,
-                                borderColor: currentEffort === eff ? 'var(--accent)' : undefined,
-                                color: currentEffort === eff ? 'var(--interactive-fg)' : undefined,
+                                background: currentEffort === eff ? 'var(--surface-hover)' : 'transparent',
+                                borderColor: 'transparent',
+                                color: currentEffort === eff ? 'var(--text-primary)' : undefined,
                               }}
                               onClick={() => handleEffortChange(eff)}
                             >
