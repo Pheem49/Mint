@@ -194,8 +194,15 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 return;
             }
 
+            let referer = query_param(query, "referer");
             let cache_dir = crate::media::image_proxy::default_cache_dir();
-            match crate::media::image_proxy::fetch_and_cache_image(&cache_dir, &target_url).await {
+            match crate::media::image_proxy::fetch_and_cache_image_with_referer(
+                &cache_dir,
+                &target_url,
+                referer.as_deref(),
+            )
+            .await
+            {
                 Ok((mime_type, bytes)) => {
                     send_binary_response(socket, "200 OK", &mime_type, &bytes).await;
                 }

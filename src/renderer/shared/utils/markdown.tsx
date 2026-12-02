@@ -67,12 +67,16 @@ export function normalizeTwitterImageUrl(url: string): string {
  * Resolves an external image URL to the local backend proxy endpoint (/api/proxy-image?url=...).
  * When running in the web browser (e.g. localhost:9000), routes to http://localhost:3000/api/proxy-image.
  */
-export function resolveApiProxyUrl(targetUrl: string): string {
+export function resolveApiProxyUrl(targetUrl: string, refererUrl?: string): string {
   if (!targetUrl) return ''
   const origin = typeof window !== 'undefined' && window.location.port === '9000'
     ? 'http://localhost:3000'
     : (typeof window !== 'undefined' ? window.location.origin : '')
-  return `${origin}/api/proxy-image?url=${encodeURIComponent(targetUrl)}`
+  const params = new URLSearchParams({ url: targetUrl })
+  if (refererUrl && /^https?:\/\//.test(refererUrl)) {
+    params.set('referer', refererUrl)
+  }
+  return `${origin}/api/proxy-image?${params.toString()}`
 }
 
 export const resolveMediaUrl = (url: string): string => {
@@ -565,7 +569,7 @@ export function ChatMediaImage({
   }
 
   const activeSrc = isExternal && stage === 'proxy'
-    ? resolveApiProxyUrl(directUrl)
+    ? resolveApiProxyUrl(directUrl, sourceUrl)
     : directUrl
 
   if (isExternal) {

@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import type { WebSearchSource } from '../../utils/agentActivity'
-import { resolveMediaUrl } from '../../utils/markdown'
+import { resolveApiProxyUrl, resolveMediaUrl } from '../../utils/markdown'
 import { runtimePlatform } from '../../platform'
 import '../../css/sources-block.css'
 
@@ -282,7 +282,19 @@ export const SourcesBlock: React.FC<SourcesBlockProps> = React.memo(function Sou
                       loading="lazy"
                       referrerPolicy="no-referrer"
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      onError={(e) => { (e.currentTarget as HTMLImageElement).parentElement!.style.display = 'none' }}
+                      onError={(e) => {
+                        const img = e.currentTarget as HTMLImageElement
+                        const rawImage = primaryItem.imageUrl
+                        if (rawImage && !img.dataset.proxyAttempted) {
+                          img.dataset.proxyAttempted = '1'
+                          const resolved = resolveMediaUrl(rawImage)
+                          if (/^https?:\/\//.test(resolved)) {
+                            img.src = resolveApiProxyUrl(resolved, primaryItem.url)
+                            return
+                          }
+                        }
+                        if (img.parentElement) img.parentElement.style.display = 'none'
+                      }}
                     />
                   </div>
                 )}
