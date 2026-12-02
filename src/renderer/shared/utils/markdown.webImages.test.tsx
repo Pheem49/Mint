@@ -184,4 +184,14 @@ describe('web search image links', () => {
     expect(html).toContain('@evawxsh Official: TikTok, Instagram | Linktree')
     expect(html).not.toContain('chat-mention')
   })
+
+  it('encodes unescaped spaces inside markdown image URLs so they render as images', () => {
+    const raw = '![The Herta Swimsuit Machi](https://image.shypetal.com/image/Machi马吉 No_029/ShyPetal.com@-001.webp)'
+    expect(autoHealMarkdownImages(raw)).toBe(
+      '![The Herta Swimsuit Machi](https://image.shypetal.com/image/Machi马吉%20No_029/ShyPetal.com@-001.webp)'
+    )
+    const html = renderToStaticMarkup(renderFormattedMessage(raw))
+    expect(html).toContain('<img ')
+    expect(html).toContain('Machi%E9%A9%AC%E5%90%89%20No_029')
+  })
 })

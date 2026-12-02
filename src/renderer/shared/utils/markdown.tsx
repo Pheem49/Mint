@@ -106,7 +106,17 @@ export const isTableLine = (line: string): boolean => {
  */
 export function autoHealMarkdownImages(text: string): string {
   if (!text || typeof text !== 'string') return ''
-  return text.replace(/(^|[^\\])(!\[[^\]\r\n]*\]\((?:https?:\/\/|\/api\/|data:)[^\s\)]+)[ \t]*$/gm, '$1$2)')
+  return text
+    .replace(/(^|[^\\])(!\[[^\]\r\n]*\]\((?:https?:\/\/|\/api\/|data:)[^\s\)]+)[ \t]*$/gm, '$1$2)')
+    .replace(
+      /(!\[[^\]\r\n]*\]\()((?:https?:\/\/|\/api\/)[^\r\n)]+)(\))/g,
+      (full, open, urlPart, close) => {
+        if (!urlPart.includes(' ') || /\s+["'][^"']*["']\s*$/.test(urlPart)) {
+          return full
+        }
+        return `${open}${urlPart.trim().replace(/ /g, '%20')}${close}`
+      }
+    )
 }
 
 export function readableAssistantText(text: string): string {
