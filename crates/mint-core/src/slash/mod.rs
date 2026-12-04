@@ -40,6 +40,7 @@ Rules:
 - Write only the file, then briefly confirm what you wrote.";
 
 pub mod catalog;
+mod commands_auth;
 mod commands_integrations;
 mod commands_model;
 mod commands_session;
@@ -445,6 +446,12 @@ pub async fn execute_async(req: &SlashRequest, config: &mut MintConfig) -> Slash
         None => (raw, ""),
     };
 
+    if cmd == "/auth" {
+        return commands_auth::cmd_auth_async(rest, config).await;
+    }
+    if cmd == "/usage" {
+        return commands_auth::cmd_usage_async(rest, config).await;
+    }
     if cmd == "/models" {
         return cmd_models_async(rest, config).await;
     }

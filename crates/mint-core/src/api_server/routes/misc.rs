@@ -642,14 +642,20 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("baseUrl="))
                 .map(|v| percent_decode(v));
+            let auth_method_opt = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("authMethod="))
+                .map(|v| percent_decode(v))
+                .filter(|s| !s.trim().is_empty());
 
             let models = match load_config() {
                 Ok(cfg) => {
-                    crate::slash::models::model_options_for_provider_with_credentials_async(
+                    crate::slash::models::model_options_for_provider_with_auth_async(
                         &cfg,
                         &provider,
                         &api_key,
                         base_url_opt.as_deref(),
+                        auth_method_opt.as_deref(),
                     )
                     .await
                 }

@@ -5,6 +5,7 @@ use thiserror::Error;
 use crate::MintConfig;
 
 mod anthropic;
+mod cli_bridge;
 mod custom;
 mod gemini;
 mod ollama;

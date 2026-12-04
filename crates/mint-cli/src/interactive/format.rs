@@ -5,9 +5,20 @@ pub fn format_provider_display_name(provider: &str, config: &mint_core::MintConf
         custom.display_name.clone()
     } else {
         match provider {
-            "gemini" => "Google Gemini".to_owned(),
-            "anthropic" => "Anthropic Claude".to_owned(),
-            "openai" => "OpenAI".to_owned(),
+            "gemini" => match config.gemini_auth_method.as_str() {
+                "cli" => "Google Gemini (agy / CLI)".to_owned(),
+                "oauth" => "Google Gemini (Google OAuth)".to_owned(),
+                _ => "Google Gemini (API Key)".to_owned(),
+            },
+            "anthropic" => match config.anthropic_auth_method.as_str() {
+                "cli" => "Anthropic Claude (Claude CLI)".to_owned(),
+                _ => "Anthropic Claude (API Key)".to_owned(),
+            },
+            "openai" => match config.openai_auth_method.as_str() {
+                "oauth" => "OpenAI (ChatGPT OAuth)".to_owned(),
+                "cli" => "OpenAI (Codex CLI)".to_owned(),
+                _ => "OpenAI (API Key)".to_owned(),
+            },
             "openrouter" => "OpenRouter".to_owned(),
             "deepseek" => "DeepSeek".to_owned(),
             "huggingface" => "Hugging Face".to_owned(),

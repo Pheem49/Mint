@@ -1070,7 +1070,13 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("POST", "/api/oauth/revoke") => {
+                ("POST", "/api/oauth/revoke")
+                | ("GET", "/api/provider-auth/status")
+                | ("GET", "/api/provider-auth/usage")
+                | ("POST", "/api/provider-auth/oauth/start")
+                | ("POST", "/api/provider-auth/import")
+                | ("POST", "/api/provider-auth/disconnect")
+                | ("POST", "/api/provider-auth/test") => {
                     routes::profile_oauth::execute(
                         routes::RequestCtx {
                             method,

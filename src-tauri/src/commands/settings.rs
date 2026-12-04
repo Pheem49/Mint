@@ -68,6 +68,98 @@ pub(crate) async fn test_bridge_connection(channel: String) -> Result<serde_json
 }
 
 #[tauri::command]
+pub(crate) async fn get_provider_auth_status()
+-> Result<Vec<mint_core::provider_auth::ProviderAuthStatus>, String> {
+    let config = load_config().map_err(|error| error.to_string())?;
+    tokio::task::spawn_blocking(move || mint_core::provider_auth::list_provider_auth_statuses(&config))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn start_provider_oauth(
+    app: AppHandle,
+    provider: String,
+) -> Result<mint_core::provider_auth::ProviderAuthStatus, String> {
+    let mut config = load_config().map_err(|error| error.to_string())?;
+    mint_core::provider_auth::start_provider_oauth(&config, &provider)
+        .await
+        .map_err(|error| error.to_string())?;
+    if provider == "openai" {
+        config.openai_auth_method = "oauth".into();
+    } else if provider == "gemini" {
+        config.gemini_auth_method = "oauth".into();
+    }
+    save_config(&config).map_err(|error| error.to_string())?;
+    let _ = app.emit("settings-changed", &config);
+    Ok(mint_core::provider_auth::provider_auth_status(&config, &provider))
+}
+
+#[tauri::command]
+pub(crate) async fn import_provider_cli_auth(
+    app: AppHandle,
+    provider: String,
+) -> Result<mint_core::provider_auth::ProviderAuthStatus, String> {
+    let mut config = load_config().map_err(|error| error.to_string())?;
+    mint_core::provider_auth::import_cli_credentials(&provider).map_err(|error| error.to_string())?;
+    if provider == "openai" {
+        config.openai_auth_method = "oauth".into();
+    } else if provider == "gemini" {
+        config.gemini_auth_method = "oauth".into();
+    }
+    save_config(&config).map_err(|error| error.to_string())?;
+    let _ = app.emit("settings-changed", &config);
+    Ok(mint_core::provider_auth::provider_auth_status(&config, &provider))
+}
+
+#[tauri::command]
+pub(crate) async fn disconnect_provider_oauth(
+    app: AppHandle,
+    provider: String,
+) -> Result<bool, String> {
+    let removed = mint_core::provider_auth::disconnect_provider_oauth(&provider)
+        .map_err(|error| error.to_string())?;
+    if let Ok(mut config) = load_config() {
+        if provider == "openai" && config.openai_auth_method == "oauth" {
+            config.openai_auth_method = "api_key".into();
+            let _ = save_config(&config);
+            let _ = app.emit("settings-changed", &config);
+        } else if provider == "gemini" && config.gemini_auth_method == "oauth" {
+            config.gemini_auth_method = "api_key".into();
+            let _ = save_config(&config);
+            let _ = app.emit("settings-changed", &config);
+        }
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+pub(crate) async fn get_provider_usage(
+    force_refresh: Option<bool>,
+) -> Result<mint_core::provider_usage::ProviderUsageReport, String> {
+    let config = load_config().map_err(|error| error.to_string())?;
+    Ok(mint_core::provider_usage::fetch_provider_usage(
+        &config,
+        force_refresh.unwrap_or(false),
+    )
+    .await)
+}
+
+#[tauri::command]
+pub(crate) async fn test_provider_connection(
+    provider: String,
+    auth_method: Option<String>,
+) -> Result<mint_core::provider_auth::ProviderConnectionTestResult, String> {
+    let config = load_config().map_err(|error| error.to_string())?;
+    Ok(mint_core::provider_auth::test_provider_connection(
+        &config,
+        &provider,
+        auth_method.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
 pub(crate) fn get_updater_status() -> Result<UpdateChannelStatus, String> {
     Ok(updater_status(
         &load_config().map_err(|error| error.to_string())?,
@@ -144,14 +236,16 @@ pub(crate) async fn fetch_provider_models(
     provider: String,
     api_key: String,
     base_url: Option<String>,
+    auth_method: Option<String>,
 ) -> Result<Vec<String>, String> {
     let config = load_config().map_err(|e| e.to_string())?;
     Ok(
-        mint_core::slash::models::model_options_for_provider_with_credentials_async(
+        mint_core::slash::models::model_options_for_provider_with_auth_async(
             &config,
             &provider,
             &api_key,
             base_url.as_deref(),
+            auth_method.as_deref(),
         )
         .await,
     )

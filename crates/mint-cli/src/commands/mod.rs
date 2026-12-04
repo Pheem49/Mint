@@ -35,6 +35,17 @@ pub enum Command {
     },
     /// List AI providers that are configured locally.
     Providers,
+    /// Manage OAuth subscription login and CLI bridge authentication for AI providers.
+    Auth {
+        #[command(subcommand)]
+        command: Option<AuthCommand>,
+    },
+    /// View remaining subscription quota and reset timers for OAuth / CLI providers.
+    Usage {
+        /// Bypass the 60-second cache and fetch live quota usage.
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Send one message through the configured Rust AI provider.
     Chat {
         message: String,
@@ -284,6 +295,8 @@ pub async fn dispatch(cmd: Command, config: &mut MintConfig, cli: &crate::Cli) -
         Command::Status => config::handle_status(config),
         Command::Config { command } => config::handle_config(command),
         Command::Providers => config::handle_providers(),
+        Command::Auth { command } => config::handle_auth(command).await,
+        Command::Usage { refresh } => config::handle_usage(refresh).await,
         Command::Update {
             check,
             dry_run,

@@ -53,10 +53,19 @@ pub struct MintConfig {
     pub ai_provider: String,
     pub api_key: String,
     pub gemini_model: String,
+    /// Authentication method for Google Gemini: `"api_key"` | `"oauth"` | `"cli"`.
+    #[serde(default = "default_auth_method")]
+    pub gemini_auth_method: String,
     pub anthropic_api_key: String,
     pub anthropic_model: String,
+    /// Authentication method for Anthropic Claude: `"api_key"` | `"cli"`.
+    #[serde(default = "default_auth_method")]
+    pub anthropic_auth_method: String,
     pub openai_api_key: String,
     pub openai_model: String,
+    /// Authentication method for OpenAI: `"api_key"` | `"oauth"` | `"cli"`.
+    #[serde(default = "default_auth_method")]
+    pub openai_auth_method: String,
     pub openrouter_api_key: String,
     pub openrouter_model: String,
     /// Context window of the selected OpenRouter model, in tokens. OpenRouter
@@ -192,6 +201,10 @@ pub struct MintConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_auth_method() -> String {
+    "api_key".into()
 }
 
 fn default_thinking_effort() -> String {
@@ -431,10 +444,13 @@ impl Default for MintConfig {
             ai_provider: "gemini".into(),
             api_key: String::new(),
             gemini_model: "gemini-2.5-flash".into(),
+            gemini_auth_method: "api_key".into(),
             anthropic_api_key: String::new(),
             anthropic_model: "claude-sonnet-5".into(),
+            anthropic_auth_method: "api_key".into(),
             openai_api_key: String::new(),
             openai_model: "gpt-5.6-luna".into(),
+            openai_auth_method: "api_key".into(),
             openrouter_api_key: String::new(),
             openrouter_model: "openai/gpt-5.6-terra".into(),
             openrouter_num_ctx: 128_000,
@@ -608,6 +624,14 @@ impl MintConfig {
             .get("forceJsonPromptMode")
             .and_then(Value::as_bool)
             .unwrap_or(false)
+        {
+            return ToolCallingMode::JsonPrompt;
+        }
+        // CLI subprocess adapters (`codex`, `gemini`, `claude`, `opencode`) emit
+        // streamed text rather than Mint's native function-call objects, so the
+        // agent loop must use JSON-prompt tool calling when `cli` auth is active.
+        if crate::provider_auth::auth_method_for_provider(self, &self.ai_provider)
+            == crate::provider_auth::ProviderAuthMethod::Cli
         {
             return ToolCallingMode::JsonPrompt;
         }
@@ -832,7 +856,9 @@ impl MintConfig {
                 || m.contains("gemini-3-")
                 || m.ends_with("gemini-3")
                 || m.contains("4.")
-                || m.contains("gemini-4-")
+                || m.contains("gemini-4")
+                || m.contains("opus-5")
+                || m.contains("sonnet-5")
                 || m.contains("argon")
                 || m.contains("thinking");
         }
@@ -1043,10 +1069,16 @@ impl MintConfig {
 
     pub fn available_providers(&self) -> Vec<String> {
         let mut providers = Vec::new();
-        if has_value(&self.anthropic_api_key) {
+        if has_value(&self.anthropic_api_key)
+            || (self.anthropic_auth_method != "api_key"
+                && crate::provider_auth::provider_is_configured(self, "anthropic"))
+        {
             providers.push("anthropic".to_owned());
         }
-        if has_value(&self.openai_api_key) {
+        if has_value(&self.openai_api_key)
+            || (self.openai_auth_method != "api_key"
+                && crate::provider_auth::provider_is_configured(self, "openai"))
+        {
             providers.push("openai".to_owned());
         }
         if has_value(&self.openrouter_api_key) {
@@ -1055,7 +1087,10 @@ impl MintConfig {
         if has_value(&self.deepseek_api_key) {
             providers.push("deepseek".to_owned());
         }
-        if has_value(&self.api_key) {
+        if has_value(&self.api_key)
+            || (self.gemini_auth_method != "api_key"
+                && crate::provider_auth::provider_is_configured(self, "gemini"))
+        {
             providers.push("gemini".to_owned());
         }
         if has_value(&self.hf_api_key) {
@@ -1624,6 +1659,30 @@ mod tests {
         config
             .extra
             .insert("forceJsonPromptMode".into(), serde_json::json!(true));
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
+    }
+
+    #[test]
+    fn tool_calling_mode_falls_back_to_json_prompt_for_cli_auth() {
+        let mut config = MintConfig {
+            ai_provider: "openai".into(),
+            openai_auth_method: "cli".into(),
+            ..MintConfig::default()
+        };
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
+
+        config.openai_auth_method = "oauth".into();
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::Native);
+
+        config.ai_provider = "gemini".into();
+        config.gemini_auth_method = "cli".into();
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
+
+        config.gemini_auth_method = "oauth".into();
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::Native);
+
+        config.ai_provider = "anthropic".into();
+        config.anthropic_auth_method = "cli".into();
         assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
     }
 

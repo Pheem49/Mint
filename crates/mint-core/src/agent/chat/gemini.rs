@@ -1,23 +1,62 @@
 use reqwest::Client;
 use serde_json::{Value, json};
 
+use super::cli_bridge::stream_cli_reply;
 use super::streaming::{StreamFormat, collect_stream_reply};
 use super::{
     ProviderReply, effective_system_instruction, effective_temperature, effective_thinking,
     extract_think_tag, provider_key, required_key, split_data_uri, wants_agent_json,
 };
+use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider, resolve_oauth_token};
 use crate::{
     ChatError, ChatMessage, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig,
     ToolCall,
 };
+
+enum GeminiAuthHeader {
+    ApiKey(String),
+    Bearer(String),
+}
+
+async fn resolve_gemini_auth(
+    client: &Client,
+    config: &MintConfig,
+) -> Result<GeminiAuthHeader, ChatError> {
+    match auth_method_for_provider(config, "gemini") {
+        ProviderAuthMethod::OAuth => {
+            let record = resolve_oauth_token(client, "gemini")
+                .await
+                .map_err(|e| ChatError::Api(e.to_string()))?;
+            Ok(GeminiAuthHeader::Bearer(record.access_token))
+        }
+        _ => {
+            let api_key = provider_key(&config.api_key, "GEMINI_API_KEY");
+            required_key("gemini", &api_key)?;
+            Ok(GeminiAuthHeader::ApiKey(api_key))
+        }
+    }
+}
+
+fn apply_gemini_auth(
+    builder: reqwest::RequestBuilder,
+    auth: &GeminiAuthHeader,
+) -> reqwest::RequestBuilder {
+    match auth {
+        GeminiAuthHeader::ApiKey(key) => builder.header("x-goog-api-key", key),
+        GeminiAuthHeader::Bearer(token) => builder.bearer_auth(token),
+    }
+}
 
 pub(super) async fn call_gemini(
     client: &Client,
     config: &MintConfig,
     request: &ChatRequest,
 ) -> Result<ProviderReply, ChatError> {
-    let api_key = provider_key(&config.api_key, "GEMINI_API_KEY");
-    required_key("gemini", &api_key)?;
+    if auth_method_for_provider(config, "gemini") == ProviderAuthMethod::Cli {
+        let mut noop = |_event: ChatStreamEvent| {};
+        return stream_cli_reply("gemini", config, request, &mut noop).await;
+    }
+    let auth = resolve_gemini_auth(client, config).await?;
     let model = config.gemini_model.clone();
     let url =
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
@@ -35,9 +74,7 @@ pub(super) async fn call_gemini(
         gemini_chat_payload(config, request)?
     };
 
-    let raw_resp = client
-        .post(&url)
-        .header("x-goog-api-key", &api_key)
+    let raw_resp = apply_gemini_auth(client.post(&url), &auth)
         .json(&payload)
         .send()
         .await?;
@@ -47,9 +84,7 @@ pub(super) async fn call_gemini(
         if let Some(gen_obj) = payload["generationConfig"].as_object_mut() {
             gen_obj.remove("thinkingConfig");
         }
-        client
-            .post(&url)
-            .header("x-goog-api-key", &api_key)
+        apply_gemini_auth(client.post(&url), &auth)
             .json(&payload)
             .send()
             .await?
@@ -71,8 +106,10 @@ pub(super) async fn stream_gemini_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
-    let api_key = provider_key(&config.api_key, "GEMINI_API_KEY");
-    required_key("gemini", &api_key)?;
+    if auth_method_for_provider(config, "gemini") == ProviderAuthMethod::Cli {
+        return stream_cli_reply("gemini", config, request, on_event).await;
+    }
+    let auth = resolve_gemini_auth(client, config).await?;
     let model = config.gemini_model.clone();
     let mut payload = if request.messages.is_some() {
         let mut p = gemini_native_payload(request)?;
@@ -89,9 +126,7 @@ where
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     );
-    let raw_resp = client
-        .post(&url)
-        .header("x-goog-api-key", &api_key)
+    let raw_resp = apply_gemini_auth(client.post(&url), &auth)
         .json(&payload)
         .send()
         .await?;
@@ -101,9 +136,7 @@ where
         if let Some(gen_obj) = payload["generationConfig"].as_object_mut() {
             gen_obj.remove("thinkingConfig");
         }
-        client
-            .post(&url)
-            .header("x-goog-api-key", &api_key)
+        apply_gemini_auth(client.post(&url), &auth)
             .json(&payload)
             .send()
             .await?

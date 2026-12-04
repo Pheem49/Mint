@@ -13,6 +13,8 @@ pub mod html_preview;
 pub mod knowledge_engine;
 pub mod mint_web;
 pub mod project_detector;
+pub mod provider_auth;
+pub mod provider_usage;
 pub mod release_notes;
 pub mod shell;
 pub mod stock;

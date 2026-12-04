@@ -134,3 +134,67 @@ pub async fn handle_setup() -> Result<()> {
     }
     Ok(())
 }
+
+#[derive(Debug, clap::Subcommand)]
+pub enum AuthCommand {
+    /// Show OAuth subscription and CLI bridge status for all providers.
+    Status,
+    /// Sign in to a provider subscription via browser OAuth (openai, gemini).
+    Login { provider: String },
+    /// Import an existing local CLI OAuth session (~/.codex/auth.json or ~/.gemini/oauth_creds.json).
+    Import { provider: String },
+    /// Switch a provider's auth method (api_key | oauth | cli).
+    Mode { provider: String, method: String },
+    /// Disconnect a stored Mint OAuth session for a provider.
+    Logout { provider: String },
+    /// Test the active authentication method for a provider.
+    Test { provider: String },
+}
+
+pub async fn handle_auth(command: Option<AuthCommand>) -> Result<()> {
+    let mut config = load_config()?;
+    let input = match command.unwrap_or(AuthCommand::Status) {
+        AuthCommand::Status => "/auth status".to_string(),
+        AuthCommand::Login { provider } => format!("/auth login {provider}"),
+        AuthCommand::Import { provider } => format!("/auth import {provider}"),
+        AuthCommand::Mode { provider, method } => format!("/auth mode {provider} {method}"),
+        AuthCommand::Logout { provider } => format!("/auth logout {provider}"),
+        AuthCommand::Test { provider } => format!("/auth test {provider}"),
+    };
+    let req = mint_core::slash::SlashRequest {
+        input,
+        chat_id: None,
+        cwd: None,
+        surface: Some("cli".into()),
+    };
+    let resp = mint_core::slash::execute_async(&req, &mut config).await;
+    match resp {
+        mint_core::slash::SlashResponse::Message { markdown } => println!("{markdown}"),
+        mint_core::slash::SlashResponse::Applied { markdown, effects } => {
+            if effects
+                .iter()
+                .any(|e| matches!(e, mint_core::slash::SlashEffect::ConfigChanged))
+            {
+                mint_core::save_config(&config)?;
+            }
+            if !markdown.is_empty() {
+                println!("{markdown}");
+            }
+        }
+        mint_core::slash::SlashResponse::NeedsChoice { title, options, .. } => {
+            println!("{title}");
+            for opt in options {
+                println!("  - {} ({})", opt.label, opt.value);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub async fn handle_usage(refresh: bool) -> Result<()> {
+    let config = load_config()?;
+    let report = mint_core::provider_usage::fetch_provider_usage(&config, refresh).await;
+    println!("{}", mint_core::provider_usage::format_usage_markdown(&report));
+    Ok(())
+}
