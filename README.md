@@ -100,6 +100,16 @@ Use `/help` to explore commands. See the [usage guide](docs/USAGE.md) for more.
 
 See [features and integrations](docs/FEATURES.md) for details.
 
+### OAuth-based Provider Authentication (Demo)
+
+Mint includes an experimental **OAuth & CLI-bridge authentication** mode that lets you connect existing AI subscriptions without needing separate metered API keys, along with a live **View Usage** quota panel (`/usage`, `mint usage`, and Model Selector).
+
+> **Note:** This feature is currently in **Demo / Preview** and officially supports **2 providers** in Phase 1:
+> - **OpenAI** — ChatGPT Subscription (OAuth PKCE) or local `codex` CLI
+> - **Google Gemini** — Google Account (OAuth) or local `agy` (Antigravity CLI) / `gemini` CLI
+>
+> Configure it via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal. Additional providers are planned for future releases.
+
 ### Headless Browser & Future Vision
 
 Mint v1.18.0 retires the legacy headed Mint Browser window (`mint auto`, port 9222 interception) in favor of a modern, decoupled **Headless Browser** architecture (`mint browser run` deterministic workflows and headless Chrome shell playbook). External links and generated HTML artifacts now open seamlessly in your system's default browser.
