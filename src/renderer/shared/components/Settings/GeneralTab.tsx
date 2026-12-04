@@ -839,6 +839,10 @@ export default function GeneralTab({
                   status={providerAuthStatuses.gemini}
                   onChangeAuthMethod={(method) => updateField('geminiAuthMethod', method)}
                   onStatusUpdated={refreshProviderAuthStatuses}
+                  oauthClientId={config.geminiOAuthClientId || ''}
+                  oauthClientSecret={config.geminiOAuthClientSecret || ''}
+                  onChangeOAuthClientId={(val) => updateField('geminiOAuthClientId', val)}
+                  onChangeOAuthClientSecret={(val) => updateField('geminiOAuthClientSecret', val)}
                 >
                   <div className="setting-row">
                     <label>Gemini API Key</label>

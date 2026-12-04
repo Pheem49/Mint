@@ -10,6 +10,10 @@ interface ProviderAuthSelectorProps {
   status?: ProviderAuthStatus
   onChangeAuthMethod: (method: AuthMethodValue) => void
   onStatusUpdated: () => Promise<void> | void
+  oauthClientId?: string
+  oauthClientSecret?: string
+  onChangeOAuthClientId?: (value: string) => void
+  onChangeOAuthClientSecret?: (value: string) => void
   children?: React.ReactNode
 }
 
@@ -42,6 +46,10 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
   status,
   onChangeAuthMethod,
   onStatusUpdated,
+  oauthClientId,
+  oauthClientSecret,
+  onChangeOAuthClientId,
+  onChangeOAuthClientSecret,
   children,
 }) => {
   const [busyAction, setBusyAction] = useState<'login' | 'import' | 'disconnect' | 'test' | null>(null)
@@ -56,7 +64,7 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
       const nextStatus = await runtimePlatform.startProviderOAuth(provider)
       onChangeAuthMethod('oauth')
       await onStatusUpdated()
-      setFeedback({ ok: true, text: nextStatus.summary || 'Signed in successfully.' })
+      setFeedback({ ok: nextStatus.ready, text: nextStatus.summary || 'Signed in successfully.' })
     } catch (err) {
       setFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) })
     } finally {
@@ -71,7 +79,7 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
       const nextStatus = await runtimePlatform.importProviderCliAuth(provider)
       onChangeAuthMethod('oauth')
       await onStatusUpdated()
-      setFeedback({ ok: true, text: nextStatus.summary || 'Imported CLI session.' })
+      setFeedback({ ok: nextStatus.ready, text: nextStatus.summary || 'Imported CLI session.' })
     } catch (err) {
       setFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) })
     } finally {
@@ -227,6 +235,40 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
                 <Download size={13} />
                 {busyAction === 'import' ? 'Importing...' : `Import ${meta.cliName} Session`}
               </button>
+            </div>
+          )}
+          {provider === 'gemini' && onChangeOAuthClientId && onChangeOAuthClientSecret && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+                marginTop: '4px',
+                paddingTop: '8px',
+                borderTop: '1px solid rgba(148, 163, 184, 0.16)',
+              }}
+            >
+              <div style={{ fontSize: '11.5px', opacity: 0.72 }}>
+                Google Cloud OAuth Credentials (save settings before signing in)
+              </div>
+              <div className="setting-row" style={{ margin: 0 }}>
+                <label style={{ fontSize: '12px' }}>OAuth Client ID</label>
+                <input
+                  type="text"
+                  value={oauthClientId || ''}
+                  onChange={(e) => onChangeOAuthClientId(e.target.value)}
+                  placeholder="xxxx.apps.googleusercontent.com"
+                />
+              </div>
+              <div className="setting-row" style={{ margin: 0 }}>
+                <label style={{ fontSize: '12px' }}>OAuth Client Secret</label>
+                <input
+                  type="password"
+                  value={oauthClientSecret || ''}
+                  onChange={(e) => onChangeOAuthClientSecret(e.target.value)}
+                  placeholder="GOCSPX-... (optional for PKCE)"
+                />
+              </div>
             </div>
           )}
         </div>

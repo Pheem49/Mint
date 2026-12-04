@@ -25,6 +25,8 @@ export const DEFAULT_CONFIG = {
   aiProvider: 'gemini',
   geminiModel: 'gemini-2.5-flash' as string,
   geminiAuthMethod: 'api_key' as 'api_key' | 'oauth' | 'cli',
+  geminiOAuthClientId: '',
+  geminiOAuthClientSecret: '',
   openaiModel: 'gpt-5.6-luna' as string,
   openaiAuthMethod: 'api_key' as 'api_key' | 'oauth' | 'cli',
   openrouterModel: 'openai/gpt-5.6-terra' as string,
