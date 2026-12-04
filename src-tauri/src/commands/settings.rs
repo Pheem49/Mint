@@ -146,6 +146,19 @@ pub(crate) async fn get_provider_usage(
 }
 
 #[tauri::command]
+pub(crate) async fn get_usage_analytics(
+    days: Option<u32>,
+    provider: Option<String>,
+) -> Result<mint_core::memory::UsageAnalyticsReport, String> {
+    let d = days.unwrap_or(30);
+    tokio::task::spawn_blocking(move || {
+        mint_core::provider_usage::get_usage_analytics(d, provider.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub(crate) async fn test_provider_connection(
     provider: String,
     auth_method: Option<String>,

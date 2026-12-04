@@ -163,6 +163,7 @@ pub fn run() {
             commands::settings::test_bridge_connection,
             commands::settings::get_provider_auth_status,
             commands::settings::get_provider_usage,
+            commands::settings::get_usage_analytics,
             commands::settings::start_provider_oauth,
             commands::settings::import_provider_cli_auth,
             commands::settings::disconnect_provider_oauth,

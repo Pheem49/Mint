@@ -45,6 +45,12 @@ pub enum Command {
         /// Bypass the 60-second cache and fetch live quota usage.
         #[arg(long)]
         refresh: bool,
+        /// Show historical token & estimated API cost analytics instead of live quota.
+        #[arg(long)]
+        stats: bool,
+        /// Window in days for `--stats` (7, 30, 90, or 0 for all time).
+        #[arg(long, default_value_t = 30)]
+        days: u32,
     },
     /// Send one message through the configured Rust AI provider.
     Chat {
@@ -296,7 +302,11 @@ pub async fn dispatch(cmd: Command, config: &mut MintConfig, cli: &crate::Cli) -
         Command::Config { command } => config::handle_config(command),
         Command::Providers => config::handle_providers(),
         Command::Auth { command } => config::handle_auth(command).await,
-        Command::Usage { refresh } => config::handle_usage(refresh).await,
+        Command::Usage {
+            refresh,
+            stats,
+            days,
+        } => config::handle_usage(refresh, stats, days).await,
         Command::Update {
             check,
             dry_run,

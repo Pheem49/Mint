@@ -192,7 +192,15 @@ pub async fn handle_auth(command: Option<AuthCommand>) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_usage(refresh: bool) -> Result<()> {
+pub async fn handle_usage(refresh: bool, stats: bool, days: u32) -> Result<()> {
+    if stats {
+        let report = mint_core::provider_usage::get_usage_analytics(days, None);
+        println!(
+            "{}",
+            mint_core::provider_usage::format_analytics_markdown(&report)
+        );
+        return Ok(());
+    }
     let config = load_config()?;
     let report = mint_core::provider_usage::fetch_provider_usage(&config, refresh).await;
     println!("{}", mint_core::provider_usage::format_usage_markdown(&report));

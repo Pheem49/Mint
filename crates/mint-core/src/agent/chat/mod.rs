@@ -594,7 +594,7 @@ pub async fn send_chat(
         p if p.starts_with("custom:") => call_custom_provider(&client, config, request).await?,
         other => return Err(ChatError::UnsupportedProvider(other.into())),
     };
-    Ok(ChatResponse {
+    let response = ChatResponse {
         provider: provider.into(),
         model: reply.model,
         text: reply.text,
@@ -610,7 +610,47 @@ pub async fn send_chat(
         },
         input_tokens: reply.input_tokens,
         output_tokens: reply.output_tokens,
-    })
+    };
+    record_turn_usage_best_effort(config, request, &response);
+    Ok(response)
+}
+
+fn record_turn_usage_best_effort(
+    config: &MintConfig,
+    request: &ChatRequest,
+    response: &ChatResponse,
+) {
+    if cfg!(test) {
+        return;
+    }
+    let input_tokens = response.input_tokens.unwrap_or(0) as u64;
+    let output_tokens = response.output_tokens.unwrap_or(0) as u64;
+    let auth_method = crate::provider_auth::auth_method_for_provider(config, &response.provider)
+        .as_str()
+        .to_string();
+    let estimated_cost_usd = crate::memory::estimate_cost_usd(
+        &response.provider,
+        &response.model,
+        input_tokens,
+        output_tokens,
+        0,
+    );
+    let event = crate::memory::UsageEventInput {
+        chat_id: request.chat_id.clone(),
+        provider: response.provider.clone(),
+        model: response.model.clone(),
+        auth_method,
+        input_tokens,
+        output_tokens,
+        cached_tokens: 0,
+        thinking_tokens: 0,
+        estimated_cost_usd,
+    };
+    tokio::task::spawn_blocking(move || {
+        if let Ok(store) = crate::MemoryStore::open_default() {
+            let _ = store.record_usage_event(&event);
+        }
+    });
 }
 
 pub async fn stream_chat<F>(
@@ -653,7 +693,7 @@ where
         }
         other => return Err(ChatError::UnsupportedProvider(other.into())),
     };
-    Ok(ChatResponse {
+    let response = ChatResponse {
         provider: provider.into(),
         model: reply.model,
         text: reply.text,
@@ -669,7 +709,9 @@ where
         },
         input_tokens: reply.input_tokens,
         output_tokens: reply.output_tokens,
-    })
+    };
+    record_turn_usage_best_effort(config, request, &response);
+    Ok(response)
 }
 
 /// Extracts `<think>...</think>` or `<thought>...</thought>` chain-of-thought blocks emitted by

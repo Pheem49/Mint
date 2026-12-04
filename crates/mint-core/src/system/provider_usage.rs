@@ -196,11 +196,20 @@ pub(crate) fn parse_agy_usage_json(
 
     let mut groups = Vec::new();
     for g in groups_arr {
-        let name = g
+        let raw_name = g
             .get("name")
             .and_then(Value::as_str)
-            .unwrap_or("Models")
-            .to_string();
+            .unwrap_or("Models");
+        // Scope `agy` quota groups explicitly under Antigravity so `Claude and GPT models`
+        // (partner models routed through agy) never collides with direct Anthropic Claude
+        // or OpenAI ChatGPT subscriptions.
+        let name = if raw_name.eq_ignore_ascii_case("Claude and GPT models") {
+            "Antigravity (agy) · Claude & GPT Models".to_string()
+        } else if raw_name.to_ascii_lowercase().starts_with("antigravity") {
+            raw_name.to_string()
+        } else {
+            format!("Antigravity (agy) · {raw_name}")
+        };
         let description = g
             .get("description")
             .and_then(Value::as_str)
@@ -336,7 +345,7 @@ pub(crate) fn parse_openai_wham_usage_json(val: &Value, now: DateTime<Utc>) -> V
     if let Some(secondary) = rate_limit.get("secondary_window").filter(|w| w.is_object()) {
         buckets.push(parse_wham_window(
             secondary,
-            "openai-weekly",
+            "openai-secondary",
             "Weekly Limit Remaining",
             "weekly",
             now,
@@ -345,7 +354,7 @@ pub(crate) fn parse_openai_wham_usage_json(val: &Value, now: DateTime<Utc>) -> V
     if let Some(primary) = rate_limit.get("primary_window").filter(|w| w.is_object()) {
         buckets.push(parse_wham_window(
             primary,
-            "openai-5h",
+            "openai-primary",
             "Five Hour Limit Remaining",
             "5h",
             now,
@@ -356,23 +365,57 @@ pub(crate) fn parse_openai_wham_usage_json(val: &Value, now: DateTime<Utc>) -> V
         return Vec::new();
     }
 
-    let plan_type = val
+    let plan_raw = val
         .get("plan_type")
         .and_then(Value::as_str)
-        .map(|p| format!("ChatGPT {p} plan"));
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let group_name = match plan_raw {
+        Some(p) => {
+            let mut chars = p.chars();
+            let titled = match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => p.to_string(),
+            };
+            format!("ChatGPT / Codex ({titled})")
+        }
+        None => "ChatGPT / Codex Models".to_string(),
+    };
 
     vec![UsageGroup {
-        name: "ChatGPT / Codex Models".into(),
-        description: plan_type,
+        name: group_name,
+        description: plan_raw.map(|p| format!("ChatGPT {p} plan")),
         buckets,
     }]
+}
+
+fn infer_wham_window_label(
+    limit_window_secs: Option<i64>,
+    fallback_window: &str,
+    fallback_name: &str,
+) -> (String, String) {
+    let Some(secs) = limit_window_secs.filter(|&s| s > 0) else {
+        return (fallback_window.to_string(), fallback_name.to_string());
+    };
+    if secs >= 2_000_000 {
+        ("monthly".into(), "Monthly Limit Remaining".into())
+    } else if secs >= 432_000 {
+        ("weekly".into(), "Weekly Limit Remaining".into())
+    } else if secs >= 72_000 {
+        ("daily".into(), "Daily Limit Remaining".into())
+    } else if secs >= 14_400 {
+        ("5h".into(), "Five Hour Limit Remaining".into())
+    } else {
+        (fallback_window.to_string(), fallback_name.to_string())
+    }
 }
 
 fn parse_wham_window(
     win: &Value,
     id: &str,
-    name: &str,
-    window: &str,
+    default_name: &str,
+    default_window: &str,
     now: DateTime<Utc>,
 ) -> UsageBucket {
     let used_pct = win
@@ -391,6 +434,12 @@ fn parse_wham_window(
                 .map(|ts| ts - now.timestamp())
         });
 
+    let limit_secs = win
+        .get("limit_window_seconds")
+        .and_then(Value::as_i64)
+        .or(reset_secs);
+    let (window, name) = infer_wham_window_label(limit_secs, default_window, default_name);
+
     let (reset_time, reset_in_label) = match reset_secs {
         Some(secs) if secs > 0 => {
             let target = now + chrono::Duration::seconds(secs);
@@ -404,8 +453,8 @@ fn parse_wham_window(
 
     UsageBucket {
         id: id.into(),
-        name: name.into(),
-        window: window.into(),
+        name,
+        window,
         remaining_fraction,
         reset_time,
         reset_in_label,
@@ -482,7 +531,85 @@ pub fn format_usage_markdown(report: &ProviderUsageReport) -> String {
             lines.push(String::new());
         }
     }
-    lines.push("_Tip: run `/usage refresh` to fetch fresh quota numbers._".to_string());
+    lines.push("_Tip: run `/usage refresh` to fetch fresh quota numbers, or `/usage stats [7d|30d|all]` for token & cost analytics._".to_string());
+    lines.join("\n")
+}
+
+/// Queries historical usage analytics from `MemoryStore`.
+pub fn get_usage_analytics(
+    days: u32,
+    provider_filter: Option<&str>,
+) -> crate::memory::UsageAnalyticsReport {
+    crate::MemoryStore::open_default()
+        .and_then(|store| store.query_usage_analytics(days, provider_filter))
+        .unwrap_or_else(|_| crate::memory::UsageAnalyticsReport {
+            days,
+            total_cost_usd: 0.0,
+            total_sessions: 0,
+            total_turns: 0,
+            totals: Default::default(),
+            by_provider: Vec::new(),
+            daily: Vec::new(),
+        })
+}
+
+fn format_compact_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Renders a Markdown summary of historical token & cost analytics for `/usage stats` and `mint usage --stats`.
+pub fn format_analytics_markdown(report: &crate::memory::UsageAnalyticsReport) -> String {
+    let window_label = if report.days == 0 {
+        "All time".to_string()
+    } else {
+        format!("Last {} days", report.days)
+    };
+    if report.total_turns == 0 {
+        return format!(
+            "### Usage Analytics ({window_label})\n\nNo usage events recorded yet. Send a few messages and check back!"
+        );
+    }
+
+    let mut lines = vec![
+        format!("### Usage Analytics ({window_label})"),
+        String::new(),
+        format!(
+            "**Estimated API Equivalent:** `US${:.2}` · **{}** sessions · **{}** turns · **{}** tokens",
+            report.total_cost_usd,
+            report.total_sessions,
+            report.total_turns,
+            format_compact_tokens(report.totals.total_tokens)
+        ),
+        String::new(),
+        "| Provider | Est. Cost (USD) | Share | Tokens | Turns |".to_string(),
+        "| --- | ---: | ---: | ---: | ---: |".to_string(),
+    ];
+
+    for p in &report.by_provider {
+        lines.push(format!(
+            "| **{}** | US${:.2} | {:.1}% | {} | {} |",
+            p.label,
+            p.cost_usd,
+            p.cost_share_pct,
+            format_compact_tokens(p.total_tokens),
+            p.turns
+        ));
+    }
+
+    lines.push(String::new());
+    lines.push(format!(
+        "**Totals:** Input `{}` · Output `{}` · Cached `{}` · Thinking `{}`",
+        format_compact_tokens(report.totals.input_tokens),
+        format_compact_tokens(report.totals.output_tokens),
+        format_compact_tokens(report.totals.cached_tokens),
+        format_compact_tokens(report.totals.thinking_tokens),
+    ));
     lines.join("\n")
 }
 
@@ -521,7 +648,8 @@ mod tests {
             .with_timezone(&Utc);
         let groups = parse_agy_usage_json(raw, now).expect("should parse agy json");
         assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].name, "Gemini Models");
+        assert_eq!(groups[0].name, "Antigravity (agy) · Gemini Models");
+        assert_eq!(groups[1].name, "Antigravity (agy) · Claude & GPT Models");
         assert_eq!(groups[0].buckets.len(), 2);
         assert!((groups[0].buckets[0].remaining_fraction - 0.6076).abs() < 1e-6);
         assert_eq!(
@@ -542,8 +670,8 @@ mod tests {
         let payload = serde_json::json!({
             "plan_type": "plus",
             "rate_limit": {
-                "primary_window": { "used_percent": 15.0, "reset_after_seconds": 14460 },
-                "secondary_window": { "used_percent": 39.0, "reset_after_seconds": 338400 }
+                "primary_window": { "used_percent": 15.0, "limit_window_seconds": 18000, "reset_after_seconds": 14460 },
+                "secondary_window": { "used_percent": 39.0, "limit_window_seconds": 604800, "reset_after_seconds": 338400 }
             }
         });
         let now = DateTime::parse_from_rfc3339("2026-12-04T08:30:00Z")
@@ -551,17 +679,31 @@ mod tests {
             .with_timezone(&Utc);
         let groups = parse_openai_wham_usage_json(&payload, now);
         assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "ChatGPT / Codex (Plus)");
         assert_eq!(groups[0].buckets.len(), 2);
+        assert_eq!(groups[0].buckets[0].name, "Weekly Limit Remaining");
         assert!((groups[0].buckets[0].remaining_fraction - 0.61).abs() < 1e-6);
         assert_eq!(
             groups[0].buckets[0].reset_in_label.as_deref(),
             Some("Resets in 3d 22h")
         );
+        assert_eq!(groups[0].buckets[1].name, "Five Hour Limit Remaining");
         assert!((groups[0].buckets[1].remaining_fraction - 0.85).abs() < 1e-6);
         assert_eq!(
             groups[0].buckets[1].reset_in_label.as_deref(),
             Some("Resets in 4h 1m")
         );
+
+        let free_payload = serde_json::json!({
+            "plan_type": "free",
+            "rate_limit": {
+                "primary_window": { "used_percent": 0.0, "limit_window_seconds": 2592000, "reset_after_seconds": 2592000 }
+            }
+        });
+        let free_groups = parse_openai_wham_usage_json(&free_payload, now);
+        assert_eq!(free_groups[0].name, "ChatGPT / Codex (Free)");
+        assert_eq!(free_groups[0].buckets[0].window, "monthly");
+        assert_eq!(free_groups[0].buckets[0].name, "Monthly Limit Remaining");
     }
 
     #[test]

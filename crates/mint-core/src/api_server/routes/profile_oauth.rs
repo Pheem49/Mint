@@ -421,6 +421,26 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
             return;
         }
 
+        ("GET", "/api/provider-auth/analytics") => {
+            let days = query_param(query, "days")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(30);
+            let provider = query_param(query, "provider")
+                .filter(|s| !s.trim().is_empty());
+            let report = tokio::task::spawn_blocking(move || {
+                crate::provider_usage::get_usage_analytics(days, provider.as_deref())
+            })
+            .await
+            .unwrap_or_else(|_| crate::provider_usage::get_usage_analytics(days, None));
+            send_json_response(
+                socket,
+                "200 OK",
+                &serde_json::to_string(&report).unwrap_or_else(|_| "{}".into()),
+            )
+            .await;
+            return;
+        }
+
         ("POST", "/api/provider-auth/test") => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]

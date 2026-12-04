@@ -6,13 +6,33 @@ use crate::provider_auth::{
     ProviderAuthMethod, disconnect_provider_oauth, import_cli_credentials,
     list_provider_auth_statuses, start_provider_oauth, test_provider_connection,
 };
-use crate::provider_usage::{fetch_provider_usage, format_usage_markdown};
+use crate::provider_usage::{
+    fetch_provider_usage, format_analytics_markdown, format_usage_markdown, get_usage_analytics,
+};
 
 use super::{SlashChoice, SlashEffect, SlashResponse, error, message};
 
 pub(super) async fn cmd_usage_async(rest: &str, config: &MintConfig) -> SlashResponse {
-    let force_refresh = rest.trim().eq_ignore_ascii_case("refresh")
-        || rest.trim().eq_ignore_ascii_case("--refresh");
+    let trimmed = rest.trim();
+    if trimmed.to_ascii_lowercase().starts_with("stats") {
+        let arg = trimmed
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("30d")
+            .to_ascii_lowercase();
+        let days = match arg.as_str() {
+            "7" | "7d" => 7,
+            "90" | "90d" => 90,
+            "all" | "0" => 0,
+            _ => 30,
+        };
+        let report = tokio::task::spawn_blocking(move || get_usage_analytics(days, None))
+            .await
+            .unwrap_or_else(|_| get_usage_analytics(days, None));
+        return message(format_analytics_markdown(&report));
+    }
+    let force_refresh = trimmed.eq_ignore_ascii_case("refresh")
+        || trimmed.eq_ignore_ascii_case("--refresh");
     let report = fetch_provider_usage(config, force_refresh).await;
     message(format_usage_markdown(&report))
 }
