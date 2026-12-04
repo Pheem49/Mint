@@ -31,6 +31,8 @@ import { ApprovalCard } from './ApprovalCard'
 import { FormattedMessage, readableAssistantText, renderSpeakerIcon, renderCopyIcon } from '../../utils/markdown'
 import { ThinkingBlock } from './ThinkingBlock'
 import ChatMessageItem from './ChatMessageItem'
+import { AttachedImageStrip, type AttachedImageItem } from './AttachedImageStrip'
+import type { SessionSource } from '../../utils/sessionSources'
 import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
@@ -130,7 +132,9 @@ interface ChatPanelContract {
   sending: boolean
   sendingMessage: string
   sendingImageCount: number
+  sendingImages?: Array<{ dataUri: string; name: string; previewDataUri?: string; objectUrl?: string }>
   sendingVideoCount?: number
+  sessionSources?: SessionSource[]
   streamedReply: string
   streamedResponse: ChatResponse | null
   agentProgress: AgentProgress[]
@@ -206,7 +210,7 @@ interface ChatPanelContract {
 }
 
 export type ConversationViewModel = Pick<ChatPanelContract,
-  | 'interactions' | 'sending' | 'sendingMessage' | 'sendingImageCount' | 'sendingVideoCount'
+  | 'interactions' | 'sending' | 'sendingMessage' | 'sendingImageCount' | 'sendingImages' | 'sendingVideoCount' | 'sessionSources'
   | 'streamedReply' | 'streamedResponse' | 'agentProgress' | 'agentActivitySnapshots'
   | 'thinkingExpanded' | 'message' | 'imageAttachments' | 'videoAttachments' | 'documentName'
   | 'pendingApproval' | 'agentMode' | 'planMode' | 'status' | 'workspacePath' | 'chatId' | 'recentWorkspacePaths'
@@ -265,7 +269,9 @@ export default function ChatPanel({
   sending,
   sendingMessage,
   sendingImageCount,
+  sendingImages,
   sendingVideoCount,
+  sessionSources,
   streamedReply,
   streamedResponse,
   agentProgress,
@@ -1409,11 +1415,50 @@ export default function ChatPanel({
     })
   })
 
+  const attachedImagesByInteractionId = useMemo(() => {
+    const map = new Map<number, AttachedImageItem[]>()
+    if (!sessionSources?.length) return map
+    for (const source of sessionSources) {
+      if (source.kind !== 'image' || !source.thumbnailDataUri || source.interactionId == null) continue
+      const key = Number(source.interactionId)
+      const list = map.get(key) ?? []
+      list.push({
+        id: source.id,
+        name: source.name,
+        src: source.thumbnailDataUri,
+        libraryItemId: source.libraryItemId,
+      })
+      map.set(key, list)
+    }
+    return map
+  }, [sessionSources])
+
+  const liveAttachedImages = useMemo<AttachedImageItem[]>(() => {
+    if (!sendingImages?.length) return []
+    return sendingImages
+      .map((img, idx) => ({
+        id: `sending-${idx}-${img.name}`,
+        name: img.name || `Image ${idx + 1}`,
+        src: img.previewDataUri || img.objectUrl || img.dataUri,
+        fullSrc: img.dataUri,
+      }))
+      .filter((img) => Boolean(img.src))
+  }, [sendingImages])
+
+  const liveUserText = liveAttachedImages.length > 0
+    ? [sendingMessage, sendingVideoMarkers].filter(Boolean).join(' ')
+    : [sendingMessage, sendingImageMarkers, sendingVideoMarkers].filter(Boolean).join(' ')
+
   const liveTurn = sending || pendingApproval ? (
     <>
       {sending && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
-          <div className="message user-message"><div className="bubble-wrapper"><div className="message-bubble"><FormattedMessage text={[sendingMessage, sendingImageMarkers, sendingVideoMarkers].filter(Boolean).join(' ')} /></div></div></div>
+          <div className="message user-message">
+            <div className="bubble-wrapper">
+              {liveAttachedImages.length > 0 && <AttachedImageStrip images={liveAttachedImages} onOpenArtifact={openArtifact} />}
+              {liveUserText && <div className="message-bubble"><FormattedMessage text={liveUserText} /></div>}
+            </div>
+          </div>
           {agentMode && (
             <AgentActivityDrawer
               progress={agentProgress}
@@ -1740,6 +1785,7 @@ export default function ChatPanel({
                       : null
                   }
                   onInspectSubagent={handleInspectSubagent}
+                  attachedImages={attachedImagesByInteractionId.get(Number(interaction.id))}
                 />
               </Fragment>
             )

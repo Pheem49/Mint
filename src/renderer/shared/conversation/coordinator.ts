@@ -15,6 +15,7 @@ export interface ConversationState {
   sending: boolean
   sendingMessage: string
   sendingImageCount: number
+  sendingImages: ImageAttachment[]
   sendingVideoCount: number
   streamedReply: string
   streamedResponse: ChatResponse | null
@@ -38,7 +39,7 @@ export type ConversationEvent =
   | { type: 'queued_prompts_cleared' }
   | { type: 'queue_paused_set'; paused: boolean }
   | { type: 'queued_prompts_synced'; prompts: QueuedPrompt[]; paused: boolean }
-  | { type: 'run_started'; message: string; imageCount: number; videoCount: number }
+  | { type: 'run_started'; message: string; imageCount: number; images?: ImageAttachment[]; videoCount: number }
   | { type: 'chunk_received'; chunk: string }
   | { type: 'response_received'; response: ChatResponse }
   | { type: 'progress_received'; progress: AgentProgress[] }
@@ -53,7 +54,7 @@ export type ConversationEvent =
 export function initialConversationState(initial: Partial<ConversationState> = {}): ConversationState {
   return {
     workspacePath: '', message: '', imageAttachments: [], videoAttachments: [],
-    documentAttachment: null, queuedPrompts: [], queuePaused: false, sending: false, sendingMessage: '', sendingImageCount: 0,
+    documentAttachment: null, queuedPrompts: [], queuePaused: false, sending: false, sendingMessage: '', sendingImageCount: 0, sendingImages: [],
     sendingVideoCount: 0, streamedReply: '', streamedResponse: null, agentProgress: [],
     pendingApproval: null, ...initial,
   }
@@ -111,7 +112,7 @@ export function transitionConversation(state: ConversationState, event: Conversa
       queuePaused: event.paused,
     }
     case 'run_started': return { ...state, sending: true, sendingMessage: event.message,
-      sendingImageCount: event.imageCount, sendingVideoCount: event.videoCount,
+      sendingImageCount: event.imageCount, sendingImages: event.images ?? [], sendingVideoCount: event.videoCount,
       streamedReply: '', streamedResponse: null, agentProgress: [] }
     case 'chunk_received': return { ...state, streamedReply: state.streamedReply + event.chunk }
     case 'response_received': return { ...state, streamedResponse: event.response }
@@ -120,11 +121,11 @@ export function transitionConversation(state: ConversationState, event: Conversa
     case 'stream_cleared': return { ...state, streamedReply: '', streamedResponse: null }
     case 'approval_requested': return { ...state, pendingApproval: event.approval }
     case 'approval_resolved': return { ...state, pendingApproval: null }
-    case 'run_finished': return { ...state, sending: false, sendingMessage: '', sendingImageCount: 0, sendingVideoCount: 0 }
-    case 'run_cancelled': return { ...state, sending: false, sendingMessage: '', sendingImageCount: 0,
+    case 'run_finished': return { ...state, sending: false, sendingMessage: '', sendingImageCount: 0, sendingImages: [], sendingVideoCount: 0 }
+    case 'run_cancelled': return { ...state, sending: false, sendingMessage: '', sendingImageCount: 0, sendingImages: [],
       sendingVideoCount: 0, streamedReply: '', streamedResponse: null, agentProgress: [], pendingApproval: null }
     case 'session_switched': return { ...state, message: event.draft, imageAttachments: [], videoAttachments: [],
-      documentAttachment: null, sending: false, sendingMessage: '', sendingImageCount: 0,
+      documentAttachment: null, sending: false, sendingMessage: '', sendingImageCount: 0, sendingImages: [],
       sendingVideoCount: 0, streamedReply: '', streamedResponse: null, agentProgress: [], pendingApproval: null }
   }
 }

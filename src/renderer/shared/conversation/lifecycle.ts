@@ -300,7 +300,7 @@ export function createConversationLifecycle(
     const videos = options.videoAttachments ?? []
     const agent = options.agentMode || options.forceAgentMode || prompt.toLowerCase().startsWith('search web:')
     const workspace = state.workspacePath || null
-    update({ ...transitionConversation(state, { type: 'run_started', message: prompt, imageCount: images.length, videoCount: videos.length }),
+    update({ ...transitionConversation(state, { type: 'run_started', message: prompt, imageCount: images.length, images, videoCount: videos.length }),
       streamingConversationId: origin.chatId, activeTurnId: null, sessionAutoApproved: false })
     const draft = { message: state.message, images: state.imageAttachments, videos: state.videoAttachments, document: state.documentAttachment }
     const uriFingerprint = (name: string, dataUri: string) =>

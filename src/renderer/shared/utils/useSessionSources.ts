@@ -8,15 +8,27 @@ export function shouldPollSessionSources(toolsPanelOpen: boolean, activeSurfaceI
 }
 
 /** Shared session ownership and polling for the Desktop and Web source panels. */
-export function useSessionSources(chatId: string, liveProgress: AgentProgress[], enabled: boolean) {
+export function useSessionSources(
+  chatId: string,
+  liveProgress: AgentProgress[],
+  enabled: boolean,
+  options?: { alwaysLoad?: boolean; refreshKey?: string | number },
+) {
+  const alwaysLoad = options?.alwaysLoad ?? false
+  const refreshKey = options?.refreshKey ?? ''
+  const shouldLoad = enabled || alwaysLoad
   const [state, setState] = useState<{ chatId: string; value: ConversationSources | null; error: string; loading: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => setAttempt(value => value + 1), [])
   useEffect(() => {
-    if (!enabled) return
+    if (!shouldLoad) return
     let disposed = false
     let busy = false
-    setState({ chatId, value: null, error: '', loading: true })
+    setState(previous => (
+      previous?.chatId === chatId
+        ? { ...previous, loading: !previous.value }
+        : { chatId, value: null, error: '', loading: true }
+    ))
     const load = async () => {
       if (busy || document.hidden) return
       busy = true
@@ -28,10 +40,13 @@ export function useSessionSources(chatId: string, liveProgress: AgentProgress[],
       } finally { busy = false }
     }
     void load()
+    if (!enabled) {
+      return () => { disposed = true }
+    }
     const timer = window.setInterval(() => { void load() }, 2000)
     return () => { disposed = true; window.clearInterval(timer) }
-  }, [enabled, chatId, attempt])
+  }, [shouldLoad, enabled, chatId, attempt, refreshKey])
   const current = state?.chatId === chatId ? state : null
-  const sources = useMemo(() => enabled ? collectSessionSources(current?.value ?? { attachments: [], webSearchProgress: [] }, liveProgress) : [], [enabled, current, liveProgress])
-  return { sources, loading: enabled && (!current || current.loading), error: current?.error || '', retry }
+  const sources = useMemo(() => shouldLoad ? collectSessionSources(current?.value ?? { attachments: [], webSearchProgress: [] }, liveProgress) : [], [shouldLoad, current, liveProgress])
+  return { sources, loading: shouldLoad && (!current || current.loading), error: current?.error || '', retry }
 }

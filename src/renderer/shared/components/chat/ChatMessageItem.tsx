@@ -15,6 +15,7 @@ import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { ToolResultCards } from '../cards/ToolResultCards'
 import { ArtifactCards } from './ArtifactCards'
 import { AttachedDocumentCard } from './AttachedDocumentCard'
+import { AttachedImageStrip, stripImagePlaceholders, type AttachedImageItem } from './AttachedImageStrip'
 import { parseAttachedDocument } from '../../utils/attachedDocument'
 import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 
@@ -41,6 +42,7 @@ export interface ChatMessageItemProps {
   onRewindError?: (message: string) => void
   activeSubagentName?: string | null
   onInspectSubagent?: (turnId: string, subagentName: string, mode?: 'timeline' | 'dag') => void
+  attachedImages?: AttachedImageItem[]
 }
 
 const ChatMessageItem = React.memo(
@@ -64,6 +66,7 @@ const ChatMessageItem = React.memo(
       onRewindError,
       activeSubagentName,
       onInspectSubagent,
+      attachedImages,
     } = props
 
     const [isEditing, setIsEditing] = useState(false)
@@ -114,16 +117,20 @@ const ChatMessageItem = React.memo(
 
     const isSystemEvent = interaction.provider === 'system' && interaction.model === 'provider_change'
 
+    const hasAttachedImages = Boolean(attachedImages && attachedImages.length > 0)
+
     const memoizedUserContent = useMemo(() => {
       if (!interaction.userText) return null
       const { userText, attachedDocument } = parsedUserPrompt
+      const displayText = hasAttachedImages ? stripImagePlaceholders(userText) : userText
+      if (!displayText && !attachedDocument) return null
       return (
         <>
-          {userText && <FormattedMessage text={userText} />}
+          {displayText && <FormattedMessage text={displayText} />}
           {attachedDocument && <AttachedDocumentCard document={attachedDocument} />}
         </>
       )
-    }, [interaction.userText, parsedUserPrompt])
+    }, [interaction.userText, parsedUserPrompt, hasAttachedImages])
 
     const progress = agentActivitySnapshots[String(interaction.id)] ?? interaction.agentActivity ?? EMPTY_AGENT_PROGRESS
     const hasDrawerActivity = useMemo(() => hasAgentDrawerActivity(progress), [progress])
@@ -212,7 +219,8 @@ const ChatMessageItem = React.memo(
                 </div>
               ) : (
                 <>
-                  <div className="message-bubble">{memoizedUserContent}</div>
+                  {hasAttachedImages && <AttachedImageStrip images={attachedImages!} onOpenArtifact={onOpenArtifact} />}
+                  {memoizedUserContent && <div className="message-bubble">{memoizedUserContent}</div>}
                   <div className="message-time" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span>{parseUtcDate(interaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     <button
@@ -365,7 +373,8 @@ const ChatMessageItem = React.memo(
       prevProps.onOpenArtifact !== nextProps.onOpenArtifact ||
       prevProps.onOpenReview !== nextProps.onOpenReview ||
       prevProps.onRewindRequest !== nextProps.onRewindRequest ||
-      prevProps.onRewindError !== nextProps.onRewindError
+      prevProps.onRewindError !== nextProps.onRewindError ||
+      prevProps.attachedImages !== nextProps.attachedImages
     ) {
       return false
     }
