@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { RefreshCw, Gauge } from 'lucide-react'
-import { runtimePlatform, type ProviderUsageReport, type UsageBucket } from '../../platform'
+import { RefreshCw, Gauge, ArrowUpRight } from 'lucide-react'
+import {
+  runtimePlatform,
+  type ProviderUsageReport,
+  type UsageAnalyticsReport,
+  type UsageBucket,
+} from '../../platform'
 
 function ringColorForFraction(fraction: number): string {
   if (fraction >= 0.5) return '#22c55e'
@@ -73,6 +78,7 @@ const BucketRow: React.FC<{ bucket: UsageBucket }> = ({ bucket }) => {
 
 export const UsagePanel: React.FC = () => {
   const [report, setReport] = useState<ProviderUsageReport | null>(null)
+  const [summary30d, setSummary30d] = useState<UsageAnalyticsReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -83,8 +89,12 @@ export const UsagePanel: React.FC = () => {
       setLoading(true)
     }
     try {
-      const data = await runtimePlatform.getProviderUsage(forceRefresh)
+      const [data, stats] = await Promise.all([
+        runtimePlatform.getProviderUsage(forceRefresh),
+        runtimePlatform.getUsageAnalytics(30),
+      ])
       setReport(data)
+      setSummary30d(stats)
     } catch {
       setReport({ providers: [], fetchedAt: 0 })
     } finally {
@@ -185,6 +195,45 @@ export const UsagePanel: React.FC = () => {
           ))}
         </div>
       )}
+
+      <div
+        style={{
+          marginTop: 'auto',
+          paddingTop: '8px',
+          borderTop: '1px solid rgba(148, 163, 184, 0.16)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+        }}
+      >
+        <span style={{ fontSize: '11.5px', opacity: 0.68, fontVariantNumeric: 'tabular-nums' }}>
+          {summary30d && summary30d.totalTurns > 0
+            ? `30d: ${
+                summary30d.totals.totalTokens >= 1_000_000
+                  ? `${(summary30d.totals.totalTokens / 1_000_000).toFixed(2)}M`
+                  : summary30d.totals.totalTokens >= 1_000
+                  ? `${(summary30d.totals.totalTokens / 1_000).toFixed(1)}K`
+                  : summary30d.totals.totalTokens
+              } tok · ~US$${summary30d.totalCostUsd.toFixed(2)}`
+            : '30d analytics ready'}
+        </span>
+        <button
+          type="button"
+          className="btn-secondary btn-small"
+          onClick={() => window.dispatchEvent(new CustomEvent('mint:open-usage-dashboard'))}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            padding: '4px 8px',
+            fontSize: '11.5px',
+          }}
+        >
+          <span>Full Dashboard</span>
+          <ArrowUpRight size={12} />
+        </button>
+      </div>
     </div>
   )
 }

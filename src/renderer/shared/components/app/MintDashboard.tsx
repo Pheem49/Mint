@@ -312,6 +312,20 @@ function describeApproval(payload: any): string {
 export default function MintDashboard() {
   const isDesktopApp = isTauriRuntime()
   const [view, setViewState] = useState<DashboardView>(getInitialViewFromUrl)
+  useEffect(() => {
+    const onOpenUsage = () => {
+      setViewState('chat')
+      setToolsPanelOpen(true)
+      setToolSurfaces((current) =>
+        current.some((surface) => surface.id === 'usage')
+          ? current
+          : [...current, { id: 'usage', kind: 'usage', title: 'Usage Analytics' }],
+      )
+      setActiveSurfaceId('usage')
+    }
+    window.addEventListener('mint:open-usage-dashboard', onOpenUsage)
+    return () => window.removeEventListener('mint:open-usage-dashboard', onOpenUsage)
+  }, [])
   const [initialConversationId] = useState(activeConversationId)
   // Declared here (not further down with the rest of the workspace-related
   // state) so the URL-change effect below can read it.
@@ -328,6 +342,7 @@ export default function MintDashboard() {
       onError: reason => setError(errorMessage(reason)),
       onApproval: (payload, chatId) => notifyPendingApproval(payload, chatId),
       onReply: (response, chatId) => {
+        window.dispatchEvent(new CustomEvent('mint:usage-updated'))
         if (document.hidden || !document.hasFocus()) return sendNotification(response.text || 'Mint finished your request.', chatId)
       },
       onActivityPersisted: id => {
@@ -353,7 +368,7 @@ export default function MintDashboard() {
   const {
     conversationId, workspacePath, message, imageAttachments, videoAttachments, documentAttachment,
     queuedPrompts, queuePaused,
-    sending, sendingMessage, sendingImageCount, sendingVideoCount, streamedReply,
+    sending, sendingMessage, sendingImageCount, sendingImages, sendingVideoCount, streamedReply,
     streamedResponse, agentProgress, interactions, hasOlderInteractions,
     streamingConversationId, activeTurnId, agentActivitySnapshots, pendingApprovals,
     sessionAutoApproved, chatSessions,
@@ -438,7 +453,14 @@ export default function MintDashboard() {
       if (!opened && savedNavigationEpoch.current === epoch) {
         setError('This conversation no longer exists. Choose another conversation.')
         changeView('chat')
-        setMobileSidebarOpen(true)
+        if (typeof window !== 'undefined') {
+          if (window.location.pathname.startsWith('/chat/')) {
+            window.history.replaceState({}, '', '/')
+          }
+          if (window.innerWidth <= 900) {
+            setMobileSidebarOpen(true)
+          }
+        }
       }
     } catch (reason) { if (savedNavigationEpoch.current === epoch) setError(errorMessage(reason)) }
   }
@@ -564,10 +586,12 @@ export default function MintDashboard() {
   }, [toolSurfaces])
   const [activeSurfaceId, setActiveSurfaceId] = useState<string | null>(null)
   const [toolsPanelOpen, setToolsPanelOpen] = useState(false)
+  const sessionSourcesRefreshKey = `${interactions.length}:${interactions[interactions.length - 1]?.id ?? ''}`
   const sessionSources = useSessionSources(
     conversationId,
     streamingConversationId === conversationId ? agentProgress : [],
     shouldPollSessionSources(toolsPanelOpen, activeSurfaceId),
+    { alwaysLoad: true, refreshKey: sessionSourcesRefreshKey },
   )
   const [modsPanelTarget, setModsPanelTarget] = useState<HTMLDivElement | null>(null)
   const [backgroundPanelTarget, setBackgroundPanelTarget] = useState<HTMLDivElement | null>(null)
@@ -800,7 +824,7 @@ export default function MintDashboard() {
     })
   }
 
-  const openUtilitySurface = (kind: 'sources' | 'mods' | 'background' | 'live') => {
+  const openUtilitySurface = (kind: 'sources' | 'mods' | 'background' | 'live' | 'usage') => {
     setToolsPanelOpen(true)
     const title = kind === 'sources'
       ? 'Sources'
@@ -808,6 +832,8 @@ export default function MintDashboard() {
       ? 'Mods'
       : kind === 'live'
       ? 'Live conversation'
+      : kind === 'usage'
+      ? 'Usage Analytics'
       : 'Background tasks'
     setToolSurfaces(current => current.some(surface => surface.id === kind) ? current : [...current, { id: kind, kind, title }])
     setActiveSurfaceId(kind)
@@ -826,7 +852,7 @@ export default function MintDashboard() {
     setToolSurfaces((current) => {
       const source = current.find((surface) => surface.id === id)
       if (!source) return current
-      if (source.kind === 'sources' || source.kind === 'mods' || source.kind === 'background' || source.kind === 'live') return current
+      if (source.kind === 'sources' || source.kind === 'mods' || source.kind === 'background' || source.kind === 'live' || source.kind === 'usage') return current
       const duplicateId = `${source.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`
       const duplicate = { ...source, id: duplicateId, title: `${source.title} copy` } as ToolSurface
       setActiveSurfaceId(duplicateId)
@@ -1707,7 +1733,9 @@ export default function MintDashboard() {
     sending: sending && streamingConversationId === conversationId,
     sendingMessage: streamingConversationId === conversationId ? sendingMessage : '',
     sendingImageCount: streamingConversationId === conversationId ? sendingImageCount : 0,
+    sendingImages: streamingConversationId === conversationId ? sendingImages : [],
     sendingVideoCount: streamingConversationId === conversationId ? sendingVideoCount : 0,
+    sessionSources: sessionSources.sources,
     streamedReply: streamingConversationId === conversationId ? streamedReply : '',
     streamedResponse: streamingConversationId === conversationId ? streamedResponse : null,
     agentProgress: streamingConversationId === conversationId ? agentProgress : [],
@@ -1984,6 +2012,7 @@ export default function MintDashboard() {
               }} onOpenArtifact={openArtifactSurface} />}
               onOpenMods={() => openUtilitySurface('mods')}
               onOpenBackgroundTasks={() => openUtilitySurface('background')}
+              onOpenUsage={() => openUtilitySurface('usage')}
               onModsPanelTarget={setModsPanelTarget}
               onBackgroundPanelTarget={setBackgroundPanelTarget}
               onLivePanelTarget={setLivePanelTarget}

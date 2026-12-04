@@ -108,6 +108,7 @@ export interface MintPlatformApi {
   testBridgeConnection?: (channel: string) => Promise<{ ok: boolean; detail: string }>
   getProviderAuthStatus?: () => Promise<ProviderAuthStatus[]>
   getProviderUsage?: (forceRefresh?: boolean) => Promise<ProviderUsageReport>
+  getUsageAnalytics?: (days?: number, provider?: string) => Promise<UsageAnalyticsReport>
   startProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
   importProviderCliAuth?: (provider: string) => Promise<ProviderAuthStatus>
   disconnectProviderOAuth?: (provider: string) => Promise<boolean>
@@ -391,6 +392,27 @@ export const runtimePlatform = {
       ? platform.getProviderUsage(forceRefresh)
       : Promise.resolve({ providers: [], fetchedAt: 0 })
   },
+  getUsageAnalytics: (days = 30, provider?: string): Promise<UsageAnalyticsReport> => {
+    const platform = requireRendererPlatform()
+    return platform.getUsageAnalytics
+      ? platform.getUsageAnalytics(days, provider)
+      : Promise.resolve({
+          days,
+          totalCostUsd: 0,
+          totalSessions: 0,
+          totalTurns: 0,
+          totals: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            thinkingTokens: 0,
+            totalTokens: 0,
+            uncachedTokens: 0,
+          },
+          byProvider: [],
+          daily: [],
+        })
+  },
   startProviderOAuth: (provider: string): Promise<ProviderAuthStatus> => {
     const platform = requireRendererPlatform()
     if (!platform.startProviderOAuth) {
@@ -478,6 +500,49 @@ export interface ProviderQuotaCard {
 export interface ProviderUsageReport {
   providers: ProviderQuotaCard[]
   fetchedAt: number
+}
+
+export interface UsageTotals {
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  thinkingTokens: number
+  totalTokens: number
+  uncachedTokens: number
+}
+
+export interface ProviderUsageBreakdown {
+  provider: string
+  label: string
+  costUsd: number
+  costSharePct: number
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  turns: number
+}
+
+export interface DailyProviderSlice {
+  costUsd: number
+  totalTokens: number
+  turns: number
+}
+
+export interface DailyUsageBucket {
+  dateKey: string
+  totalCostUsd: number
+  totalTokens: number
+  byProvider: Record<string, DailyProviderSlice>
+}
+
+export interface UsageAnalyticsReport {
+  days: number
+  totalCostUsd: number
+  totalSessions: number
+  totalTurns: number
+  totals: UsageTotals
+  byProvider: ProviderUsageBreakdown[]
+  daily: DailyUsageBucket[]
 }
 
 /** Install the Desktop or Web adapter before rendering the application. */

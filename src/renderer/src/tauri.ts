@@ -313,6 +313,37 @@ export async function getProviderUsage(
   })
 }
 
+export async function getUsageAnalytics(
+  days = 30,
+  provider?: string,
+): Promise<import('../shared/platform').UsageAnalyticsReport> {
+  if (!isTauriRuntime()) {
+    const API_BASE = getLocalApiBase()
+    try {
+      const params = new URLSearchParams({ days: String(days) })
+      if (provider && provider !== 'all') params.set('provider', provider)
+      const res = await authFetch(`${API_BASE}/provider-auth/analytics?${params.toString()}`)
+      if (res.ok) return await res.json()
+    } catch {
+      // fall through
+    }
+    return {
+      days,
+      totalCostUsd: 0,
+      totalSessions: 0,
+      totalTurns: 0,
+      totals: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, thinkingTokens: 0, totalTokens: 0, uncachedTokens: 0 },
+      byProvider: [],
+      daily: [],
+    }
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<import('../shared/platform').UsageAnalyticsReport>('get_usage_analytics', {
+    days,
+    provider: provider && provider !== 'all' ? provider : null,
+  })
+}
+
 export async function startProviderOAuth(provider: string): Promise<import('../shared/platform').ProviderAuthStatus> {
   if (!isTauriRuntime()) {
     const API_BASE = getLocalApiBase()
@@ -2410,6 +2441,7 @@ const _apiCheck: MintPlatformApi = {
   testBridgeConnection,
   getProviderAuthStatus,
   getProviderUsage,
+  getUsageAnalytics,
   startProviderOAuth,
   importProviderCliAuth,
   disconnectProviderOAuth,
