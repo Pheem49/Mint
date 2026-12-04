@@ -39,3 +39,52 @@ export function fallbackNotice(
   return `${providerLabel(response.fallbackProvider)} unavailable${reasonText}, fell back to ${providerLabel(response.provider)}.`
 }
 
+export interface ProviderAuthBadgeInfo {
+  method: 'api_key' | 'oauth' | 'cli'
+  shortLabel: string
+  fullLabel: string
+}
+
+/**
+ * Returns the active authentication mode badge for providers that support
+ * API Key / OAuth Subscription / CLI Bridge authentication.
+ */
+export function providerAuthBadge(
+  provider: string,
+  config?: {
+    geminiAuthMethod?: string
+    openaiAuthMethod?: string
+    anthropicAuthMethod?: string
+  } | null,
+): ProviderAuthBadgeInfo | null {
+  const p = (provider || '').trim().toLowerCase()
+  if (p === 'gemini') {
+    const mode = (config?.geminiAuthMethod || 'api_key').toLowerCase()
+    if (mode === 'cli') {
+      return { method: 'cli', shortLabel: 'agy / CLI', fullLabel: 'agy / Gemini CLI' }
+    }
+    if (mode === 'oauth') {
+      return { method: 'oauth', shortLabel: 'Google OAuth', fullLabel: 'Google Account (OAuth)' }
+    }
+    return { method: 'api_key', shortLabel: 'API Key', fullLabel: 'API Key' }
+  }
+  if (p === 'openai') {
+    const mode = (config?.openaiAuthMethod || 'api_key').toLowerCase()
+    if (mode === 'cli') {
+      return { method: 'cli', shortLabel: 'Codex CLI', fullLabel: 'Codex CLI' }
+    }
+    if (mode === 'oauth') {
+      return { method: 'oauth', shortLabel: 'ChatGPT OAuth', fullLabel: 'ChatGPT Subscription (OAuth)' }
+    }
+    return { method: 'api_key', shortLabel: 'API Key', fullLabel: 'API Key' }
+  }
+  if (p === 'anthropic') {
+    const mode = (config?.anthropicAuthMethod || 'api_key').toLowerCase()
+    if (mode === 'cli') {
+      return { method: 'cli', shortLabel: 'Claude CLI', fullLabel: 'Claude Code CLI' }
+    }
+    return { method: 'api_key', shortLabel: 'API Key', fullLabel: 'API Key' }
+  }
+  return null
+}
+

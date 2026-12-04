@@ -251,9 +251,9 @@ export default function SettingsWindow() {
   const [customOllama, setCustomOllama] = useState('')
   const [dynamicOllamaModels, setDynamicOllamaModels] = useState<string[]>(OLLAMA_MODELS)
 
-  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey)
-  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey)
-  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey)
+  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod)
+  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod)
+  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod)
   const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey)
   const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey)
   const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl)

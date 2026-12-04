@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { Gauge, ChevronRight } from 'lucide-react'
 import { useProviderModels } from '@/hooks/useProviderModels'
 import { catalogPlatform } from '../../platform'
+import { UsagePanel } from './UsagePanel'
+import { providerAuthBadge } from '../../utils/providers'
 import { HF_MODELS, getModelMetadata, hasNativeThinkingSupport, isFreeModel, OPENROUTER_POPULAR_MODELS } from '../../constants/models'
 import type { CustomProviderConfig } from '../../types'
 import anthropicLogo from '@lobehub/icons-static-svg/icons/anthropic.svg?url'
@@ -196,6 +199,7 @@ export default function ModelSelectorPopover({
   const [search, setSearch] = useState('')
   const [highlightedIndex, setHighlightedIndex] = useState(0)
   const [expandOtherModels, setExpandOtherModels] = useState(false)
+  const [showUsagePane, setShowUsagePane] = useState(false)
 
   // Local state tracking model thinking overrides for responsive updates
   const [modelThinkingOverrides, setModelThinkingOverrides] = useState<
@@ -215,9 +219,9 @@ export default function ModelSelectorPopover({
   const listRef = useRef<HTMLDivElement>(null)
 
   // Dynamic models from hook
-  const { models: dynamicGemini } = useProviderModels('gemini', settingsConfig?.apiKey || '')
-  const { models: dynamicClaude } = useProviderModels('anthropic', settingsConfig?.anthropicApiKey || '')
-  const { models: dynamicOpenAI } = useProviderModels('openai', settingsConfig?.openaiApiKey || '')
+  const { models: dynamicGemini } = useProviderModels('gemini', settingsConfig?.apiKey || '', undefined, settingsConfig?.geminiAuthMethod)
+  const { models: dynamicClaude } = useProviderModels('anthropic', settingsConfig?.anthropicApiKey || '', undefined, settingsConfig?.anthropicAuthMethod)
+  const { models: dynamicOpenAI } = useProviderModels('openai', settingsConfig?.openaiApiKey || '', undefined, settingsConfig?.openaiAuthMethod)
   const { models: dynamicOpenRouter } = useProviderModels('openrouter', settingsConfig?.openrouterApiKey || '')
   const { models: dynamicDeepSeek } = useProviderModels('deepseek', settingsConfig?.deepseekApiKey || '')
   const { models: dynamicLocal } = useProviderModels('local_openai', '', settingsConfig?.localApiBaseUrl || '')
@@ -284,13 +288,16 @@ export default function ModelSelectorPopover({
     }
 
     if (availableProviders.includes('gemini')) {
-      addGroup('gemini', 'gemini', 'Google Gemini', dynamicGemini)
+      const badge = providerAuthBadge('gemini', settingsConfig)
+      addGroup('gemini', 'gemini', badge ? `Google Gemini · ${badge.fullLabel}` : 'Google Gemini', dynamicGemini)
     }
     if (availableProviders.includes('anthropic')) {
-      addGroup('anthropic', 'anthropic', 'Anthropic Claude', dynamicClaude)
+      const badge = providerAuthBadge('anthropic', settingsConfig)
+      addGroup('anthropic', 'anthropic', badge ? `Anthropic Claude · ${badge.fullLabel}` : 'Anthropic Claude', dynamicClaude)
     }
     if (availableProviders.includes('openai')) {
-      addGroup('openai', 'openai', 'OpenAI', dynamicOpenAI)
+      const badge = providerAuthBadge('openai', settingsConfig)
+      addGroup('openai', 'openai', badge ? `OpenAI · ${badge.fullLabel}` : 'OpenAI', dynamicOpenAI)
     }
     if (availableProviders.includes('deepseek')) {
       addGroup('deepseek', 'deepseek', 'DeepSeek', dynamicDeepSeek)
@@ -593,6 +600,8 @@ export default function ModelSelectorPopover({
 
   let itemCounter = 0
 
+  const activeAuthBadge = providerAuthBadge(activeProvider, settingsConfig)
+
   return (
     <div className="model-selector-container">
       {/* ─── Trigger Button in Chat Bar ─── */}
@@ -602,7 +611,7 @@ export default function ModelSelectorPopover({
         className={`model-selector-trigger ${isOpen ? 'active' : ''}`}
         onClick={() => setIsOpen(!isOpen)}
         disabled={disabled}
-        title={`Model: ${activeModel || 'None'} (${activeProvider})`}
+        title={`Model: ${activeModel || 'None'} (${activeProvider}${activeAuthBadge ? ` · ${activeAuthBadge.fullLabel}` : ''})`}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
       >
@@ -612,6 +621,33 @@ export default function ModelSelectorPopover({
             : <ProviderIcon provider={activeProvider} />}
         </span>
         <span className="model-selector-trigger-name">{activeModelDisplay}</span>
+        {activeAuthBadge && (
+          <span
+            title={`Authentication: ${activeAuthBadge.fullLabel}`}
+            style={{
+              fontSize: '10.5px',
+              fontWeight: 600,
+              padding: '1px 6px',
+              borderRadius: '999px',
+              border:
+                activeAuthBadge.method === 'api_key'
+                  ? '1px solid rgba(148, 163, 184, 0.35)'
+                  : '1px solid rgba(16, 185, 129, 0.45)',
+              background:
+                activeAuthBadge.method === 'api_key'
+                  ? 'rgba(148, 163, 184, 0.12)'
+                  : 'rgba(16, 185, 129, 0.14)',
+              color:
+                activeAuthBadge.method === 'api_key'
+                  ? 'inherit'
+                  : '#34d399',
+              lineHeight: 1.4,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {activeAuthBadge.shortLabel}
+          </span>
+        )}
         {activeThinking.enabled && (
           <span className="model-selector-trigger-effort">
             {formatEffortDisplay(activeThinking.effort)}
@@ -737,6 +773,7 @@ export default function ModelSelectorPopover({
                                     triggerRef.current?.focus()
                                   }}
                                   onMouseEnter={() => {
+                                    setShowUsagePane(false)
                                     setHighlightedIndex(currentIndex)
                                     setInspectedItem({ providerId: group.providerId, model: m })
                                   }}
@@ -805,11 +842,52 @@ export default function ModelSelectorPopover({
                 })
               )}
             </div>
+            <div
+              style={{
+                borderTop: '1px solid rgba(148, 163, 184, 0.16)',
+                padding: '6px 8px',
+                flexShrink: 0,
+              }}
+            >
+              <button
+                type="button"
+                onMouseEnter={() => setShowUsagePane(true)}
+                onClick={() => {
+                  setShowUsagePane((prev) => !prev)
+                  setMobilePane('options')
+                }}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  border: showUsagePane
+                    ? '1px solid rgba(16, 185, 129, 0.45)'
+                    : '1px solid transparent',
+                  background: showUsagePane ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+                  color: 'inherit',
+                  fontSize: '12.5px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <Gauge size={14} />
+                  <span>View Usage</span>
+                </span>
+                <ChevronRight size={14} style={{ opacity: 0.7 }} />
+              </button>
+            </div>
           </div>
 
-          {/* ─── Right Column: Model Detail & Thinking Controls ─── */}
+          {/* ─── Right Column: Model Detail & Thinking Controls (or Usage Panel) ─── */}
           <div className="model-spotlight-right-pane">
-            {currentInspected && inspectedMeta ? (
+            {showUsagePane ? (
+              <UsagePanel />
+            ) : currentInspected && inspectedMeta ? (
               <div className="model-detail-container">
                 {/* Header: Icon + Name */}
                 <div className="model-detail-header">

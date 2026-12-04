@@ -18,6 +18,7 @@ export function useProviderModels(
   provider: string,
   apiKey: string,
   baseUrl?: string,
+  authMethod?: string,
 ): UseProviderModelsResult {
   const [models, setModels] = useState<string[]>(getPresets(provider))
   const [loading, setLoading] = useState(false)
@@ -30,14 +31,14 @@ export function useProviderModels(
     const id = ++reqId.current
     setLoading(true)
 
-    fetchProviderModels(provider, apiKey, baseUrl)
+    fetchProviderModels(provider, apiKey, baseUrl, authMethod)
       .then((available) => {
         if (id !== reqId.current) return
         setModels(available)
       })
       .catch(() => { /* fallback: presets already set */ })
       .finally(() => { if (id === reqId.current) setLoading(false) })
-  }, [provider, apiKey, baseUrl])
+  }, [provider, apiKey, baseUrl, authMethod])
 
   return { models, loading }
 }

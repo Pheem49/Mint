@@ -106,6 +106,12 @@ export interface MintPlatformApi {
   getRuntimeStatus(): Promise<RuntimeStatus>
   discoverEnvironment?: () => Promise<EnvironmentDiscovery>
   testBridgeConnection?: (channel: string) => Promise<{ ok: boolean; detail: string }>
+  getProviderAuthStatus?: () => Promise<ProviderAuthStatus[]>
+  getProviderUsage?: (forceRefresh?: boolean) => Promise<ProviderUsageReport>
+  startProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
+  importProviderCliAuth?: (provider: string) => Promise<ProviderAuthStatus>
+  disconnectProviderOAuth?: (provider: string) => Promise<boolean>
+  testProviderConnection?: (provider: string, authMethod?: string) => Promise<ProviderConnectionTestResult>
   detectSystemTools(): Promise<DetectedTools>
   sendChatMessage(
     message: string,
@@ -373,9 +379,105 @@ export const runtimePlatform = {
       ? platform.testBridgeConnection(channel)
       : Promise.resolve({ ok: false, detail: 'Not supported in this environment' })
   },
+  getProviderAuthStatus: (): Promise<ProviderAuthStatus[]> => {
+    const platform = requireRendererPlatform()
+    return platform.getProviderAuthStatus
+      ? platform.getProviderAuthStatus()
+      : Promise.resolve([])
+  },
+  getProviderUsage: (forceRefresh = false): Promise<ProviderUsageReport> => {
+    const platform = requireRendererPlatform()
+    return platform.getProviderUsage
+      ? platform.getProviderUsage(forceRefresh)
+      : Promise.resolve({ providers: [], fetchedAt: 0 })
+  },
+  startProviderOAuth: (provider: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.startProviderOAuth) {
+      return Promise.reject(new Error('Provider OAuth is not supported in this environment'))
+    }
+    return platform.startProviderOAuth(provider)
+  },
+  importProviderCliAuth: (provider: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.importProviderCliAuth) {
+      return Promise.reject(new Error('CLI credential import is not supported in this environment'))
+    }
+    return platform.importProviderCliAuth(provider)
+  },
+  disconnectProviderOAuth: (provider: string): Promise<boolean> => {
+    const platform = requireRendererPlatform()
+    return platform.disconnectProviderOAuth
+      ? platform.disconnectProviderOAuth(provider)
+      : Promise.resolve(false)
+  },
+  testProviderConnection: (provider: string, authMethod?: string): Promise<ProviderConnectionTestResult> => {
+    const platform = requireRendererPlatform()
+    return platform.testProviderConnection
+      ? platform.testProviderConnection(provider, authMethod)
+      : Promise.resolve({ ok: false, provider, authMethod: authMethod || 'api_key', detail: 'Not supported' })
+  },
   selectWorkspaceDirectory: operation('selectWorkspaceDirectory'), selectLinkedFolderPath: operation('selectLinkedFolderPath'),
   isTauriRuntime: operation('isTauriRuntime'), readWorkspaceFile: operation('readWorkspaceFile'), readWorkspaceImage: operation('readWorkspaceImage'), readWorkspaceMedia: operation('readWorkspaceMedia'),
   openExternal: operation('openExternal'),
+}
+
+export interface DetectedCliInfo {
+  binary: string
+  installed: boolean
+  path?: string | null
+  version?: string | null
+}
+
+export interface ProviderAuthStatus {
+  provider: string
+  authMethod: string
+  supportedMethods: string[]
+  oauthConnected: boolean
+  accountLabel?: string | null
+  source?: string | null
+  expiresAt?: number | null
+  cliCredentialsDetected: boolean
+  cli: DetectedCliInfo
+  ready: boolean
+  summary: string
+}
+
+export interface ProviderConnectionTestResult {
+  ok: boolean
+  provider: string
+  authMethod: string
+  detail: string
+}
+
+export interface UsageBucket {
+  id: string
+  name: string
+  window: string
+  remainingFraction: number
+  resetTime?: string | null
+  resetInLabel?: string | null
+  detail?: string | null
+}
+
+export interface UsageGroup {
+  name: string
+  description?: string | null
+  buckets: UsageBucket[]
+}
+
+export interface ProviderQuotaCard {
+  provider: string
+  label: string
+  authMethod: string
+  source: string
+  groups: UsageGroup[]
+  error?: string | null
+}
+
+export interface ProviderUsageReport {
+  providers: ProviderQuotaCard[]
+  fetchedAt: number
 }
 
 /** Install the Desktop or Web adapter before rendering the application. */

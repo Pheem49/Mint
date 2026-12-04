@@ -21,8 +21,10 @@ import type {
   CustomProviderHeader,
 } from '../../types'
 import { setActiveModel } from '../../utils/modelManager'
-import { providerLabel as aiProviderLabel } from '../../utils/providers'
+import { providerLabel as aiProviderLabel, providerAuthBadge } from '../../utils/providers'
 import ApiKeyInput from './ApiKeyInput'
+import { ProviderAuthSelector, type AuthMethodValue } from './ProviderAuthSelector'
+import { runtimePlatform, type ProviderAuthStatus } from '../../platform'
 import SearchableModelCombobox from './SearchableModelCombobox'
 import CustomProviderLogoPicker from './CustomProviderLogoPicker'
 import AvatarCropModal from './AvatarCropModal'
@@ -238,10 +240,37 @@ export default function GeneralTab({
     })
   }
 
+  const [providerAuthStatuses, setProviderAuthStatuses] = React.useState<Record<string, ProviderAuthStatus>>({})
+
+  const refreshProviderAuthStatuses = React.useCallback(async () => {
+    try {
+      const list = await runtimePlatform.getProviderAuthStatus()
+      const map: Record<string, ProviderAuthStatus> = {}
+      for (const item of list) {
+        map[item.provider] = item
+      }
+      setProviderAuthStatuses(map)
+    } catch {
+      // ignore if unavailable
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void refreshProviderAuthStatuses()
+  }, [refreshProviderAuthStatuses])
+
   const isProviderConfigured = (providerId: string): boolean => {
-    if (providerId === 'gemini') return Boolean(config.apiKey?.trim())
+    if (providerId === 'gemini') {
+      const mode = config.geminiAuthMethod || 'api_key'
+      if (mode !== 'api_key') return Boolean(providerAuthStatuses.gemini?.ready)
+      return Boolean(config.apiKey?.trim())
+    }
     if (providerId === 'anthropic') return Boolean(config.anthropicApiKey?.trim())
-    if (providerId === 'openai') return Boolean(config.openaiApiKey?.trim())
+    if (providerId === 'openai') {
+      const mode = config.openaiAuthMethod || 'api_key'
+      if (mode !== 'api_key') return Boolean(providerAuthStatuses.openai?.ready)
+      return Boolean(config.openaiApiKey?.trim())
+    }
     if (providerId === 'openrouter') return Boolean(config.openrouterApiKey?.trim())
     if (providerId === 'deepseek') return Boolean(config.deepseekApiKey?.trim())
     if (providerId === 'ollama') return dynamicOllamaModels.length > 0 || Boolean(config.ollamaModel?.trim())
@@ -750,6 +779,25 @@ export default function GeneralTab({
                 <div className="provider-card-title">
                   <SettingsProviderLogo provider="gemini" />
                   Google Gemini (Cloud)
+                  {(() => {
+                    const b = providerAuthBadge('gemini', config)
+                    return b ? (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
                 </div>
                 <div className="provider-card-actions">
                   {config.aiProvider === 'gemini' ? (
@@ -785,14 +833,22 @@ export default function GeneralTab({
                     />
                   </div>
                 )}
-                <div className="setting-row">
-                  <label>Gemini API Key</label>
-                  <ApiKeyInput
-                    value={config.apiKey}
-                    onChange={(value) => updateField('apiKey', value)}
-                    placeholder="Enter Gemini API Key..."
-                  />
-                </div>
+                <ProviderAuthSelector
+                  provider="gemini"
+                  authMethod={(config.geminiAuthMethod || 'api_key') as AuthMethodValue}
+                  status={providerAuthStatuses.gemini}
+                  onChangeAuthMethod={(method) => updateField('geminiAuthMethod', method)}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                >
+                  <div className="setting-row">
+                    <label>Gemini API Key</label>
+                    <ApiKeyInput
+                      value={config.apiKey}
+                      onChange={(value) => updateField('apiKey', value)}
+                      placeholder="Enter Gemini API Key..."
+                    />
+                  </div>
+                </ProviderAuthSelector>
               </div>
             </div>
 
@@ -854,6 +910,25 @@ export default function GeneralTab({
                 <div className="provider-card-title">
                   <SettingsProviderLogo provider="openai" />
                   OpenAI
+                  {(() => {
+                    const b = providerAuthBadge('openai', config)
+                    return b ? (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
                 </div>
                 <div className="provider-card-actions">
                   {config.aiProvider === 'openai' ? (
@@ -889,14 +964,22 @@ export default function GeneralTab({
                     />
                   </div>
                 )}
-                <div className="setting-row">
-                  <label>OpenAI API Key</label>
-                  <ApiKeyInput
-                    value={config.openaiApiKey}
-                    onChange={(value) => updateField('openaiApiKey', value)}
-                    placeholder="Enter OpenAI API Key..."
-                  />
-                </div>
+                <ProviderAuthSelector
+                  provider="openai"
+                  authMethod={(config.openaiAuthMethod || 'api_key') as AuthMethodValue}
+                  status={providerAuthStatuses.openai}
+                  onChangeAuthMethod={(method) => updateField('openaiAuthMethod', method)}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                >
+                  <div className="setting-row">
+                    <label>OpenAI API Key</label>
+                    <ApiKeyInput
+                      value={config.openaiApiKey}
+                      onChange={(value) => updateField('openaiApiKey', value)}
+                      placeholder="Enter OpenAI API Key..."
+                    />
+                  </div>
+                </ProviderAuthSelector>
               </div>
             </div>
 
