@@ -311,6 +311,215 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
             return;
         }
 
+        ("POST", "/api/provider-auth/oauth/begin") => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct BeginReq {
+                provider: String,
+                #[serde(default)]
+                open_browser: Option<bool>,
+            }
+            let Ok(req) = serde_json::from_str::<BeginReq>(body) else {
+                send_json_response(
+                    socket,
+                    "400 Bad Request",
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                )
+                .await;
+                return;
+            };
+            let config = tokio::task::spawn_blocking(crate::load_config)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            match crate::provider_auth::begin_provider_oauth_session(
+                &config,
+                &req.provider,
+                req.open_browser.unwrap_or(false),
+            )
+            .await
+            {
+                Ok(session) => {
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "ok": true, "session": session }).to_string(),
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    send_json_response(
+                        socket,
+                        "400 Bad Request",
+                        &serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+
+        ("GET", "/api/provider-auth/oauth/poll") => {
+            let session_id = query_param(query, "sessionId").unwrap_or_default();
+            if session_id.trim().is_empty() {
+                send_json_response(
+                    socket,
+                    "400 Bad Request",
+                    &serde_json::json!({ "state": "not_found" }).to_string(),
+                )
+                .await;
+                return;
+            }
+            match crate::provider_auth::poll_provider_oauth_session(&session_id).await {
+                crate::provider_auth::OAuthSessionPollResult::Pending { expires_at } => {
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "state": "pending", "expiresAt": expires_at })
+                            .to_string(),
+                    )
+                    .await;
+                }
+                crate::provider_auth::OAuthSessionPollResult::Completed { record } => {
+                    let provider = record.provider.clone();
+                    let status = tokio::task::spawn_blocking(move || {
+                        let mut config = crate::load_config().unwrap_or_default();
+                        if provider == "openai" {
+                            config.openai_auth_method = "oauth".into();
+                        } else if provider == "gemini" {
+                            config.gemini_auth_method = "oauth".into();
+                        }
+                        let _ = crate::save_config(&config);
+                        crate::provider_auth::provider_auth_status(&config, &provider)
+                    })
+                    .await
+                    .ok();
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "state": "completed", "status": status }).to_string(),
+                    )
+                    .await;
+                }
+                crate::provider_auth::OAuthSessionPollResult::Failed { error } => {
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "state": "failed", "error": error }).to_string(),
+                    )
+                    .await;
+                }
+                crate::provider_auth::OAuthSessionPollResult::NotFound => {
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "state": "not_found" }).to_string(),
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+
+        ("POST", "/api/provider-auth/oauth/complete") => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct CompleteReq {
+                session_id: String,
+                callback_input: String,
+            }
+            let Ok(req) = serde_json::from_str::<CompleteReq>(body) else {
+                send_json_response(
+                    socket,
+                    "400 Bad Request",
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                )
+                .await;
+                return;
+            };
+            match crate::provider_auth::complete_provider_oauth_manual(
+                &req.session_id,
+                &req.callback_input,
+            )
+            .await
+            {
+                Ok(record) => {
+                    let provider = record.provider.clone();
+                    let status = tokio::task::spawn_blocking(move || {
+                        let mut config = crate::load_config().unwrap_or_default();
+                        if provider == "openai" {
+                            config.openai_auth_method = "oauth".into();
+                        } else if provider == "gemini" {
+                            config.gemini_auth_method = "oauth".into();
+                        }
+                        let _ = crate::save_config(&config);
+                        crate::provider_auth::provider_auth_status(&config, &provider)
+                    })
+                    .await
+                    .ok();
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "ok": true, "status": status }).to_string(),
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    send_json_response(
+                        socket,
+                        "400 Bad Request",
+                        &serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+
+        ("POST", "/api/provider-auth/refresh") => {
+            #[derive(Deserialize)]
+            struct ProviderReq {
+                provider: String,
+            }
+            let Ok(req) = serde_json::from_str::<ProviderReq>(body) else {
+                send_json_response(
+                    socket,
+                    "400 Bad Request",
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                )
+                .await;
+                return;
+            };
+            let client = crate::HTTP_CLIENT.clone();
+            match crate::provider_auth::refresh_provider_oauth_now(&client, &req.provider).await {
+                Ok(_rec) => {
+                    let prov = req.provider.clone();
+                    let status = tokio::task::spawn_blocking(move || {
+                        let config = crate::load_config().unwrap_or_default();
+                        crate::provider_auth::provider_auth_status(&config, &prov)
+                    })
+                    .await
+                    .ok();
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "ok": true, "status": status }).to_string(),
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    send_json_response(
+                        socket,
+                        "400 Bad Request",
+                        &serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+
         ("POST", "/api/provider-auth/import") => {
             #[derive(Deserialize)]
             struct ProviderReq {
@@ -383,20 +592,41 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 .await;
                 return;
             };
+            let client = crate::HTTP_CLIENT.clone();
+            let revoke_res =
+                crate::provider_auth::disconnect_and_revoke_provider_oauth(&client, &req.provider)
+                    .await;
+            let prov = req.provider.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let _ = crate::provider_auth::disconnect_provider_oauth(&req.provider);
                 if let Ok(mut config) = crate::load_config() {
-                    if req.provider == "openai" && config.openai_auth_method == "oauth" {
+                    if prov == "openai" && config.openai_auth_method == "oauth" {
                         config.openai_auth_method = "api_key".into();
                         let _ = crate::save_config(&config);
-                    } else if req.provider == "gemini" && config.gemini_auth_method == "oauth" {
+                    } else if prov == "gemini" && config.gemini_auth_method == "oauth" {
                         config.gemini_auth_method = "api_key".into();
                         let _ = crate::save_config(&config);
                     }
                 }
             })
             .await;
-            send_json_response(socket, "200 OK", "{\"ok\":true}").await;
+            match revoke_res {
+                Ok(result) => {
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "ok": true, "result": result }).to_string(),
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    send_json_response(
+                        socket,
+                        "500 Internal Server Error",
+                        &serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+                    )
+                    .await;
+                }
+            }
             return;
         }
 

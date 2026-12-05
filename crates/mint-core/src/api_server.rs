@@ -1075,6 +1075,10 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 | ("GET", "/api/provider-auth/usage")
                 | ("GET", "/api/provider-auth/analytics")
                 | ("POST", "/api/provider-auth/oauth/start")
+                | ("POST", "/api/provider-auth/oauth/begin")
+                | ("GET", "/api/provider-auth/oauth/poll")
+                | ("POST", "/api/provider-auth/oauth/complete")
+                | ("POST", "/api/provider-auth/refresh")
                 | ("POST", "/api/provider-auth/import")
                 | ("POST", "/api/provider-auth/disconnect")
                 | ("POST", "/api/provider-auth/test") => {

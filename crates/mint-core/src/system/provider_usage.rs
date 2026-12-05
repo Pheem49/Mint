@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::MintConfig;
 use crate::provider_auth::{
     auth_method_for_provider, find_binary_on_path_pub, load_stored_token,
-    read_codex_cli_credentials, resolve_oauth_token,
+    read_codex_cli_credentials, send_with_oauth_retry,
 };
 
 const OPENAI_WHAM_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
@@ -265,8 +265,19 @@ pub(crate) fn parse_agy_usage_json(
 
 async fn fetch_openai_wham_usage_card(auth_method: &str, now: DateTime<Utc>) -> ProviderQuotaCard {
     let client = crate::HTTP_CLIENT.clone();
-    let record = match resolve_oauth_token(&client, "openai").await {
-        Ok(r) => r,
+    let (resp, record) = match send_with_oauth_retry(&client, "openai", |rec| {
+        let mut req = client
+            .get(OPENAI_WHAM_USAGE_URL)
+            .bearer_auth(&rec.access_token)
+            .header("originator", "mint_agent");
+        if let Some(acct) = rec.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            req = req.header("chatgpt-account-id", acct);
+        }
+        req
+    })
+    .await
+    {
+        Ok(res) => res,
         Err(e) => {
             return ProviderQuotaCard {
                 provider: "openai".into(),
@@ -275,28 +286,6 @@ async fn fetch_openai_wham_usage_card(auth_method: &str, now: DateTime<Utc>) -> 
                 source: "openai_oauth".into(),
                 groups: Vec::new(),
                 error: Some(e.to_string()),
-            };
-        }
-    };
-
-    let mut req = client
-        .get(OPENAI_WHAM_USAGE_URL)
-        .bearer_auth(&record.access_token)
-        .header("originator", "mint_agent");
-    if let Some(acct) = record.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        req = req.header("chatgpt-account-id", acct);
-    }
-
-    let resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            return ProviderQuotaCard {
-                provider: "openai".into(),
-                label: "ChatGPT / Codex".into(),
-                auth_method: auth_method.to_string(),
-                source: record.source,
-                groups: Vec::new(),
-                error: Some(format!("Failed to query ChatGPT usage: {e}")),
             };
         }
     };

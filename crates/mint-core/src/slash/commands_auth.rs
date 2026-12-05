@@ -3,8 +3,9 @@
 
 use crate::MintConfig;
 use crate::provider_auth::{
-    ProviderAuthMethod, disconnect_provider_oauth, import_cli_credentials,
-    list_provider_auth_statuses, start_provider_oauth, test_provider_connection,
+    ProviderAuthMethod, begin_provider_oauth_session, complete_provider_oauth_manual,
+    disconnect_and_revoke_provider_oauth, import_cli_credentials, list_provider_auth_statuses,
+    refresh_provider_oauth_now, start_provider_oauth, test_provider_connection,
 };
 use crate::provider_usage::{
     fetch_provider_usage, format_analytics_markdown, format_usage_markdown, get_usage_analytics,
@@ -46,7 +47,11 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
     let mut parts = trimmed.split_whitespace();
     let sub = parts.next().unwrap_or("").to_ascii_lowercase();
     let provider = parts.next().map(|s| s.to_ascii_lowercase());
-    let arg3 = parts.next().map(|s| s.to_ascii_lowercase());
+    let rest_after_arg2: String = parts.collect::<Vec<_>>().join(" ");
+    let arg3 = rest_after_arg2
+        .split_whitespace()
+        .next()
+        .map(|s| s.to_ascii_lowercase());
 
     match sub.as_str() {
         "login" => {
@@ -66,6 +71,32 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                     ],
                 };
             };
+            let manual_flag = rest_after_arg2
+                .split_whitespace()
+                .any(|f| f.eq_ignore_ascii_case("--manual") || f.eq_ignore_ascii_case("--no-browser"));
+            let is_ssh = std::env::var_os("SSH_CONNECTION").is_some()
+                || std::env::var_os("SSH_TTY").is_some();
+
+            if manual_flag || is_ssh {
+                match begin_provider_oauth_session(config, &p, false).await {
+                    Ok(session) => {
+                        return message(format!(
+                            "### Manual / Remote OAuth Sign-in (`{p}`)\n\n\
+                             1. Open this URL in any browser:\n\
+                                `{}`\n\
+                             2. After signing in, copy the full redirected callback URL (or `code` value) and run:\n\
+                                `/auth complete {} \"<pasted_callback_url_or_code>\"`\n\n\
+                             _Session ID: `{}` · Loopback listener active: `{}`_",
+                            session.authorize_url,
+                            session.session_id,
+                            session.session_id,
+                            session.loopback_active
+                        ));
+                    }
+                    Err(e) => return error(format!("Failed to start manual OAuth for `{p}`: {e}")),
+                }
+            }
+
             match start_provider_oauth(config, &p).await {
                 Ok(rec) => {
                     set_provider_auth_method(config, &p, ProviderAuthMethod::OAuth);
@@ -83,6 +114,53 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                     }
                 }
                 Err(e) => error(format!("OAuth sign-in failed for `{p}`: {e}")),
+            }
+        }
+        "complete" => {
+            let Some(session_id) = provider else {
+                return error("Usage: `/auth complete <session_id> <callback_url_or_code>`");
+            };
+            if rest_after_arg2.trim().is_empty() {
+                return error("Usage: `/auth complete <session_id> <callback_url_or_code>`");
+            }
+            match complete_provider_oauth_manual(&session_id, &rest_after_arg2).await {
+                Ok(rec) => {
+                    set_provider_auth_method(config, &rec.provider, ProviderAuthMethod::OAuth);
+                    let who = rec
+                        .email
+                        .as_deref()
+                        .or(rec.account_id.as_deref())
+                        .unwrap_or("active session");
+                    SlashResponse::Applied {
+                        markdown: format!(
+                            "Completed OAuth sign-in for **{}** (`{who}`, via `{}`). Auth method set to `oauth`.",
+                            rec.provider, rec.source
+                        ),
+                        effects: vec![SlashEffect::ConfigChanged],
+                    }
+                }
+                Err(e) => error(format!("Failed to complete OAuth session: {e}")),
+            }
+        }
+        "refresh" => {
+            let target = provider.unwrap_or_else(|| config.ai_provider.clone());
+            let client = crate::HTTP_CLIENT.clone();
+            match refresh_provider_oauth_now(&client, &target).await {
+                Ok(rec) => {
+                    let who = rec
+                        .email
+                        .as_deref()
+                        .or(rec.account_id.as_deref())
+                        .unwrap_or("active session");
+                    let exp_note = rec
+                        .expires_at
+                        .map(|e| format!(" · {}", format_expiry_badge(e)))
+                        .unwrap_or_default();
+                    message(format!(
+                        "✅ Refreshed OAuth token for **{target}** (`{who}`{exp_note})."
+                    ))
+                }
+                Err(e) => error(format!("Failed to refresh OAuth token for `{target}`: {e}")),
             }
         }
         "import" => {
@@ -164,8 +242,9 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
             let Some(p) = provider else {
                 return error("Usage: `/auth logout <openai|gemini>`");
             };
-            match disconnect_provider_oauth(&p) {
-                Ok(removed) => {
+            let client = crate::HTTP_CLIENT.clone();
+            match disconnect_and_revoke_provider_oauth(&client, &p).await {
+                Ok(res) => {
                     let mut effects = Vec::new();
                     if p == "openai" && config.openai_auth_method == "oauth" {
                         config.openai_auth_method = "api_key".into();
@@ -174,16 +253,11 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                         config.gemini_auth_method = "api_key".into();
                         effects.push(SlashEffect::ConfigChanged);
                     }
-                    let msg = if removed {
-                        format!("Disconnected stored OAuth session for **{p}**.")
-                    } else {
-                        format!("No Mint-stored OAuth session found for **{p}**.")
-                    };
                     if effects.is_empty() {
-                        message(msg)
+                        message(res.detail)
                     } else {
                         SlashResponse::Applied {
-                            markdown: msg,
+                            markdown: res.detail,
                             effects,
                         }
                     }
@@ -201,7 +275,7 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
             ))
         }
         _ => error(
-            "Usage: `/auth [status | login <openai|gemini> | import <openai|gemini> | mode <provider> <api_key|oauth|cli> | logout <provider> | test [provider]]`",
+            "Usage: `/auth [status | login <openai|gemini> [--no-browser] | complete <session_id> <url_or_code> | refresh <provider> | import <openai|gemini> | mode <provider> <api_key|oauth|cli> | logout <provider> | test [provider]]`",
         ),
     }
 }
@@ -228,6 +302,23 @@ fn set_provider_auth_method(
     }
 }
 
+fn format_expiry_badge(expires_at: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let diff = expires_at - now;
+    if diff <= 0 {
+        "expired".to_string()
+    } else if diff < 3600 {
+        format!("expires in {}m", (diff / 60).max(1))
+    } else if diff < 86400 {
+        format!("expires in {}h", diff / 3600)
+    } else {
+        format!("expires in {}d", diff / 86400)
+    }
+}
+
 fn render_auth_status(config: &MintConfig) -> SlashResponse {
     let statuses = list_provider_auth_statuses(config);
     let mut lines = vec![
@@ -238,6 +329,10 @@ fn render_auth_status(config: &MintConfig) -> SlashResponse {
     ];
     for s in statuses {
         let ready_badge = if s.ready { "✅ Ready" } else { "⚠️ Not ready" };
+        let expiry_suffix = s
+            .expires_at
+            .map(|e| format!(" · {}", format_expiry_badge(e)))
+            .unwrap_or_default();
         let cli_info = if s.cli.installed {
             format!(
                 "`{}`{}",
@@ -252,13 +347,13 @@ fn render_auth_status(config: &MintConfig) -> SlashResponse {
             format!("`{}` not found", s.cli.binary)
         };
         lines.push(format!(
-            "| **{}** | `{}` | {} — {} | {} |",
-            s.provider, s.auth_method, ready_badge, s.summary, cli_info
+            "| **{}** | `{}` | {} — {}{} | {} |",
+            s.provider, s.auth_method, ready_badge, s.summary, expiry_suffix, cli_info
         ));
     }
     lines.push(String::new());
     lines.push(
-        "Commands: `/auth login openai` · `/auth login gemini` · `/auth import <openai|gemini>` · `/auth mode <provider> <api_key|oauth|cli>` · `/auth test <provider>`".to_string(),
+        "Commands: `/auth login openai [--no-browser]` · `/auth complete <session_id> <url_or_code>` · `/auth refresh <provider>` · `/auth import <openai|gemini>` · `/auth mode <provider> <api_key|oauth|cli>` · `/auth logout <provider>` · `/auth test <provider>`".to_string(),
     );
     message(lines.join("\n"))
 }

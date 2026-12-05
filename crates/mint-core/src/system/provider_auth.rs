@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -28,9 +29,15 @@ const OPENAI_OAUTH_AUTH_URL: &str = "https://auth.openai.com/oauth/authorize";
 const OPENAI_OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const OPENAI_OAUTH_CALLBACK_PORT: u16 = 1455;
 const OPENAI_OAUTH_REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
+const OPENAI_WHAM_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 
 const GOOGLE_OAUTH_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const GOOGLE_OAUTH_REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
+const GEMINI_MODELS_PROBE_URL: &str =
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1";
+const ANTHROPIC_MODELS_PROBE_URL: &str = "https://api.anthropic.com/v1/models";
+const OAUTH_SESSION_TTL_SECS: i64 = 600;
 
 #[derive(Debug, Error)]
 pub enum ProviderAuthError {
@@ -168,6 +175,44 @@ pub struct ProviderConnectionTestResult {
     pub detail: String,
 }
 
+/// Metadata returned when initiating a split/remote-friendly OAuth session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthSessionStart {
+    pub session_id: String,
+    pub provider: String,
+    pub authorize_url: String,
+    pub redirect_uri: String,
+    pub expires_at: i64,
+    pub loopback_active: bool,
+}
+
+/// Polling state for a pending OAuth session started via [`begin_provider_oauth_session`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OAuthSessionPollResult {
+    Pending {
+        #[serde(rename = "expiresAt")]
+        expires_at: i64,
+    },
+    Completed {
+        record: ProviderTokenRecord,
+    },
+    Failed {
+        error: String,
+    },
+    NotFound,
+}
+
+/// Outcome of disconnecting (and best-effort revoking) a provider OAuth session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderDisconnectResult {
+    pub removed_local: bool,
+    pub revoked_remotely: bool,
+    pub detail: String,
+}
+
 fn now_unix_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -228,6 +273,74 @@ pub fn disconnect_provider_oauth(provider: &str) -> Result<bool, ProviderAuthErr
     let removed = store.providers.remove(provider).is_some();
     save_store_to(&path, &store)?;
     Ok(removed)
+}
+
+/// Disconnects a stored Mint OAuth session and performs best-effort remote token
+/// revocation when the provider exposes a standard revocation endpoint (Google).
+pub async fn disconnect_and_revoke_provider_oauth(
+    client: &reqwest::Client,
+    provider: &str,
+) -> Result<ProviderDisconnectResult, ProviderAuthError> {
+    let path = provider_auth_store_path()?;
+    disconnect_and_revoke_internal(client, provider, &path, None).await
+}
+
+async fn disconnect_and_revoke_internal(
+    client: &reqwest::Client,
+    provider: &str,
+    store_path: &Path,
+    revoke_url_override: Option<&str>,
+) -> Result<ProviderDisconnectResult, ProviderAuthError> {
+    let mut store = load_store_from(store_path).unwrap_or_default();
+    let existing = store.providers.remove(provider);
+    let removed_local = existing.is_some();
+    save_store_to(store_path, &store)?;
+
+    let mut revoked_remotely = false;
+    if provider == "gemini" {
+        if let Some(rec) = existing {
+            let token_to_revoke = rec
+                .refresh_token
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&rec.access_token);
+            let revoke_url = revoke_url_override.unwrap_or(GOOGLE_OAUTH_REVOKE_URL);
+            let revoke_res = client
+                .post(revoke_url)
+                .timeout(Duration::from_secs(5))
+                .form(&[("token", token_to_revoke)])
+                .send()
+                .await;
+            if let Ok(resp) = revoke_res {
+                if resp.status().is_success() {
+                    revoked_remotely = true;
+                }
+            }
+        }
+    }
+
+    let detail = match (removed_local, revoked_remotely) {
+        (true, true) => format!("Disconnected **{provider}** and revoked token remotely."),
+        (true, false) if provider == "gemini" => format!(
+            "Disconnected local **{provider}** session (remote revocation could not be confirmed)."
+        ),
+        (true, false) => format!("Disconnected stored OAuth session for **{provider}**."),
+        (false, _) => format!("No Mint-stored OAuth session found for **{provider}**."),
+    };
+
+    Ok(ProviderDisconnectResult {
+        removed_local,
+        revoked_remotely,
+        detail,
+    })
+}
+
+/// Explicitly forces a locked refresh of the active OAuth token for `provider`.
+pub async fn refresh_provider_oauth_now(
+    client: &reqwest::Client,
+    provider: &str,
+) -> Result<ProviderTokenRecord, ProviderAuthError> {
+    force_refresh_oauth_token(client, provider, None).await
 }
 
 /// Returns the configured [`ProviderAuthMethod`] for `provider`.
@@ -520,51 +633,220 @@ pub fn import_cli_credentials(provider: &str) -> Result<ProviderTokenRecord, Pro
 }
 
 // ---------------------------------------------------------------------------
-// Token resolution & automatic refresh
+// Token resolution, per-provider refresh lock & automatic 401 retry
 // ---------------------------------------------------------------------------
 
+static REFRESH_LOCKS: OnceLock<std::sync::Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+
+fn provider_refresh_lock(provider: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let map = REFRESH_LOCKS.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(provider.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+fn load_effective_token_from(
+    store_path: Option<&Path>,
+    provider: &str,
+    allow_cli_fallback: bool,
+) -> Option<ProviderTokenRecord> {
+    let stored = store_path
+        .and_then(|p| load_store_from(p).ok())
+        .and_then(|mut s| s.providers.remove(provider));
+    if stored.is_some() {
+        return stored;
+    }
+    if allow_cli_fallback {
+        match provider {
+            "openai" => read_codex_cli_credentials(),
+            "gemini" => read_gemini_cli_credentials(),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+fn save_token_to_store(
+    store_path: &Path,
+    record: ProviderTokenRecord,
+) -> Result<(), ProviderAuthError> {
+    let mut store = load_store_from(store_path).unwrap_or_default();
+    store.providers.insert(record.provider.clone(), record);
+    save_store_to(store_path, &store)
+}
+
 /// Resolves a valid OAuth token for `provider`, checking Mint's store first,
-/// falling back to local CLI credentials, and refreshing if expired.
+/// falling back to local CLI credentials, and refreshing under a per-provider
+/// async lock if expired or expiring soon.
 pub async fn resolve_oauth_token(
     client: &reqwest::Client,
     provider: &str,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
-    let mut record = load_stored_token(provider)
-        .or_else(|| match provider {
-            "openai" => read_codex_cli_credentials(),
-            "gemini" => read_gemini_cli_credentials(),
-            _ => None,
-        })
-        .ok_or_else(|| {
+    let store_path = provider_auth_store_path().ok();
+    resolve_oauth_token_internal(
+        client,
+        provider,
+        store_path.as_deref(),
+        true,
+        false,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Forces a token refresh for `provider` (e.g. after receiving HTTP 401),
+/// serialized by the per-provider async lock. If another concurrent caller
+/// already refreshed and persisted a different, non-expiring token while this
+/// caller was waiting for the lock, that fresher token is returned directly
+/// without issuing a duplicate refresh request.
+pub async fn force_refresh_oauth_token(
+    client: &reqwest::Client,
+    provider: &str,
+    failed_access_token: Option<&str>,
+) -> Result<ProviderTokenRecord, ProviderAuthError> {
+    let store_path = provider_auth_store_path().ok();
+    resolve_oauth_token_internal(
+        client,
+        provider,
+        store_path.as_deref(),
+        true,
+        true,
+        failed_access_token,
+        None,
+    )
+    .await
+}
+
+/// Resolves an OAuth token for `provider`, sends the request built by
+/// `build_request`, and if the upstream responds with `401 Unauthorized`,
+/// performs a locked force-refresh and retries the request exactly once.
+pub async fn send_with_oauth_retry<F>(
+    client: &reqwest::Client,
+    provider: &str,
+    build_request: F,
+) -> Result<(reqwest::Response, ProviderTokenRecord), ProviderAuthError>
+where
+    F: FnMut(&ProviderTokenRecord) -> reqwest::RequestBuilder,
+{
+    let store_path = provider_auth_store_path().ok();
+    send_with_oauth_retry_internal(
+        client,
+        provider,
+        store_path.as_deref(),
+        true,
+        None,
+        build_request,
+    )
+    .await
+}
+
+async fn send_with_oauth_retry_internal<F>(
+    client: &reqwest::Client,
+    provider: &str,
+    store_path: Option<&Path>,
+    allow_cli_fallback: bool,
+    token_url_override: Option<&str>,
+    mut build_request: F,
+) -> Result<(reqwest::Response, ProviderTokenRecord), ProviderAuthError>
+where
+    F: FnMut(&ProviderTokenRecord) -> reqwest::RequestBuilder,
+{
+    let record = resolve_oauth_token_internal(
+        client,
+        provider,
+        store_path,
+        allow_cli_fallback,
+        false,
+        None,
+        token_url_override,
+    )
+    .await?;
+    let resp = build_request(&record).send().await?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if let Ok(refreshed) = resolve_oauth_token_internal(
+            client,
+            provider,
+            store_path,
+            allow_cli_fallback,
+            true,
+            Some(&record.access_token),
+            token_url_override,
+        )
+        .await
+        {
+            let retry_resp = build_request(&refreshed).send().await?;
+            return Ok((retry_resp, refreshed));
+        }
+    }
+    Ok((resp, record))
+}
+
+async fn resolve_oauth_token_internal(
+    client: &reqwest::Client,
+    provider: &str,
+    store_path: Option<&Path>,
+    allow_cli_fallback: bool,
+    force_refresh: bool,
+    failed_access_token: Option<&str>,
+    token_url_override: Option<&str>,
+) -> Result<ProviderTokenRecord, ProviderAuthError> {
+    let initial = load_effective_token_from(store_path, provider, allow_cli_fallback).ok_or_else(
+        || {
             ProviderAuthError::NotConnected(
                 provider.into(),
                 format!(
                     "Not signed in to {provider} subscription. Run `/auth login {provider}` or sign in via Settings."
                 ),
             )
-        })?;
+        },
+    )?;
 
-    if record.is_expiring_soon() {
-        if let Some(refresh_tok) = record.refresh_token.clone() {
-            match refresh_oauth_token(client, provider, &record, &refresh_tok).await {
-                Ok(refreshed) => {
-                    let _ = save_stored_token(refreshed.clone());
-                    record = refreshed;
-                }
-                Err(refresh_err) => {
-                    return Err(ProviderAuthError::OAuthFailed(format!(
-                        "OAuth session for '{provider}' has expired and could not be refreshed automatically ({refresh_err}). Please sign in again."
-                    )));
-                }
-            }
-        } else {
-            return Err(ProviderAuthError::OAuthFailed(format!(
-                "OAuth session for '{provider}' has expired and has no refresh token. Please sign in again."
-            )));
-        }
+    // Fast path: token is fresh and caller did not request a forced refresh.
+    if !force_refresh && !initial.is_expiring_soon() {
+        return Ok(initial);
     }
 
-    Ok(record)
+    // Slow path: serialize refreshes per provider and re-check disk after acquiring the lock.
+    let lock = provider_refresh_lock(provider);
+    let _guard = lock.lock().await;
+
+    let current =
+        load_effective_token_from(store_path, provider, allow_cli_fallback).unwrap_or(initial);
+
+    if !force_refresh && !current.is_expiring_soon() {
+        return Ok(current);
+    }
+    if force_refresh
+        && failed_access_token.is_some_and(|old| !old.is_empty() && current.access_token != old)
+        && !current.is_expiring_soon()
+    {
+        return Ok(current);
+    }
+
+    let Some(refresh_tok) = current.refresh_token.clone() else {
+        return Err(ProviderAuthError::OAuthFailed(format!(
+            "OAuth session for '{provider}' has expired and has no refresh token. Please sign in again."
+        )));
+    };
+
+    match refresh_oauth_token(client, provider, &current, &refresh_tok, token_url_override).await {
+        Ok(refreshed) => {
+            if let Some(path) = store_path {
+                let _ = save_token_to_store(path, refreshed.clone());
+            } else {
+                let _ = save_stored_token(refreshed.clone());
+            }
+            Ok(refreshed)
+        }
+        Err(refresh_err) => Err(ProviderAuthError::OAuthFailed(format!(
+            "OAuth session for '{provider}' has expired and could not be refreshed automatically ({refresh_err}). Please sign in again."
+        ))),
+    }
 }
 
 async fn refresh_oauth_token(
@@ -572,11 +854,13 @@ async fn refresh_oauth_token(
     provider: &str,
     existing: &ProviderTokenRecord,
     refresh_token: &str,
+    token_url_override: Option<&str>,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
     match provider {
         "openai" => {
+            let token_url = token_url_override.unwrap_or(OPENAI_OAUTH_TOKEN_URL);
             let resp = client
-                .post(OPENAI_OAUTH_TOKEN_URL)
+                .post(token_url)
                 .form(&[
                     ("grant_type", "refresh_token"),
                     ("refresh_token", refresh_token),
@@ -605,6 +889,7 @@ async fn refresh_oauth_token(
             )?)
         }
         "gemini" => {
+            let token_url = token_url_override.unwrap_or(GOOGLE_OAUTH_TOKEN_URL);
             let client_id = existing
                 .client_id
                 .clone()
@@ -630,7 +915,7 @@ async fn refresh_oauth_token(
                     form.push(("client_secret", secret.clone()));
                 }
             }
-            let resp = client.post(GOOGLE_OAUTH_TOKEN_URL).form(&form).send().await?;
+            let resp = client.post(token_url).form(&form).send().await?;
             if !resp.status().is_success() {
                 let status = resp.status();
                 let body = resp.text().await.unwrap_or_default();
@@ -652,7 +937,419 @@ async fn refresh_oauth_token(
 }
 
 // ---------------------------------------------------------------------------
-// Interactive PKCE Loopback OAuth Flow
+// Split / Remote-Friendly OAuth Session Manager + Manual Callback Paste
+// ---------------------------------------------------------------------------
+
+struct PendingOAuthSession {
+    provider: String,
+    verifier: String,
+    expected_state: String,
+    redirect_uri: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    token_url_override: Option<String>,
+    store_path_override: Option<PathBuf>,
+    expires_at: i64,
+    outcome: Option<Result<ProviderTokenRecord, String>>,
+    cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+static PENDING_OAUTH_SESSIONS: OnceLock<tokio::sync::Mutex<BTreeMap<String, PendingOAuthSession>>> =
+    OnceLock::new();
+
+fn pending_sessions() -> &'static tokio::sync::Mutex<BTreeMap<String, PendingOAuthSession>> {
+    PENDING_OAUTH_SESSIONS.get_or_init(|| tokio::sync::Mutex::new(BTreeMap::new()))
+}
+
+fn prune_expired_sessions(map: &mut BTreeMap<String, PendingOAuthSession>) {
+    let now = now_unix_secs();
+    map.retain(|_, session| session.expires_at > now || session.outcome.is_some());
+}
+
+fn resolve_google_oauth_client(config: &MintConfig) -> (Option<String>, Option<String>) {
+    let client_id = std::env::var("GEMINI_OAUTH_CLIENT_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("GOOGLE_OAUTH_CLIENT_ID")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| {
+            config
+                .extra
+                .get("geminiOAuthClientId")
+                .or_else(|| config.extra.get("gmailClientId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+
+    let client_secret = std::env::var("GEMINI_OAUTH_CLIENT_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("GOOGLE_OAUTH_CLIENT_SECRET")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| {
+            config
+                .extra
+                .get("geminiOAuthClientSecret")
+                .or_else(|| config.extra.get("gmailClientSecret"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+
+    (client_id, client_secret)
+}
+
+async fn exchange_oauth_code(
+    provider: &str,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+    client_id: Option<&str>,
+    client_secret: Option<&str>,
+    token_url_override: Option<&str>,
+    store_path_override: Option<&Path>,
+) -> Result<ProviderTokenRecord, ProviderAuthError> {
+    let client = crate::HTTP_CLIENT.clone();
+    let record = match provider {
+        "openai" => {
+            let token_url = token_url_override.unwrap_or(OPENAI_OAUTH_TOKEN_URL);
+            let resp = client
+                .post(token_url)
+                .form(&[
+                    ("grant_type", "authorization_code"),
+                    ("code", code),
+                    ("redirect_uri", redirect_uri),
+                    ("client_id", client_id.unwrap_or(OPENAI_CODEX_CLIENT_ID)),
+                    ("code_verifier", verifier),
+                ])
+                .send()
+                .await?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(ProviderAuthError::OAuthFailed(format!(
+                    "Token exchange failed (HTTP {status}): {body}"
+                )));
+            }
+            let payload: Value = resp.json().await?;
+            token_record_from_openai_response(&payload, "mint_oauth".to_string(), None)?
+        }
+        "gemini" => {
+            let cid = client_id.ok_or_else(|| {
+                ProviderAuthError::OAuthFailed("Missing Google OAuth client_id".into())
+            })?;
+            let token_url = token_url_override.unwrap_or(GOOGLE_OAUTH_TOKEN_URL);
+            let mut form = vec![
+                ("grant_type", "authorization_code".to_string()),
+                ("code", code.to_string()),
+                ("redirect_uri", redirect_uri.to_string()),
+                ("client_id", cid.to_string()),
+                ("code_verifier", verifier.to_string()),
+            ];
+            if let Some(secret) = client_secret.filter(|s| !s.trim().is_empty()) {
+                form.push(("client_secret", secret.to_string()));
+            }
+            let resp = client.post(token_url).form(&form).send().await?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(ProviderAuthError::OAuthFailed(format!(
+                    "Google token exchange failed (HTTP {status}): {body}"
+                )));
+            }
+            let payload: Value = resp.json().await?;
+            token_record_from_google_response(
+                &payload,
+                "mint_oauth".to_string(),
+                None,
+                Some(cid.to_string()),
+                client_secret.map(str::to_string),
+            )?
+        }
+        other => return Err(ProviderAuthError::UnsupportedProvider(other.into())),
+    };
+
+    if let Some(path) = store_path_override {
+        save_token_to_store(path, record.clone())?;
+    } else {
+        save_stored_token(record.clone())?;
+    }
+    Ok(record)
+}
+
+/// Parses a user-pasted OAuth callback URL (e.g. `http://localhost:1455/auth/callback?code=...&state=...`)
+/// or raw authorization code, validating CSRF `state` when query parameters are present.
+pub(crate) fn parse_manual_callback_input(
+    input: &str,
+    expected_state: &str,
+) -> Result<String, ProviderAuthError> {
+    let trimmed = input.trim().trim_matches('"').trim_matches('\'');
+    if trimmed.is_empty() {
+        return Err(ProviderAuthError::OAuthFailed(
+            "Callback URL or authorization code is empty.".into(),
+        ));
+    }
+
+    let query_opt = if let Some((_, q)) = trimmed.split_once('?') {
+        Some(q.split('#').next().unwrap_or(q))
+    } else if trimmed.contains("code=") || trimmed.contains("error=") {
+        Some(trimmed.split('#').next().unwrap_or(trimmed))
+    } else {
+        None
+    };
+
+    if let Some(query) = query_opt {
+        let params = parse_query_params(query);
+        if let Some(err) = params.get("error") {
+            let desc = params
+                .get("error_description")
+                .cloned()
+                .unwrap_or_else(|| err.clone());
+            return Err(ProviderAuthError::OAuthFailed(desc));
+        }
+        let code = params
+            .get("code")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ProviderAuthError::OAuthFailed(
+                    "Pasted callback URL does not contain a `code` parameter.".into(),
+                )
+            })?;
+        if let Some(returned_state) = params.get("state") {
+            if returned_state != expected_state {
+                return Err(ProviderAuthError::OAuthFailed(
+                    "OAuth state mismatch — please start a fresh sign-in session.".into(),
+                ));
+            }
+        }
+        return Ok(code.to_string());
+    }
+
+    // Raw authorization code fallback (bound by PKCE code_verifier on exchange).
+    Ok(trimmed.to_string())
+}
+
+/// Starts a split/remote-friendly PKCE OAuth session that works for local browsers,
+/// remote Web UIs, and headless/SSH terminals.
+///
+/// Spawns a best-effort local loopback listener in the background so local sign-in
+/// completes automatically, while returning `authorize_url` + `session_id` so remote
+/// clients can open the URL locally and finish via [`complete_provider_oauth_manual`].
+pub async fn begin_provider_oauth_session(
+    config: &MintConfig,
+    provider: &str,
+    open_browser: bool,
+) -> Result<OAuthSessionStart, ProviderAuthError> {
+    begin_provider_oauth_session_internal(config, provider, open_browser, None, None).await
+}
+
+async fn begin_provider_oauth_session_internal(
+    config: &MintConfig,
+    provider: &str,
+    open_browser: bool,
+    token_url_override: Option<String>,
+    store_path_override: Option<PathBuf>,
+) -> Result<OAuthSessionStart, ProviderAuthError> {
+    let (verifier, challenge) = generate_pkce_pair();
+    let state = Uuid::new_v4().simple().to_string();
+    let session_id = Uuid::new_v4().simple().to_string();
+    let expires_at = now_unix_secs() + OAUTH_SESSION_TTL_SECS;
+
+    let (authorize_url, redirect_uri, listener_opt, client_id, client_secret) = match provider {
+        "openai" => {
+            let listener_opt = TcpListener::bind(("127.0.0.1", OPENAI_OAUTH_CALLBACK_PORT))
+                .await
+                .ok();
+            let url = format!(
+                "{OPENAI_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=mint_agent",
+                url_encode(OPENAI_CODEX_CLIENT_ID),
+                url_encode(OPENAI_OAUTH_REDIRECT_URI),
+                url_encode("openid profile email offline_access"),
+                url_encode(&challenge),
+                url_encode(&state),
+            );
+            (
+                url,
+                OPENAI_OAUTH_REDIRECT_URI.to_string(),
+                listener_opt,
+                Some(OPENAI_CODEX_CLIENT_ID.to_string()),
+                None,
+            )
+        }
+        "gemini" => {
+            let (client_id, client_secret) = resolve_google_oauth_client(config);
+            let Some(cid) = client_id else {
+                return Err(ProviderAuthError::OAuthFailed(
+                    "No Google OAuth Client ID configured (set GEMINI_OAUTH_CLIENT_ID) — run `gemini` CLI once to sign in and use Import CLI Session, or configure a Google OAuth Client ID.".into(),
+                ));
+            };
+            let listener_opt = TcpListener::bind(("127.0.0.1", 0)).await.ok();
+            let port = listener_opt
+                .as_ref()
+                .and_then(|l| l.local_addr().ok())
+                .map(|a| a.port())
+                .unwrap_or(8085);
+            let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
+            let url = format!(
+                "{GOOGLE_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
+                url_encode(&cid),
+                url_encode(&redirect_uri),
+                url_encode("openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"),
+                url_encode(&challenge),
+                url_encode(&state),
+            );
+            (url, redirect_uri, listener_opt, Some(cid), client_secret)
+        }
+        other => return Err(ProviderAuthError::UnsupportedProvider(other.into())),
+    };
+
+    let loopback_active = listener_opt.is_some();
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+
+    {
+        let mut sessions = pending_sessions().lock().await;
+        prune_expired_sessions(&mut sessions);
+        sessions.insert(
+            session_id.clone(),
+            PendingOAuthSession {
+                provider: provider.to_string(),
+                verifier: verifier.clone(),
+                expected_state: state.clone(),
+                redirect_uri: redirect_uri.clone(),
+                client_id: client_id.clone(),
+                client_secret: client_secret.clone(),
+                token_url_override: token_url_override.clone(),
+                store_path_override: store_path_override.clone(),
+                expires_at,
+                outcome: None,
+                cancel_tx: Some(cancel_tx),
+            },
+        );
+    }
+
+    if let Some(listener) = listener_opt {
+        let sid = session_id.clone();
+        let prov = provider.to_string();
+        let redir = redirect_uri.clone();
+        let cid = client_id.clone();
+        let csec = client_secret.clone();
+        tokio::spawn(async move {
+            let wait_res = tokio::select! {
+                _ = cancel_rx => return,
+                res = wait_for_oauth_callback(listener, &state, Duration::from_secs(OAUTH_SESSION_TTL_SECS as u64)) => res,
+            };
+            let outcome = match wait_res {
+                Ok(code) => exchange_oauth_code(
+                    &prov,
+                    &code,
+                    &verifier,
+                    &redir,
+                    cid.as_deref(),
+                    csec.as_deref(),
+                    token_url_override.as_deref(),
+                    store_path_override.as_deref(),
+                )
+                .await
+                .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let mut sessions = pending_sessions().lock().await;
+            if let Some(sess) = sessions.get_mut(&sid) {
+                if sess.outcome.is_none() {
+                    sess.outcome = Some(outcome);
+                }
+            }
+        });
+    }
+
+    if open_browser {
+        open_browser_url(&authorize_url);
+    }
+
+    Ok(OAuthSessionStart {
+        session_id,
+        provider: provider.to_string(),
+        authorize_url,
+        redirect_uri,
+        expires_at,
+        loopback_active,
+    })
+}
+
+/// Polls a pending OAuth session started with [`begin_provider_oauth_session`].
+/// Consumes and removes the session once it reaches `Completed` or `Failed`.
+pub async fn poll_provider_oauth_session(session_id: &str) -> OAuthSessionPollResult {
+    let mut sessions = pending_sessions().lock().await;
+    prune_expired_sessions(&mut sessions);
+    let Some(sess) = sessions.get(session_id) else {
+        return OAuthSessionPollResult::NotFound;
+    };
+    if sess.outcome.is_some() {
+        let removed = sessions.remove(session_id).unwrap();
+        return match removed.outcome.unwrap() {
+            Ok(record) => OAuthSessionPollResult::Completed { record },
+            Err(error) => OAuthSessionPollResult::Failed { error },
+        };
+    }
+    OAuthSessionPollResult::Pending {
+        expires_at: sess.expires_at,
+    }
+}
+
+/// Completes a pending OAuth session using a user-pasted callback URL or raw
+/// authorization code, cancelling any background loopback listener.
+pub async fn complete_provider_oauth_manual(
+    session_id: &str,
+    callback_input: &str,
+) -> Result<ProviderTokenRecord, ProviderAuthError> {
+    let session = {
+        let mut sessions = pending_sessions().lock().await;
+        prune_expired_sessions(&mut sessions);
+        let Some(sess) = sessions.get(session_id) else {
+            return Err(ProviderAuthError::OAuthFailed(
+                "OAuth session not found or has expired. Please start sign-in again.".into(),
+            ));
+        };
+        if let Some(Ok(existing_rec)) = &sess.outcome {
+            let rec = existing_rec.clone();
+            sessions.remove(session_id);
+            return Ok(rec);
+        }
+        // Validate callback input before removing the session so a typo lets the user retry.
+        let code = parse_manual_callback_input(callback_input, &sess.expected_state)?;
+        let mut removed = sessions.remove(session_id).unwrap();
+        if let Some(tx) = removed.cancel_tx.take() {
+            let _ = tx.send(());
+        }
+        (removed, code)
+    };
+
+    let (sess, code) = session;
+    exchange_oauth_code(
+        &sess.provider,
+        &code,
+        &sess.verifier,
+        &sess.redirect_uri,
+        sess.client_id.as_deref(),
+        sess.client_secret.as_deref(),
+        sess.token_url_override.as_deref(),
+        sess.store_path_override.as_deref(),
+    )
+    .await
+}
+
+// ---------------------------------------------------------------------------
+// Interactive PKCE Loopback OAuth Flow (Blocking Convenience Wrapper)
 // ---------------------------------------------------------------------------
 
 /// Runs an interactive PKCE S256 OAuth login via a local loopback callback server,
@@ -1130,27 +1827,49 @@ pub async fn test_provider_connection(
                 },
             }
         }
-        ("openai", ProviderAuthMethod::OAuth) => match resolve_oauth_token(&client, "openai").await {
-            Ok(rec) => ProviderConnectionTestResult {
-                ok: true,
-                provider: provider.into(),
-                auth_method: method.as_str().into(),
-                detail: format!(
-                    "ChatGPT Subscription OAuth ready ({}, source: {}).",
-                    rec.email
-                        .as_deref()
-                        .or(rec.account_id.as_deref())
-                        .unwrap_or("authenticated"),
-                    rec.source
-                ),
-            },
-            Err(e) => ProviderConnectionTestResult {
-                ok: false,
-                provider: provider.into(),
-                auth_method: method.as_str().into(),
-                detail: e.to_string(),
-            },
-        },
+        ("openai", ProviderAuthMethod::OAuth) => {
+            match send_with_oauth_retry(&client, "openai", |rec| {
+                let mut req = client
+                    .get(OPENAI_WHAM_USAGE_URL)
+                    .bearer_auth(&rec.access_token)
+                    .header("originator", "mint_agent");
+                if let Some(acct) = rec.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                    req = req.header("chatgpt-account-id", acct);
+                }
+                req
+            })
+            .await
+            {
+                Ok((resp, rec)) if resp.status().is_success() => ProviderConnectionTestResult {
+                    ok: true,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!(
+                        "ChatGPT Subscription OAuth verified ({}, source: {}).",
+                        rec.email
+                            .as_deref()
+                            .or(rec.account_id.as_deref())
+                            .unwrap_or("authenticated"),
+                        rec.source
+                    ),
+                },
+                Ok((resp, _)) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!(
+                        "ChatGPT Subscription OAuth probe failed (HTTP {}). Please sign in again.",
+                        resp.status()
+                    ),
+                },
+                Err(e) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: e.to_string(),
+                },
+            }
+        }
         ("gemini", ProviderAuthMethod::ApiKey) => {
             let key = if config.api_key.trim().is_empty() {
                 std::env::var("GEMINI_API_KEY").unwrap_or_default()
@@ -1191,24 +1910,82 @@ pub async fn test_provider_connection(
                 },
             }
         }
-        ("gemini", ProviderAuthMethod::OAuth) => match resolve_oauth_token(&client, "gemini").await {
-            Ok(rec) => ProviderConnectionTestResult {
-                ok: true,
-                provider: provider.into(),
-                auth_method: method.as_str().into(),
-                detail: format!(
-                    "Google Gemini OAuth ready ({}, source: {}).",
-                    rec.email.as_deref().unwrap_or("authenticated"),
-                    rec.source
-                ),
-            },
-            Err(e) => ProviderConnectionTestResult {
-                ok: false,
-                provider: provider.into(),
-                auth_method: method.as_str().into(),
-                detail: e.to_string(),
-            },
-        },
+        ("gemini", ProviderAuthMethod::OAuth) => {
+            match send_with_oauth_retry(&client, "gemini", |rec| {
+                client
+                    .get(GEMINI_MODELS_PROBE_URL)
+                    .bearer_auth(&rec.access_token)
+            })
+            .await
+            {
+                Ok((resp, rec)) if resp.status().is_success() => ProviderConnectionTestResult {
+                    ok: true,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!(
+                        "Google Gemini OAuth verified ({}, source: {}).",
+                        rec.email.as_deref().unwrap_or("authenticated"),
+                        rec.source
+                    ),
+                },
+                Ok((resp, _)) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!(
+                        "Google Gemini OAuth probe failed (HTTP {}). Please sign in again.",
+                        resp.status()
+                    ),
+                },
+                Err(e) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: e.to_string(),
+                },
+            }
+        }
+        ("anthropic", ProviderAuthMethod::ApiKey) => {
+            let key = if config.anthropic_api_key.trim().is_empty() {
+                std::env::var("ANTHROPIC_API_KEY").unwrap_or_default()
+            } else {
+                config.anthropic_api_key.clone()
+            };
+            if key.trim().is_empty() {
+                return ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: "Anthropic API Key is empty.".into(),
+                };
+            }
+            match client
+                .get(ANTHROPIC_MODELS_PROBE_URL)
+                .header("x-api-key", key.trim())
+                .header("anthropic-version", "2023-06-01")
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => ProviderConnectionTestResult {
+                    ok: true,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: "Connected to Anthropic API successfully.".into(),
+                },
+                Ok(resp) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!("Anthropic API returned HTTP {}.", resp.status()),
+                },
+                Err(e) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!("Connection failed: {e}"),
+                },
+            }
+        }
         (p, ProviderAuthMethod::Cli) => {
             let cli = detect_cli_binary(p);
             if cli.installed {
@@ -1515,5 +2292,335 @@ mod tests {
         assert_eq!(ProviderAuthMethod::parse("cli"), ProviderAuthMethod::Cli);
         assert_eq!(ProviderAuthMethod::parse("codex"), ProviderAuthMethod::Cli);
         assert_eq!(ProviderAuthMethod::parse(""), ProviderAuthMethod::ApiKey);
+    }
+
+    async fn spawn_mock_oauth_server(
+        refresh_hits: Arc<std::sync::atomic::AtomicUsize>,
+        api_hits: Arc<std::sync::atomic::AtomicUsize>,
+        always_401_on_api: bool,
+    ) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let refresh_hits = refresh_hits.clone();
+                let api_hits = api_hits.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let first_line = req.lines().next().unwrap_or("");
+                    if first_line.starts_with("POST /token") {
+                        let count =
+                            refresh_hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        let body = format!(
+                            r#"{{"access_token":"fresh_tok_{count}","refresh_token":"ref_{count}","expires_in":3600}}"#
+                        );
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /probe") {
+                        api_hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let has_fresh = req.contains("Bearer fresh_tok_");
+                        let (status, body) = if !always_401_on_api && has_fresh {
+                            ("200 OK", r#"{"ok":true}"#)
+                        } else {
+                            ("401 Unauthorized", r#"{"error":"expired"}"#)
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn concurrent_refresh_acquires_lock_and_avoids_duplicate_refresh() {
+        let dir = std::env::temp_dir().join(format!("mint_pauth_lock_{}", Uuid::new_v4()));
+        let store_path = dir.join("provider-auth.json");
+        let expired = ProviderTokenRecord {
+            provider: "openai".into(),
+            access_token: "stale_tok".into(),
+            refresh_token: Some("ref_0".into()),
+            expires_at: Some(now_unix_secs() - 10),
+            account_id: Some("acct_1".into()),
+            email: Some("dev@mint.local".into()),
+            source: "mint_oauth".into(),
+            client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+            client_secret: None,
+        };
+        save_token_to_store(&store_path, expired).unwrap();
+
+        let refresh_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let api_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base_url = spawn_mock_oauth_server(refresh_hits.clone(), api_hits, false).await;
+        let token_url = format!("{base_url}/token");
+
+        let client = reqwest::Client::new();
+        let mut handles = Vec::new();
+        for _ in 0..5 {
+            let c = client.clone();
+            let p = store_path.clone();
+            let u = token_url.clone();
+            handles.push(tokio::spawn(async move {
+                resolve_oauth_token_internal(&c, "openai", Some(&p), false, false, None, Some(&u))
+                    .await
+                    .unwrap()
+            }));
+        }
+
+        for h in handles {
+            let rec = h.await.unwrap();
+            assert_eq!(rec.access_token, "fresh_tok_1");
+        }
+        assert_eq!(
+            refresh_hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "concurrent callers should coalesce into a single refresh request"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn send_with_oauth_retry_refreshes_once_on_401_and_succeeds() {
+        let dir = std::env::temp_dir().join(format!("mint_pauth_401_ok_{}", Uuid::new_v4()));
+        let store_path = dir.join("provider-auth.json");
+        // Token appears unexpired locally, but server rejects it with 401.
+        let initial = ProviderTokenRecord {
+            provider: "openai".into(),
+            access_token: "revoked_tok".into(),
+            refresh_token: Some("ref_0".into()),
+            expires_at: Some(now_unix_secs() + 3600),
+            account_id: None,
+            email: None,
+            source: "mint_oauth".into(),
+            client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+            client_secret: None,
+        };
+        save_token_to_store(&store_path, initial).unwrap();
+
+        let refresh_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let api_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base_url =
+            spawn_mock_oauth_server(refresh_hits.clone(), api_hits.clone(), false).await;
+        let token_url = format!("{base_url}/token");
+        let probe_url = format!("{base_url}/probe");
+
+        let client = reqwest::Client::new();
+        let (resp, rec) = send_with_oauth_retry_internal(
+            &client,
+            "openai",
+            Some(&store_path),
+            false,
+            Some(&token_url),
+            |r| client.get(&probe_url).bearer_auth(&r.access_token),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(rec.access_token, "fresh_tok_1");
+        assert_eq!(refresh_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(api_hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn send_with_oauth_retry_does_not_loop_if_retry_also_returns_401() {
+        let dir = std::env::temp_dir().join(format!("mint_pauth_401_loop_{}", Uuid::new_v4()));
+        let store_path = dir.join("provider-auth.json");
+        let initial = ProviderTokenRecord {
+            provider: "openai".into(),
+            access_token: "revoked_tok".into(),
+            refresh_token: Some("ref_0".into()),
+            expires_at: Some(now_unix_secs() + 3600),
+            account_id: None,
+            email: None,
+            source: "mint_oauth".into(),
+            client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+            client_secret: None,
+        };
+        save_token_to_store(&store_path, initial).unwrap();
+
+        let refresh_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let api_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base_url =
+            spawn_mock_oauth_server(refresh_hits.clone(), api_hits.clone(), true).await;
+        let token_url = format!("{base_url}/token");
+        let probe_url = format!("{base_url}/probe");
+
+        let client = reqwest::Client::new();
+        let (resp, _rec) = send_with_oauth_retry_internal(
+            &client,
+            "openai",
+            Some(&store_path),
+            false,
+            Some(&token_url),
+            |r| client.get(&probe_url).bearer_auth(&r.access_token),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
+        assert_eq!(refresh_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(api_hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_manual_callback_input_accepts_full_url_and_validates_state() {
+        let code = parse_manual_callback_input(
+            "http://localhost:1455/auth/callback?code=abc_123&state=st_ok",
+            "st_ok",
+        )
+        .unwrap();
+        assert_eq!(code, "abc_123");
+
+        // Raw code fallback
+        assert_eq!(
+            parse_manual_callback_input("raw_code_xyz", "st_ok").unwrap(),
+            "raw_code_xyz"
+        );
+
+        // State mismatch rejected
+        let err = parse_manual_callback_input(
+            "http://localhost:1455/auth/callback?code=abc_123&state=wrong",
+            "st_ok",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("state mismatch"));
+
+        // OAuth error parameter propagated
+        let err = parse_manual_callback_input(
+            "http://localhost:1455/auth/callback?error=access_denied&error_description=User+cancelled",
+            "st_ok",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("User cancelled"));
+    }
+
+    #[tokio::test]
+    async fn manual_oauth_completion_exchanges_code_and_cancels_loopback() {
+        let dir = std::env::temp_dir().join(format!("mint_pauth_manual_{}", Uuid::new_v4()));
+        let store_path = dir.join("provider-auth.json");
+
+        let refresh_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let api_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let base_url = spawn_mock_oauth_server(refresh_hits, api_hits, false).await;
+        let token_url = format!("{base_url}/token");
+
+        let cfg = MintConfig::default();
+        let start = begin_provider_oauth_session_internal(
+            &cfg,
+            "openai",
+            false,
+            Some(token_url),
+            Some(store_path.clone()),
+        )
+        .await
+        .unwrap();
+
+        // Extract state from authorize_url
+        let query = start.authorize_url.split_once('?').unwrap().1;
+        let params = parse_query_params(query);
+        let state = params.get("state").unwrap();
+
+        assert!(matches!(
+            poll_provider_oauth_session(&start.session_id).await,
+            OAuthSessionPollResult::Pending { .. }
+        ));
+
+        let pasted = format!(
+            "{}?code=manual_code_99&state={state}",
+            start.redirect_uri
+        );
+        let rec = complete_provider_oauth_manual(&start.session_id, &pasted)
+            .await
+            .unwrap();
+        assert_eq!(rec.access_token, "fresh_tok_1");
+        assert_eq!(
+            load_store_from(&store_path)
+                .unwrap()
+                .providers
+                .get("openai")
+                .unwrap()
+                .access_token,
+            "fresh_tok_1"
+        );
+        assert_eq!(
+            poll_provider_oauth_session(&start.session_id).await,
+            OAuthSessionPollResult::NotFound
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn disconnect_and_revoke_calls_google_revoke_and_removes_local_token() {
+        let dir = std::env::temp_dir().join(format!("mint_pauth_revoke_{}", Uuid::new_v4()));
+        let store_path = dir.join("provider-auth.json");
+        save_token_to_store(
+            &store_path,
+            ProviderTokenRecord {
+                provider: "gemini".into(),
+                access_token: "gem_acc".into(),
+                refresh_token: Some("gem_ref_to_revoke".into()),
+                expires_at: Some(now_unix_secs() + 3600),
+                account_id: None,
+                email: Some("dev@example.com".into()),
+                source: "mint_oauth".into(),
+                client_id: Some("cid".into()),
+                client_secret: None,
+            },
+        )
+        .unwrap();
+
+        let revoke_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits_clone = revoke_hits.clone();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if req.contains("gem_ref_to_revoke") {
+                    hits_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                    .await;
+            }
+        });
+
+        let client = reqwest::Client::new();
+        let revoke_url = format!("http://{addr}/revoke");
+        let res = disconnect_and_revoke_internal(&client, "gemini", &store_path, Some(&revoke_url))
+            .await
+            .unwrap();
+
+        assert!(res.removed_local);
+        assert!(res.revoked_remotely);
+        assert_eq!(revoke_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(load_store_from(&store_path).unwrap().providers.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

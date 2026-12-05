@@ -8,7 +8,7 @@ use super::{
     ProviderReply, effective_system_instruction, effective_temperature, effective_thinking,
     extract_think_tag, provider_key, required_key, split_data_uri, wants_agent_json,
 };
-use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider, resolve_oauth_token};
+use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider, send_with_oauth_retry};
 use crate::{
     ChatError, ChatMessage, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig,
     ToolCall,
@@ -656,9 +656,6 @@ async fn stream_openai_codex_oauth<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
-    let record = resolve_oauth_token(client, "openai")
-        .await
-        .map_err(|e| ChatError::Api(e.to_string()))?;
     let model = if config.openai_model.trim().is_empty() {
         "gpt-5.3-codex".to_string()
     } else {
@@ -667,24 +664,27 @@ where
 
     let payload = codex_responses_payload(config, &model, request);
 
-    let mut req_builder = client
-        .post(OPENAI_CODEX_RESPONSES_URL)
-        .bearer_auth(&record.access_token)
-        .header("OpenAI-Beta", "responses=experimental")
-        .header("originator", "mint_agent")
-        .header("Accept", "text/event-stream")
-        .json(&payload);
+    let (response, _record) = send_with_oauth_retry(client, "openai", |record| {
+        let mut req_builder = client
+            .post(OPENAI_CODEX_RESPONSES_URL)
+            .bearer_auth(&record.access_token)
+            .header("OpenAI-Beta", "responses=experimental")
+            .header("originator", "mint_agent")
+            .header("Accept", "text/event-stream")
+            .json(&payload);
 
-    if let Some(account_id) = record.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        req_builder = req_builder.header("chatgpt-account-id", account_id);
-    }
-
-    let response = req_builder.send().await.map_err(|e| {
-        if e.is_connect() {
-            ChatError::NetworkUnavailable
-        } else {
-            ChatError::Request(e)
+        if let Some(account_id) = record.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            req_builder = req_builder.header("chatgpt-account-id", account_id);
         }
+        req_builder
+    })
+    .await
+    .map_err(|e| match e {
+        crate::provider_auth::ProviderAuthError::Http(err) if err.is_connect() => {
+            ChatError::NetworkUnavailable
+        }
+        crate::provider_auth::ProviderAuthError::Http(err) => ChatError::Request(err),
+        other => ChatError::Api(other.to_string()),
     })?;
 
     if !response.status().is_success() {
