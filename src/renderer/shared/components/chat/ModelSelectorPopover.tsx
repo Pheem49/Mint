@@ -621,36 +621,21 @@ export default function ModelSelectorPopover({
             : <ProviderIcon provider={activeProvider} />}
         </span>
         <span className="model-selector-trigger-name">{activeModelDisplay}</span>
-        {activeAuthBadge && (
-          <span
-            title={`Authentication: ${activeAuthBadge.fullLabel}`}
-            style={{
-              fontSize: '10.5px',
-              fontWeight: 600,
-              padding: '1px 6px',
-              borderRadius: '999px',
-              border:
-                activeAuthBadge.method === 'api_key'
-                  ? '1px solid rgba(148, 163, 184, 0.35)'
-                  : '1px solid rgba(16, 185, 129, 0.45)',
-              background:
-                activeAuthBadge.method === 'api_key'
-                  ? 'rgba(148, 163, 184, 0.12)'
-                  : 'rgba(16, 185, 129, 0.14)',
-              color:
-                activeAuthBadge.method === 'api_key'
-                  ? 'inherit'
-                  : '#34d399',
-              lineHeight: 1.4,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {activeAuthBadge.shortLabel}
-          </span>
-        )}
-        {activeThinking.enabled && (
-          <span className="model-selector-trigger-effort">
-            {formatEffortDisplay(activeThinking.effort)}
+        {(activeAuthBadge || activeThinking.enabled) && (
+          <span className="model-selector-trigger-meta">
+            {activeAuthBadge && (
+              <span
+                className="model-selector-trigger-auth"
+                title={`Authentication: ${activeAuthBadge.fullLabel}`}
+              >
+                {activeAuthBadge.shortLabel}
+              </span>
+            )}
+            {activeThinking.enabled && (
+              <span className="model-selector-trigger-effort">
+                {formatEffortDisplay(activeThinking.effort)}
+              </span>
+            )}
           </span>
         )}
         <svg
@@ -842,43 +827,21 @@ export default function ModelSelectorPopover({
                 })
               )}
             </div>
-            <div
-              style={{
-                borderTop: '1px solid rgba(148, 163, 184, 0.16)',
-                padding: '6px 8px',
-                flexShrink: 0,
-              }}
-            >
+            <div className="model-spotlight-usage-footer">
               <button
                 type="button"
+                className={`model-spotlight-usage-btn ${showUsagePane ? 'is-active' : ''}`}
                 onMouseEnter={() => setShowUsagePane(true)}
                 onClick={() => {
                   setShowUsagePane((prev) => !prev)
                   setMobilePane('options')
                 }}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  padding: '7px 10px',
-                  borderRadius: '8px',
-                  border: showUsagePane
-                    ? '1px solid rgba(16, 185, 129, 0.45)'
-                    : '1px solid transparent',
-                  background: showUsagePane ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
-                  color: 'inherit',
-                  fontSize: '12.5px',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <span className="model-spotlight-usage-label">
                   <Gauge size={14} />
                   <span>View Usage</span>
                 </span>
-                <ChevronRight size={14} style={{ opacity: 0.7 }} />
+                <ChevronRight size={14} className="model-spotlight-usage-chevron" />
               </button>
             </div>
           </div>
