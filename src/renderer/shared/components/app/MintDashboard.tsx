@@ -129,7 +129,7 @@ function getConversationIdFromUrl(): string | null {
   if (typeof window === 'undefined') return null
   const pathname = window.location.pathname || ''
   const hash = (window.location.hash || '').replace(/^#/, '')
-  const target = pathname || hash
+  const target = pathname && pathname !== '/' && pathname !== '/index.html' ? pathname : hash
 
   const match = target.match(/^\/chat\/(.+)$/i) || target.match(/^\/c\/(.+)$/i)
   if (match && match[1]) {

@@ -85,26 +85,93 @@ fn executable() -> Result<PathBuf, String> {
     Err("Mint CLI executable was not found. Install mint or place it beside the Desktop executable.".into())
 }
 
+const MINT_WEB_BASE_URL: &str = "http://localhost:9000";
+
+fn percent_encode_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn open_browser_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    }
+}
+
+/// Resolves the Mint Web target URL for the current chat session.
+///
+/// If `chat_id` corresponds to an existing session in `memory` that already
+/// contains at least one interaction, returns `http://localhost:9000/#/chat/<id>`.
+/// Otherwise (unsaved/empty session or no `chat_id`), returns `http://localhost:9000`.
+pub fn resolve_target_url_in_store(
+    memory: &crate::MemoryStore,
+    cwd: &Path,
+    chat_id: Option<&str>,
+) -> String {
+    let Some(raw) = chat_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return MINT_WEB_BASE_URL.to_string();
+    };
+    let scoped = crate::scoped_chat_id(raw, Some(&cwd.to_string_lossy()));
+    for candidate in [raw, scoped.as_str()] {
+        if let Ok(items) = memory.recent_interactions_for_chat(candidate, 1) {
+            if !items.is_empty() {
+                return format!(
+                    "{MINT_WEB_BASE_URL}/#/chat/{}",
+                    percent_encode_segment(candidate)
+                );
+            }
+        }
+    }
+    MINT_WEB_BASE_URL.to_string()
+}
+
+pub fn resolve_target_url(cwd: &Path, chat_id: Option<&str>) -> String {
+    let Ok(memory) = crate::MemoryStore::open_default() else {
+        return MINT_WEB_BASE_URL.to_string();
+    };
+    resolve_target_url_in_store(&memory, cwd, chat_id)
+}
+
 pub fn command(
     cwd: &Path,
     rest: &str,
+    chat_id: Option<&str>,
     owner: Option<String>,
     config: &MintConfig,
 ) -> Result<String, String> {
     if !rest.trim().is_empty() {
         return Err("Usage: /mint-web".into());
     }
+    let target_url = resolve_target_url(cwd, chat_id);
     let mut program = Command::new(executable()?);
-    program.args(["web", "--open"]);
+    program.args(["web", "--open", "--url", &target_url]);
     let launch = launch(cwd, owner, config, program, &[9000, 3000])?;
     let id = launch.job_id;
     let browser_notice = if launch.reused {
-        "Mint Web is already running. Open the URL above to return to it."
+        open_browser_url(&target_url);
+        "Mint Web is already running — opening the URL above in your browser."
     } else {
         "Your browser will open automatically when ready."
     };
     Ok(format!(
-        "Mint Web background terminal: `{id}`\n\nMint Web: **http://localhost:9000**\n{browser_notice}\n\nIt stops when this Mint backend closes. Use `/shells show {id}` for startup logs or `/shells stop {id}` to stop it."
+        "Mint Web background terminal: `{id}`\n\nMint Web: **{target_url}**\n{browser_notice}\n\nIt stops when this Mint backend closes. Use `/shells show {id}` for startup logs or `/shells stop {id}` to stop it."
     ))
 }
 
@@ -181,5 +248,35 @@ mod tests {
         assert!(!next.reused);
         assert_ne!(first.job_id, next.job_id);
         crate::bg_shell::kill_job(&next.job_id).unwrap();
+    }
+
+    #[test]
+    fn resolve_target_url_opens_session_when_it_has_messages_and_root_otherwise() {
+        let dir = std::env::temp_dir().join(format!("mint_web_url_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("memory.db");
+        let memory = crate::MemoryStore::open(&db);
+
+        // No chat_id -> root
+        assert_eq!(
+            resolve_target_url_in_store(&memory, &dir, None),
+            "http://localhost:9000"
+        );
+        // Unsaved/empty session -> root
+        assert_eq!(
+            resolve_target_url_in_store(&memory, &dir, Some("chat-empty")),
+            "http://localhost:9000"
+        );
+
+        // Session with at least one message -> deep link into that session
+        memory
+            .add_interaction_for_chat("chat-active-1", "hello", "hi there", "gemini", "gemini-2.5-flash")
+            .unwrap();
+        assert_eq!(
+            resolve_target_url_in_store(&memory, &dir, Some("chat-active-1")),
+            "http://localhost:9000/#/chat/chat-active-1"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

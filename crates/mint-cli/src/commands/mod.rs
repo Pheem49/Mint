@@ -145,6 +145,9 @@ pub enum Command {
         /// Open the default browser once the web UI and API are ready.
         #[arg(long, default_value_t = false, conflicts_with = "tailscale")]
         open: bool,
+        /// Target URL to open when `--open` is enabled (defaults to http://localhost:9000).
+        #[arg(long)]
+        url: Option<String>,
         /// Force development mode with Hot Module Replacement (HMR)
         #[arg(long, default_value_t = false, conflicts_with = "tailscale")]
         dev: bool,
@@ -386,7 +389,8 @@ pub async fn dispatch(cmd: Command, config: &mut MintConfig, cli: &crate::Cli) -
             dev,
             tailscale,
             open,
-        } => agent::handle_web(dev, tailscale, open).await,
+            url,
+        } => agent::handle_web(dev, tailscale, open, url).await,
         Command::Api { port } => agent::handle_api(port).await,
         Command::Gateway { command } => agent::handle_gateway(command).await,
         Command::Chat {

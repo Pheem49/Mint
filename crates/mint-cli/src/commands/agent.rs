@@ -472,22 +472,37 @@ async fn wait_for_web(urls: &[&str], timeout: std::time::Duration) -> Result<()>
     })
 }
 
-pub async fn handle_web(dev: bool, tailscale: bool, open: bool) -> Result<()> {
+pub async fn handle_web(
+    dev: bool,
+    tailscale: bool,
+    open: bool,
+    url: Option<String>,
+) -> Result<()> {
     if tailscale {
         return super::tailnet_web::run().await;
     }
-    let browser = open.then(|| tokio::spawn(async {
-        let result = async {
-            wait_for_web(
-                &["http://127.0.0.1:9000/", "http://127.0.0.1:3000/api/status"],
-                std::time::Duration::from_secs(120),
-            ).await?;
-            actions::open_system_handler("http://localhost:9000")
-        }.await;
-        if let Err(error) = result {
-            eprintln!("Could not open Mint Web automatically: {error}. Open http://localhost:9000 manually once ready.");
-        }
-    }));
+    let target_url = url
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| "http://localhost:9000".to_string());
+    let browser = open.then(|| {
+        let open_url = target_url.clone();
+        tokio::spawn(async move {
+            let result = async {
+                wait_for_web(
+                    &["http://127.0.0.1:9000/", "http://127.0.0.1:3000/api/status"],
+                    std::time::Duration::from_secs(120),
+                )
+                .await?;
+                actions::open_system_handler(&open_url)
+            }
+            .await;
+            if let Err(error) = result {
+                eprintln!(
+                    "Could not open Mint Web automatically: {error}. Open {open_url} manually once ready."
+                );
+            }
+        })
+    });
     let result = launch_mint_target("web".into(), dev).await;
     if let Some(browser) = browser {
         browser.abort();

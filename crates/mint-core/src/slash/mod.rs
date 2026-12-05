@@ -233,7 +233,7 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
         };
     }
     match token.as_str() {
-        "/mint-web" => match crate::system::mint_web::command(&req.workspace(), rest, None, config) { Ok(text) => message(text), Err(err) => error(err) },
+        "/mint-web" => match crate::system::mint_web::command(&req.workspace(), rest, req.chat_id.as_deref(), None, config) { Ok(text) => message(text), Err(err) => error(err) },
         "/shells" if !req.is_cli() => match crate::bg_shell::shells_command(rest, &req.workspace(), &None, config) {
             Ok(text) => message(text), Err(err) => error(err.to_string()),
         },
