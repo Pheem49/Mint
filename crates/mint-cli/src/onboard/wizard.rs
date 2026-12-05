@@ -6,9 +6,15 @@ pub struct OnboardWizard {
     #[allow(dead_code)]
     pub theme: terminal_theme::TuiTheme,
 
-    // Step 1: Core AI (Google Gemini API Key + Model Selection)
+    // Step 1: Core AI (Google Gemini API Key / OAuth / CLI + Model Selection)
     pub gemini_key: String,
     pub gemini_masked: bool,
+    pub gemini_auth_method: String,
+    pub openai_auth_method: String,
+    pub anthropic_auth_method: String,
+    pub oauth_rx: Option<mpsc::Receiver<(String, Result<String, String>)>>,
+    pub oauth_in_progress: Option<String>,
+    pub oauth_feedback: Option<(bool, String)>,
     pub is_verifying: bool,
     pub verify_error: Option<String>,
     pub verify_rx: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
@@ -100,14 +106,18 @@ impl OnboardWizard {
                 name: "Anthropic (Claude) API",
                 key: "anthropic",
                 description: "Claude 3.7 Sonnet, 3.5 Sonnet, Haiku models",
-                enabled: !config.anthropic_api_key.is_empty() || has_detected("anthropic"),
+                enabled: !config.anthropic_api_key.is_empty()
+                    || mint_core::provider_auth::provider_is_configured(&config, "anthropic")
+                    || has_detected("anthropic"),
             },
             OnboardService {
                 category: "AI Providers",
                 name: "OpenAI API",
                 key: "openai",
                 description: "GPT-4o, o1, o3-mini models",
-                enabled: !config.openai_api_key.is_empty() || has_detected("openai"),
+                enabled: !config.openai_api_key.is_empty()
+                    || mint_core::provider_auth::provider_is_configured(&config, "openai")
+                    || has_detected("openai"),
             },
             OnboardService {
                 category: "AI Providers",
@@ -341,12 +351,29 @@ impl OnboardWizard {
             config.api_key.clone()
         };
 
+        let gemini_auth_method = mint_core::provider_auth::auth_method_for_provider(&config, "gemini")
+            .as_str()
+            .to_string();
+        let openai_auth_method = mint_core::provider_auth::auth_method_for_provider(&config, "openai")
+            .as_str()
+            .to_string();
+        let anthropic_auth_method =
+            mint_core::provider_auth::auth_method_for_provider(&config, "anthropic")
+                .as_str()
+                .to_string();
+
         let mut wizard = Self {
             config,
             step: OnboardStep::CoreAi,
             theme: terminal_theme::TuiTheme::Auto,
             gemini_key,
             gemini_masked: true,
+            gemini_auth_method,
+            openai_auth_method,
+            anthropic_auth_method,
+            oauth_rx: None,
+            oauth_in_progress: None,
+            oauth_feedback: None,
             is_verifying: false,
             verify_error: None,
             verify_rx: None,
@@ -1454,6 +1481,231 @@ impl OnboardWizard {
                 _ => {}
             }
         }
+        self.config.gemini_auth_method = self.gemini_auth_method.clone();
+        self.config.openai_auth_method = self.openai_auth_method.clone();
+        self.config.anthropic_auth_method = self.anthropic_auth_method.clone();
+    }
+
+    pub fn auth_method_for(&self, provider: &str) -> &str {
+        match provider {
+            "gemini" => self.gemini_auth_method.as_str(),
+            "openai" => self.openai_auth_method.as_str(),
+            "anthropic" => self.anthropic_auth_method.as_str(),
+            _ => "api_key",
+        }
+    }
+
+    pub fn cycle_auth_method(&mut self, provider: &str, delta: isize) {
+        let options: &[&str] = match provider {
+            "gemini" | "openai" => &["api_key", "oauth", "cli"],
+            "anthropic" => &["api_key", "cli"],
+            _ => return,
+        };
+        let current = self.auth_method_for(provider);
+        let idx = options.iter().position(|&m| m == current).unwrap_or(0) as isize;
+        let next_idx = (idx + delta).rem_euclid(options.len() as isize) as usize;
+        let next = options[next_idx].to_string();
+        match provider {
+            "gemini" => {
+                self.gemini_auth_method = next.clone();
+                self.config.gemini_auth_method = next;
+            }
+            "openai" => {
+                self.openai_auth_method = next.clone();
+                self.config.openai_auth_method = next;
+            }
+            "anthropic" => {
+                self.anthropic_auth_method = next.clone();
+                self.config.anthropic_auth_method = next;
+            }
+            _ => {}
+        }
+        self.oauth_feedback = None;
+    }
+
+    fn trigger_provider_oauth(&mut self, provider: &str) {
+        if self.oauth_rx.is_some() {
+            return;
+        }
+        let provider_owned = provider.to_string();
+        let cfg = self.config.clone();
+        let (tx, rx) = mpsc::channel();
+        self.oauth_rx = Some(rx);
+        self.oauth_in_progress = Some(provider_owned.clone());
+        self.oauth_feedback = None;
+
+        tokio::spawn(async move {
+            let res = mint_core::provider_auth::start_provider_oauth(&cfg, &provider_owned)
+                .await
+                .map(|rec| {
+                    let who = rec
+                        .email
+                        .as_deref()
+                        .or(rec.account_id.as_deref())
+                        .unwrap_or("active session");
+                    format!("Signed in ({who}, via {})", rec.source)
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send((provider_owned, res));
+        });
+    }
+
+    fn trigger_provider_cli_import(&mut self, provider: &str) {
+        match mint_core::provider_auth::import_cli_credentials(provider) {
+            Ok(rec) => {
+                let who = rec
+                    .email
+                    .as_deref()
+                    .or(rec.account_id.as_deref())
+                    .unwrap_or("imported session");
+                match provider {
+                    "gemini" => {
+                        self.gemini_auth_method = "oauth".to_string();
+                        self.config.gemini_auth_method = "oauth".to_string();
+                    }
+                    "openai" => {
+                        self.openai_auth_method = "oauth".to_string();
+                        self.config.openai_auth_method = "oauth".to_string();
+                    }
+                    _ => {}
+                }
+                self.oauth_feedback = Some((true, format!("Imported {who} ({})", rec.source)));
+            }
+            Err(e) => {
+                self.oauth_feedback = Some((false, e.to_string()));
+            }
+        }
+    }
+
+    fn render_auth_method_bar(&self, provider: &str) -> Line<'static> {
+        let current = self.auth_method_for(provider);
+        let items: &[(&str, &str)] = match provider {
+            "gemini" => &[
+                ("api_key", "API Key"),
+                ("oauth", "Google OAuth"),
+                ("cli", "CLI Bridge"),
+            ],
+            "openai" => &[
+                ("api_key", "API Key"),
+                ("oauth", "ChatGPT OAuth"),
+                ("cli", "Codex CLI"),
+            ],
+            "anthropic" => &[("api_key", "API Key"), ("cli", "Claude Code CLI")],
+            _ => return Line::from(""),
+        };
+
+        let mut spans = vec![Span::styled(" Auth: ", Style::default().fg(MUTED))];
+        for (i, (id, label)) in items.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
+            }
+            if *id == current {
+                spans.push(Span::styled(
+                    format!(" ● {label} "),
+                    Style::default()
+                        .fg(SELECTION_TEXT)
+                        .bg(SELECTION_BACKGROUND)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            } else {
+                spans.push(Span::styled(
+                    format!(" ○ {label} "),
+                    Style::default().fg(MUTED),
+                ));
+            }
+        }
+        spans.push(Span::styled(
+            "  [Ctrl+A: Switch]",
+            Style::default().fg(BLUE),
+        ));
+        Line::from(spans)
+    }
+
+    fn render_non_apikey_box(&self, provider: &str, method: &str, is_focused: bool) -> Paragraph<'static> {
+        let status = mint_core::provider_auth::provider_auth_status(&self.config, provider);
+        let border_color = if is_focused { TEXT } else { SUBTLE };
+        let title_label = match (provider, method) {
+            ("gemini", "oauth") => " Google Account (OAuth) ",
+            ("openai", "oauth") => " ChatGPT Subscription (OAuth) ",
+            ("gemini", "cli") => " agy / Gemini CLI Bridge ",
+            ("openai", "cli") => " Codex CLI Bridge ",
+            ("anthropic", "cli") => " Claude Code CLI Bridge ",
+            _ => " Authentication ",
+        };
+
+        let mut line_spans = Vec::new();
+        if method == "oauth" {
+            if self.oauth_in_progress.as_deref() == Some(provider) {
+                let spinner_chars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+                let sp = spinner_chars[self.spinner_tick % spinner_chars.len()];
+                line_spans.push(Span::styled(
+                    format!("{sp} Waiting for browser sign-in..."),
+                    Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+                ));
+            } else if status.oauth_connected {
+                let who = status
+                    .account_label
+                    .as_deref()
+                    .unwrap_or("active session");
+                line_spans.push(Span::styled(
+                    format!("✔ Connected ({who})  "),
+                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                ));
+                line_spans.push(Span::styled(
+                    "[Ctrl+O: Re-sign in · Tab: Models]",
+                    Style::default().fg(MUTED),
+                ));
+            } else {
+                let action = if provider == "openai" {
+                    "Sign in with ChatGPT"
+                } else {
+                    "Sign in with Google"
+                };
+                line_spans.push(Span::styled(
+                    format!("Not connected — [Ctrl+O] {action}"),
+                    Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+                ));
+                if status.cli_credentials_detected {
+                    line_spans.push(Span::styled(
+                        " · [Ctrl+I] Import CLI Session",
+                        Style::default().fg(TEXT),
+                    ));
+                }
+            }
+        } else if status.cli.installed {
+            let ver = status
+                .cli
+                .version
+                .as_deref()
+                .map(|v| format!(" ({v})"))
+                .unwrap_or_default();
+            line_spans.push(Span::styled(
+                format!("✔ Detected `{}`{ver}", status.cli.binary),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            line_spans.push(Span::styled(
+                format!("⚠ CLI binary `{}` not found on PATH", status.cli.binary),
+                Style::default().fg(MUTED),
+            ));
+        }
+
+        if let Some((ok, ref msg)) = self.oauth_feedback {
+            line_spans.push(Span::styled(
+                format!("  • {msg}"),
+                Style::default().fg(if ok { TEXT } else { Color::Red }),
+            ));
+        }
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(border_color))
+            .title(Span::styled(
+                title_label,
+                Style::default().fg(if is_focused { TEXT } else { MUTED }).add_modifier(Modifier::BOLD),
+            ));
+        Paragraph::new(Line::from(line_spans)).block(block)
     }
 
     fn trigger_gemini_verify(&mut self) {
@@ -1514,6 +1766,9 @@ impl OnboardWizard {
         };
 
         let mut test_config = self.config.clone();
+        test_config.gemini_auth_method = self.gemini_auth_method.clone();
+        test_config.openai_auth_method = self.openai_auth_method.clone();
+        test_config.anthropic_auth_method = self.anthropic_auth_method.clone();
         match svc_key.as_str() {
             "anthropic" => test_config.anthropic_api_key = key_val,
             "openai" => test_config.openai_api_key = key_val,
@@ -1539,6 +1794,33 @@ impl OnboardWizard {
     }
 
     fn poll_async_tasks(&mut self) {
+        // Provider OAuth browser sign-in callback
+        if let Some(rx) = &self.oauth_rx {
+            if let Ok((provider, res)) = rx.try_recv() {
+                self.oauth_in_progress = None;
+                match res {
+                    Ok(msg) => {
+                        match provider.as_str() {
+                            "gemini" => {
+                                self.gemini_auth_method = "oauth".to_string();
+                                self.config.gemini_auth_method = "oauth".to_string();
+                            }
+                            "openai" => {
+                                self.openai_auth_method = "oauth".to_string();
+                                self.config.openai_auth_method = "oauth".to_string();
+                            }
+                            _ => {}
+                        }
+                        self.oauth_feedback = Some((true, msg));
+                    }
+                    Err(err) => {
+                        self.oauth_feedback = Some((false, err));
+                    }
+                }
+                self.oauth_rx = None;
+            }
+        }
+
         // Step 1: Gemini verification
         if let Some(rx) = &self.verify_rx {
             if let Ok(res) = rx.try_recv() {
@@ -1673,11 +1955,24 @@ impl OnboardWizard {
             self.gemini_masked = !self.gemini_masked;
             return None;
         }
+        if is_ctrl && key.code == KeyCode::Char('a') {
+            self.cycle_auth_method("gemini", 1);
+            return None;
+        }
+        if is_ctrl && key.code == KeyCode::Char('o') && self.gemini_auth_method == "oauth" {
+            self.trigger_provider_oauth("gemini");
+            return None;
+        }
+        if is_ctrl && key.code == KeyCode::Char('i') && self.gemini_auth_method == "oauth" {
+            self.trigger_provider_cli_import("gemini");
+            return None;
+        }
 
-        // Tab switches focus between API Key (0) and Model List (1)
+        // Tab switches focus between Auth/API Key (0) and Model List (1)
         if key.code == KeyCode::Tab || key.code == KeyCode::BackTab {
             self.gemini_focus = if self.gemini_focus == 0 { 1 } else { 0 };
             if self.gemini_focus == 1
+                && self.gemini_auth_method == "api_key"
                 && !self.gemini_key.trim().is_empty()
                 && self.verify_rx.is_none()
                 && !self.is_verifying
@@ -1688,6 +1983,31 @@ impl OnboardWizard {
         }
 
         if self.gemini_focus == 0 {
+            if self.gemini_auth_method != "api_key" {
+                match key.code {
+                    KeyCode::Left => self.cycle_auth_method("gemini", -1),
+                    KeyCode::Right => self.cycle_auth_method("gemini", 1),
+                    KeyCode::Down => {
+                        self.gemini_focus = 1;
+                    }
+                    KeyCode::Enter => {
+                        if self.gemini_auth_method == "oauth" {
+                            let st =
+                                mint_core::provider_auth::provider_auth_status(&self.config, "gemini");
+                            if st.oauth_connected {
+                                self.gemini_focus = 1;
+                            } else {
+                                self.trigger_provider_oauth("gemini");
+                            }
+                        } else {
+                            self.gemini_focus = 1;
+                        }
+                    }
+                    _ => {}
+                }
+                return None;
+            }
+
             // Focused on API Key
             match key.code {
                 KeyCode::Down => {
@@ -1745,6 +2065,7 @@ impl OnboardWizard {
                         if !self.custom_gemini_model.trim().is_empty() {
                             self.config.gemini_model = self.custom_gemini_model.trim().to_string();
                             self.config.api_key = self.gemini_key.trim().to_string();
+                            self.config.gemini_auth_method = self.gemini_auth_method.clone();
                             self.step = OnboardStep::Services;
                         }
                     } else {
@@ -1756,6 +2077,7 @@ impl OnboardWizard {
                             self.config.gemini_model = m.clone();
                         }
                         self.config.api_key = self.gemini_key.trim().to_string();
+                        self.config.gemini_auth_method = self.gemini_auth_method.clone();
                         self.step = OnboardStep::Services;
                     }
                 }
@@ -1838,9 +2160,28 @@ impl OnboardWizard {
         }
 
         let group_idx = self.service_group_idx;
+        let svc_key = self.service_groups[group_idx].service_key;
         let num_fields = self.service_groups[group_idx].field_indices.len();
         let focused_field_rel = self.service_groups[group_idx].focused_field;
         let field_idx = self.service_groups[group_idx].field_indices[focused_field_rel];
+
+        // Provider Auth Method shortcuts for OpenAI and Anthropic
+        if matches!(svc_key, "openai" | "anthropic") {
+            if is_ctrl && key.code == KeyCode::Char('a') {
+                self.cycle_auth_method(svc_key, 1);
+                return None;
+            }
+            if svc_key == "openai" && self.openai_auth_method == "oauth" {
+                if is_ctrl && key.code == KeyCode::Char('o') {
+                    self.trigger_provider_oauth("openai");
+                    return None;
+                }
+                if is_ctrl && key.code == KeyCode::Char('i') {
+                    self.trigger_provider_cli_import("openai");
+                    return None;
+                }
+            }
+        }
 
         // Ctrl+H toggles show_secret if field is secret
         if is_ctrl && key.code == KeyCode::Char('h') {
@@ -1921,6 +2262,40 @@ impl OnboardWizard {
                 }
             }
         } else {
+            // Text field (or OAuth/CLI status box when provider auth != api_key)
+            let non_api_key_mode =
+                matches!(svc_key, "openai" | "anthropic") && self.auth_method_for(svc_key) != "api_key";
+            if non_api_key_mode && focused_field_rel == 0 {
+                match key.code {
+                    KeyCode::Left => self.cycle_auth_method(svc_key, -1),
+                    KeyCode::Right => self.cycle_auth_method(svc_key, 1),
+                    KeyCode::Down => {
+                        if num_fields > 1 {
+                            self.service_groups[group_idx].focused_field = 1;
+                            self.trigger_active_service_fetch();
+                        }
+                    }
+                    KeyCode::Enter => {
+                        if svc_key == "openai" && self.openai_auth_method == "oauth" {
+                            let st =
+                                mint_core::provider_auth::provider_auth_status(&self.config, "openai");
+                            if !st.oauth_connected {
+                                self.trigger_provider_oauth("openai");
+                                return None;
+                            }
+                        }
+                        if num_fields > 1 {
+                            self.service_groups[group_idx].focused_field = 1;
+                            self.trigger_active_service_fetch();
+                        } else {
+                            self.advance_service_group();
+                        }
+                    }
+                    _ => {}
+                }
+                return None;
+            }
+
             // Text field
             match key.code {
                 KeyCode::Down => {
@@ -2144,8 +2519,9 @@ impl OnboardWizard {
             .direction(Direction::Vertical)
             .margin(1)
             .constraints([
-                Constraint::Length(2),                                               // Subtitle
-                Constraint::Length(3),                                               // Key input
+                Constraint::Length(1),                                               // Subtitle
+                Constraint::Length(1),                                               // Auth method bar
+                Constraint::Length(3),                                               // Key input / OAuth box
                 Constraint::Length(1),                                               // Tip line
                 Constraint::Min(8), // Vertical Model List
                 Constraint::Length(if self.is_custom_gemini_model { 3 } else { 0 }), // Custom input
@@ -2155,88 +2531,99 @@ impl OnboardWizard {
 
         // Subtitle
         let subtitle = Paragraph::new(
-            "Gemini is the primary engine powering Mint CLI. Enter your API key and select a model.\nYour key is stored locally in ~/.config/mint/config.json."
+            "Gemini is the primary engine powering Mint CLI. Choose API Key, Google OAuth, or CLI Bridge."
         ).style(Style::default().fg(MUTED));
         frame.render_widget(subtitle, chunks[0]);
+        frame.render_widget(Paragraph::new(self.render_auth_method_bar("gemini")), chunks[1]);
 
-        // Key Input Box
+        // Key Input Box (or OAuth / CLI box)
         let is_key_focused = self.gemini_focus == 0;
-        let mut key_spans = Vec::new();
-        if self.gemini_key.is_empty() {
-            key_spans.push(Span::styled(
-                "(Paste your Gemini API key here with Ctrl+V)",
-                Style::default().fg(MUTED),
-            ));
-        } else if self.gemini_masked {
-            key_spans.push(Span::styled(
-                "•".repeat(self.gemini_key.chars().count().min(50)),
-                Style::default().fg(TEXT),
-            ));
+        if self.gemini_auth_method != "api_key" {
+            let box_widget =
+                self.render_non_apikey_box("gemini", &self.gemini_auth_method, is_key_focused);
+            frame.render_widget(box_widget, chunks[2]);
         } else {
-            key_spans.push(Span::styled(&self.gemini_key, Style::default().fg(TEXT)));
+            let mut key_spans = Vec::new();
+            if self.gemini_key.is_empty() {
+                key_spans.push(Span::styled(
+                    "(Paste your Gemini API key here with Ctrl+V)",
+                    Style::default().fg(MUTED),
+                ));
+            } else if self.gemini_masked {
+                key_spans.push(Span::styled(
+                    "•".repeat(self.gemini_key.chars().count().min(50)),
+                    Style::default().fg(TEXT),
+                ));
+            } else {
+                key_spans.push(Span::styled(&self.gemini_key, Style::default().fg(TEXT)));
+            }
+            if is_key_focused {
+                key_spans.push(Span::styled("█", Style::default().fg(TEXT)));
+            }
+            let key_disp = Line::from(key_spans);
+
+            let mask_hint = if self.gemini_masked {
+                "[Ctrl+H: Show]"
+            } else {
+                "[Ctrl+H: Hide]"
+            };
+
+            let key_border_color = if is_key_focused { TEXT } else { SUBTLE };
+            let key_title = if is_key_focused {
+                Line::from(vec![
+                    Span::styled(
+                        " API Key ",
+                        Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        " [ EDITING ] ",
+                        Style::default()
+                            .fg(SELECTION_TEXT)
+                            .bg(SELECTION_BACKGROUND)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(" "),
+                    Span::styled(mask_hint, Style::default().fg(BLUE)),
+                ])
+            } else if !self.gemini_key.is_empty() {
+                Line::from(vec![
+                    Span::styled(
+                        " ✔ API Key (Configured · Tab to edit) ",
+                        Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(mask_hint, Style::default().fg(MUTED)),
+                ])
+            } else {
+                Line::from(vec![
+                    Span::styled(" API Key (Tab to edit) ", Style::default().fg(MUTED)),
+                    Span::styled(mask_hint, Style::default().fg(MUTED)),
+                ])
+            };
+
+            let key_block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(key_border_color))
+                .title(key_title);
+
+            frame.render_widget(Paragraph::new(key_disp).block(key_block), chunks[2]);
         }
-        if is_key_focused {
-            key_spans.push(Span::styled("█", Style::default().fg(TEXT)));
-        }
-        let key_disp = Line::from(key_spans);
-
-        let mask_hint = if self.gemini_masked {
-            "[Ctrl+H: Show]"
-        } else {
-            "[Ctrl+H: Hide]"
-        };
-
-        let key_border_color = if is_key_focused { TEXT } else { SUBTLE };
-        let key_title = if is_key_focused {
-            Line::from(vec![
-                Span::styled(
-                    " API Key ",
-                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    " [ EDITING ] ",
-                    Style::default()
-                        .fg(SELECTION_TEXT)
-                        .bg(SELECTION_BACKGROUND)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" "),
-                Span::styled(mask_hint, Style::default().fg(BLUE)),
-            ])
-        } else if !self.gemini_key.is_empty() {
-            Line::from(vec![
-                Span::styled(
-                    " ✔ API Key (Configured · Tab to edit) ",
-                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(mask_hint, Style::default().fg(MUTED)),
-            ])
-        } else {
-            Line::from(vec![
-                Span::styled(" API Key (Tab to edit) ", Style::default().fg(MUTED)),
-                Span::styled(mask_hint, Style::default().fg(MUTED)),
-            ])
-        };
-
-        let key_block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(key_border_color))
-            .title(key_title);
-
-        frame.render_widget(Paragraph::new(key_disp).block(key_block), chunks[1]);
 
         // Tip line
         let tip_text = if is_key_focused {
-            "Paste with Ctrl+V. Press [Enter] or [Tab] to switch to model list."
+            match self.gemini_auth_method.as_str() {
+                "oauth" => "Press [Ctrl+O] to sign in with Google, [Ctrl+I] to import CLI session, or [Tab] for models.",
+                "cli" => "Uses local `agy` or `gemini` CLI. Press [Tab]/[Enter] for models, or [Ctrl+A] to switch auth.",
+                _ => "Paste with Ctrl+V. Press [Enter] or [Tab] to switch to model list, or [Ctrl+A] for OAuth/CLI.",
+            }
         } else {
-            "Use [↑/↓] to select a model. Press [Enter] to continue, or [Tab] to edit API key."
+            "Use [↑/↓] to select a model. Press [Enter] to continue, or [Tab] to edit credentials."
         };
         let tip_line = Line::from(vec![
             Span::styled("• Tip: ", Style::default().fg(MUTED)),
             Span::styled(tip_text, Style::default().fg(MUTED)),
         ]);
-        frame.render_widget(Paragraph::new(tip_line), chunks[2]);
+        frame.render_widget(Paragraph::new(tip_line), chunks[3]);
 
         // Vertical Model List
         let is_model_focused = self.gemini_focus == 1;
@@ -2371,7 +2758,7 @@ impl OnboardWizard {
         list_state.select(Some(self.gemini_model_idx));
         frame.render_stateful_widget(
             List::new(model_items).block(list_block),
-            chunks[3],
+            chunks[4],
             &mut list_state,
         );
 
@@ -2421,7 +2808,7 @@ impl OnboardWizard {
             }
             frame.render_widget(
                 Paragraph::new(Line::from(custom_spans)).block(custom_block),
-                chunks[4],
+                chunks[5],
             );
         }
 
@@ -2438,7 +2825,7 @@ impl OnboardWizard {
             .alignment(Alignment::Right)
         } else {
             Paragraph::new(Line::from(vec![
-                Span::styled(" [ Tab: Back to API Key ] ", Style::default().fg(MUTED)),
+                Span::styled(" [ Tab: Back to Auth / Key ] ", Style::default().fg(MUTED)),
                 Span::raw("   "),
                 Span::styled(
                     " [ Enter: Continue to Services ➔ ] ",
@@ -2450,7 +2837,7 @@ impl OnboardWizard {
             ]))
             .alignment(Alignment::Right)
         };
-        frame.render_widget(action_hint, chunks[5]);
+        frame.render_widget(action_hint, chunks[6]);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -2696,87 +3083,110 @@ impl OnboardWizard {
                     ])
                     .split(inner);
 
-                let subtitle = Paragraph::new(format!(
-                    "{}.\nKeys and secrets are stored locally in ~/.config/mint/config.json.",
-                    group.description
-                ))
-                .style(Style::default().fg(MUTED));
-                frame.render_widget(subtitle, chunks[0]);
+                let supports_multi_auth = matches!(group.service_key, "openai" | "anthropic");
+                let active_auth_method = self.auth_method_for(group.service_key);
 
-                // Field 0: Text Input
-                let mut val_spans = Vec::new();
-                if f0.value.is_empty() {
-                    val_spans.push(Span::styled(
-                        format!("(Type or paste {} here)", f0.label),
-                        Style::default().fg(MUTED),
-                    ));
-                } else if f0.is_secret && !f0.show_secret {
-                    val_spans.push(Span::styled(
-                        "•".repeat(f0.value.chars().count().min(50)),
-                        Style::default().fg(TEXT),
-                    ));
-                } else {
-                    val_spans.push(Span::styled(&f0.value, Style::default().fg(TEXT)));
-                }
-                if is_f0_focused {
-                    val_spans.push(Span::styled("█", Style::default().fg(TEXT)));
-                }
-
-                let mask_badge = if f0.is_secret {
-                    if f0.show_secret {
-                        " [Ctrl+H: Hide]"
-                    } else {
-                        " [Ctrl+H: Show]"
-                    }
-                } else {
-                    ""
-                };
-
-                let f0_border = if is_f0_focused { TEXT } else { SUBTLE };
-                let f0_title = if is_f0_focused {
-                    Line::from(vec![
-                        Span::styled(
-                            format!(" {} ", f0.label),
-                            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(
-                            " [ EDITING ] ",
-                            Style::default()
-                                .fg(SELECTION_TEXT)
-                                .bg(SELECTION_BACKGROUND)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::raw(" "),
-                        Span::styled(mask_badge, Style::default().fg(BLUE)),
-                    ])
-                } else if !f0.value.is_empty() {
-                    Line::from(vec![
-                        Span::styled(
-                            format!(" ✔ {} (Configured · Tab to edit) ", f0.label),
-                            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(mask_badge, Style::default().fg(MUTED)),
-                    ])
-                } else {
-                    Line::from(vec![
-                        Span::styled(
-                            format!(" {} (Tab to edit) ", f0.label),
+                if supports_multi_auth {
+                    let header_lines = vec![
+                        Line::from(Span::styled(
+                            format!("{}.", group.description),
                             Style::default().fg(MUTED),
-                        ),
-                        Span::styled(mask_badge, Style::default().fg(MUTED)),
-                    ])
-                };
+                        )),
+                        self.render_auth_method_bar(group.service_key),
+                    ];
+                    frame.render_widget(Paragraph::new(header_lines), chunks[0]);
+                } else {
+                    let subtitle = Paragraph::new(format!(
+                        "{}.\nKeys and secrets are stored locally in ~/.config/mint/config.json.",
+                        group.description
+                    ))
+                    .style(Style::default().fg(MUTED));
+                    frame.render_widget(subtitle, chunks[0]);
+                }
 
-                let f0_block = Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(f0_border))
-                    .title(f0_title);
+                // Field 0: Text Input (or OAuth/CLI box when provider auth != api_key)
+                if supports_multi_auth && active_auth_method != "api_key" {
+                    let auth_box = self.render_non_apikey_box(
+                        group.service_key,
+                        active_auth_method,
+                        is_f0_focused,
+                    );
+                    frame.render_widget(auth_box, chunks[1]);
+                } else {
+                    let mut val_spans = Vec::new();
+                    if f0.value.is_empty() {
+                        val_spans.push(Span::styled(
+                            format!("(Type or paste {} here)", f0.label),
+                            Style::default().fg(MUTED),
+                        ));
+                    } else if f0.is_secret && !f0.show_secret {
+                        val_spans.push(Span::styled(
+                            "•".repeat(f0.value.chars().count().min(50)),
+                            Style::default().fg(TEXT),
+                        ));
+                    } else {
+                        val_spans.push(Span::styled(&f0.value, Style::default().fg(TEXT)));
+                    }
+                    if is_f0_focused {
+                        val_spans.push(Span::styled("█", Style::default().fg(TEXT)));
+                    }
 
-                frame.render_widget(
-                    Paragraph::new(Line::from(val_spans)).block(f0_block),
-                    chunks[1],
-                );
+                    let mask_badge = if f0.is_secret {
+                        if f0.show_secret {
+                            " [Ctrl+H: Hide]"
+                        } else {
+                            " [Ctrl+H: Show]"
+                        }
+                    } else {
+                        ""
+                    };
+
+                    let f0_border = if is_f0_focused { TEXT } else { SUBTLE };
+                    let f0_title = if is_f0_focused {
+                        Line::from(vec![
+                            Span::styled(
+                                format!(" {} ", f0.label),
+                                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                " [ EDITING ] ",
+                                Style::default()
+                                    .fg(SELECTION_TEXT)
+                                    .bg(SELECTION_BACKGROUND)
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                            Span::raw(" "),
+                            Span::styled(mask_badge, Style::default().fg(BLUE)),
+                        ])
+                    } else if !f0.value.is_empty() {
+                        Line::from(vec![
+                            Span::styled(
+                                format!(" ✔ {} (Configured · Tab to edit) ", f0.label),
+                                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(mask_badge, Style::default().fg(MUTED)),
+                        ])
+                    } else {
+                        Line::from(vec![
+                            Span::styled(
+                                format!(" {} (Tab to edit) ", f0.label),
+                                Style::default().fg(MUTED),
+                            ),
+                            Span::styled(mask_badge, Style::default().fg(MUTED)),
+                        ])
+                    };
+
+                    let f0_block = Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .border_style(Style::default().fg(f0_border))
+                        .title(f0_title);
+
+                    frame.render_widget(
+                        Paragraph::new(Line::from(val_spans)).block(f0_block),
+                        chunks[1],
+                    );
+                }
 
                 let tip_text = if is_f0_focused {
                     "Press [Enter] or [Tab] to switch to model selection."

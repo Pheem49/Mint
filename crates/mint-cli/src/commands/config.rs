@@ -140,12 +140,24 @@ pub enum AuthCommand {
     /// Show OAuth subscription and CLI bridge status for all providers.
     Status,
     /// Sign in to a provider subscription via browser OAuth (openai, gemini).
-    Login { provider: String },
+    Login {
+        provider: String,
+        /// Print the authorization URL instead of opening a local browser (for SSH/headless).
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Complete a manual/headless OAuth login using a pasted callback URL or authorization code.
+    Complete {
+        session_id: String,
+        callback_url_or_code: String,
+    },
+    /// Force-refresh the stored OAuth token for a provider.
+    Refresh { provider: String },
     /// Import an existing local CLI OAuth session (~/.codex/auth.json or ~/.gemini/oauth_creds.json).
     Import { provider: String },
     /// Switch a provider's auth method (api_key | oauth | cli).
     Mode { provider: String, method: String },
-    /// Disconnect a stored Mint OAuth session for a provider.
+    /// Disconnect (and best-effort revoke) a stored Mint OAuth session for a provider.
     Logout { provider: String },
     /// Test the active authentication method for a provider.
     Test { provider: String },
@@ -155,7 +167,21 @@ pub async fn handle_auth(command: Option<AuthCommand>) -> Result<()> {
     let mut config = load_config()?;
     let input = match command.unwrap_or(AuthCommand::Status) {
         AuthCommand::Status => "/auth status".to_string(),
-        AuthCommand::Login { provider } => format!("/auth login {provider}"),
+        AuthCommand::Login {
+            provider,
+            no_browser,
+        } => {
+            if no_browser {
+                format!("/auth login {provider} --no-browser")
+            } else {
+                format!("/auth login {provider}")
+            }
+        }
+        AuthCommand::Complete {
+            session_id,
+            callback_url_or_code,
+        } => format!("/auth complete {session_id} {callback_url_or_code}"),
+        AuthCommand::Refresh { provider } => format!("/auth refresh {provider}"),
         AuthCommand::Import { provider } => format!("/auth import {provider}"),
         AuthCommand::Mode { provider, method } => format!("/auth mode {provider} {method}"),
         AuthCommand::Logout { provider } => format!("/auth logout {provider}"),
