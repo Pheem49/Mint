@@ -194,4 +194,30 @@ describe('web search image links', () => {
     expect(html).toContain('<img ')
     expect(html).toContain('Machi%E9%A9%AC%E5%90%89%20No_029')
   })
+
+  it('renders file:// markdown links as inline file chips with icon, full path tooltip, and click handler', () => {
+    const md = 'แก้ไขใน [index.css#L215-L228](file:///home/pheem49/vscode/Project/HBD/src/index.css#L215-L228) และ [`createWorkspacePreview`](file:///home/pheem49/src/workspacePreview.ts#L11-L29)'
+    const onOpenFile = vi.fn()
+    const html = renderToStaticMarkup(renderFormattedMessage(md, [], onOpenFile))
+
+    expect(html).toContain('<button type="button" class="chat-mention chat-file-mention chat-file-link"')
+    expect(html).toContain('title="/home/pheem49/vscode/Project/HBD/src/index.css#L215-L228"')
+    expect(html).toContain('data-file-path="/home/pheem49/vscode/Project/HBD/src/index.css"')
+    expect(html).toContain('index.css#L215-L228')
+    expect(html).toContain('title="/home/pheem49/src/workspacePreview.ts#L11-L29"')
+    expect(html).toContain('data-file-path="/home/pheem49/src/workspacePreview.ts"')
+    expect(html).toContain('createWorkspacePreview')
+    // Must not render as broken empty-href anchor
+    expect(html).not.toContain('href=""')
+  })
+
+  it('renders file:// links as non-interactive chip spans when onOpenFile is omitted', () => {
+    const md = 'ดู [index.css](file:///home/pheem49/src/index.css)'
+    const html = renderToStaticMarkup(renderFormattedMessage(md))
+
+    expect(html).toContain('<span class="chat-mention chat-file-mention chat-file-link"')
+    expect(html).toContain('title="/home/pheem49/src/index.css"')
+    expect(html).not.toContain('<button')
+    expect(html).not.toContain('href=""')
+  })
 })

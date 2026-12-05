@@ -4,7 +4,7 @@
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
 import { Children, cloneElement, Fragment, isValidElement, lazy, memo, Suspense, useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ChatCodeBlock } from '../components/chat/ChatCodeBlock'
 import { parseCardJsonSafely } from './cardJson'
@@ -223,6 +223,96 @@ function flattenText(node: ReactNode): string {
   return ''
 }
 
+/** Shared Material file icon (with generic file SVG fallback) used by both @file mentions and file:// links. */
+function renderFileChipIcon(fileName: string, ext: string): ReactNode {
+  const iconUrl = ext ? materialFileIcon(fileName, ext) : null
+  if (iconUrl) {
+    return (
+      <img
+        src={iconUrl}
+        alt=""
+        width="13"
+        height="13"
+        style={{ width: 13, height: 13, flexShrink: 0, objectFit: 'contain' }}
+        aria-hidden="true"
+        draggable={false}
+      />
+    )
+  }
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ flexShrink: 0 }}
+      aria-hidden="true"
+    >
+      <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+      <polyline points="14 2 14 8 20 8" />
+    </svg>
+  )
+}
+
+export interface ParsedFileLink {
+  filePath: string
+  fragment: string
+  fullDisplayPath: string
+  fileName: string
+  ext: string
+}
+
+/** Preserves file:// URLs for workspace file chips while keeping react-markdown's safe default URL filtering. */
+export function transformMarkdownUrl(url: string): string {
+  const trimmed = url.trim()
+  if (/^file:\/\//i.test(trimmed)) {
+    return trimmed
+  }
+  return defaultUrlTransform(url)
+}
+
+/** Parses a `file://` href (including optional `#L10-L20` fragment) into a clean local path + filename metadata. */
+export function parseFileLinkHref(href: string | undefined): ParsedFileLink | null {
+  if (!href) return null
+  const trimmed = href.trim()
+  if (!/^file:\/\//i.test(trimmed)) return null
+
+  const hashIdx = trimmed.indexOf('#')
+  const rawWithoutHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed
+  const fragment = hashIdx >= 0 ? trimmed.slice(hashIdx) : ''
+
+  let stripped = rawWithoutHash.replace(/^file:\/\//i, '')
+  if (/^localhost\//i.test(stripped)) {
+    stripped = stripped.slice('localhost'.length)
+  }
+  // Windows file:///C:/path -> C:/path
+  if (/^\/[a-zA-Z]:\//.test(stripped)) {
+    stripped = stripped.slice(1)
+  }
+
+  let filePath = stripped
+  try {
+    filePath = decodeURIComponent(stripped)
+  } catch {
+    // Keep undecoded path if percent-encoding is malformed
+  }
+
+  if (!filePath) return null
+  const fileName = filePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || filePath
+  const ext = getExtension(fileName)
+  return {
+    filePath,
+    fragment,
+    fullDisplayPath: fragment ? `${filePath}${fragment}` : filePath,
+    fileName,
+    ext,
+  }
+}
+
 /** Wraps bare "@mention" tokens with styled spans and strips any leftover "[badge:color text]" into plain natural text. */
 function highlightMentions(node: ReactNode, keyPrefix = 'm'): ReactNode {
   if (typeof node === 'string') {
@@ -234,40 +324,13 @@ function highlightMentions(node: ReactNode, keyPrefix = 'm'): ReactNode {
           const rawName = part.slice(1)
           const ext = getExtension(rawName)
           if (ext) {
-            const iconUrl = materialFileIcon(rawName, ext)
             return (
               <span
                 key={`${keyPrefix}-${i}`}
                 className="chat-mention chat-file-mention"
                 title={rawName}
               >
-                {iconUrl ? (
-                  <img
-                    src={iconUrl}
-                    alt=""
-                    width="13"
-                    height="13"
-                    style={{ width: 13, height: 13, flexShrink: 0, objectFit: 'contain' }}
-                    aria-hidden="true"
-                    draggable={false}
-                  />
-                ) : (
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    style={{ flexShrink: 0 }}
-                    aria-hidden="true"
-                  >
-                    <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-                    <polyline points="14 2 14 8 20 8" />
-                  </svg>
-                )}
+                {renderFileChipIcon(rawName, ext)}
                 <span>{rawName}</span>
               </span>
             )
@@ -630,7 +693,13 @@ function renderMessageImage(src: string | undefined, alt: string | undefined, so
   return <ChatMediaImage src={src} alt={alt} sourceUrl={sourceUrl} />
 }
 
-function renderMessageLink(href: string | undefined, children: ReactNode, node: any, sourceByImage?: Map<string, string>): ReactNode {
+function renderMessageLink(
+  href: string | undefined,
+  children: ReactNode,
+  node: any,
+  sourceByImage?: Map<string, string>,
+  onOpenFile?: (filePath: string) => void,
+): ReactNode {
   const imageNode = node?.children?.length === 1 && node.children[0]?.tagName === 'img'
     ? node.children[0]
     : null
@@ -639,6 +708,43 @@ function renderMessageLink(href: string | undefined, children: ReactNode, node: 
     const sourceUrl = sourceByImage?.get(resolveMediaUrl(imageUrl)) || href
     return renderMessageImage(imageUrl, String(imageNode.properties?.alt || ''), sourceUrl)
   }
+
+  const parsedFile = parseFileLinkHref(href)
+  if (parsedFile) {
+    const chipContent = (
+      <>
+        {renderFileChipIcon(parsedFile.fileName, parsedFile.ext)}
+        <span>{children}</span>
+      </>
+    )
+    if (onOpenFile) {
+      return (
+        <button
+          type="button"
+          className="chat-mention chat-file-mention chat-file-link"
+          title={parsedFile.fullDisplayPath}
+          data-file-path={parsedFile.filePath}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onOpenFile(parsedFile.filePath)
+          }}
+        >
+          {chipContent}
+        </button>
+      )
+    }
+    return (
+      <span
+        className="chat-mention chat-file-mention chat-file-link"
+        title={parsedFile.fullDisplayPath}
+        data-file-path={parsedFile.filePath}
+      >
+        {chipContent}
+      </span>
+    )
+  }
+
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className="chat-link">
       {children}
@@ -882,7 +988,11 @@ function splitVideoSegments(text: string): Segment[] {
   return segments
 }
 
-export function renderFormattedMessage(text: string, webSources: WebSearchSource[] = []): ReactNode {
+export function renderFormattedMessage(
+  text: string,
+  webSources: WebSearchSource[] = [],
+  onOpenFile?: (filePath: string) => void,
+): ReactNode {
   const displayText = readableAssistantText(text.replace(/\r\n?/g, '\n'))
   if (!displayText) return null
 
@@ -898,10 +1008,10 @@ export function renderFormattedMessage(text: string, webSources: WebSearchSource
   const sourceByImage = new Map(
     webSources.filter((source) => source.imageUrl).map((source) => [resolveMediaUrl(source.imageUrl!), source.url]),
   )
-  const components = webSources.length === 0 ? mdComponents : {
+  const components = webSources.length === 0 && !onOpenFile ? mdComponents : {
     ...mdComponents,
     a: ({ href, children, node }: { href?: string; children?: ReactNode; node?: any }) =>
-      renderMessageLink(href, children, node, sourceByImage),
+      renderMessageLink(href, children, node, sourceByImage, onOpenFile),
     img: ({ src, alt }: { src?: string; alt?: string }) =>
       renderMessageImage(src, alt, sourceByImage.get(resolveMediaUrl(String(src || '')))),
   }
@@ -917,7 +1027,12 @@ export function renderFormattedMessage(text: string, webSources: WebSearchSource
           )
         }
         return (
-          <ReactMarkdown key={`md-${i}`} remarkPlugins={[remarkGfm]} components={components as Components}>
+          <ReactMarkdown
+            key={`md-${i}`}
+            remarkPlugins={[remarkGfm]}
+            urlTransform={transformMarkdownUrl}
+            components={components as Components}
+          >
             {normalizeListMarkers(segment.value)}
           </ReactMarkdown>
         )
@@ -929,9 +1044,11 @@ export function renderFormattedMessage(text: string, webSources: WebSearchSource
 export const FormattedMessage = memo(function FormattedMessage({
   text,
   sources,
+  onOpenFile,
 }: {
   text: string
   sources?: WebSearchSource[]
+  onOpenFile?: (filePath: string) => void
 }) {
-  return renderFormattedMessage(text, sources)
+  return renderFormattedMessage(text, sources, onOpenFile)
 })

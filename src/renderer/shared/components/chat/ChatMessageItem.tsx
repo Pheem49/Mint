@@ -1,4 +1,5 @@
-import type { ArtifactFile } from '../../utils/artifacts'
+import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
+import { resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
 import React, { useMemo, useState, useRef, useCallback, useEffect } from 'react'
 import { FormattedMessage, renderCopyIcon, renderSpeakerIcon } from '../../utils/markdown'
 import { fallbackNotice } from '../../utils/providers'
@@ -119,6 +120,19 @@ const ChatMessageItem = React.memo(
 
     const hasAttachedImages = Boolean(attachedImages && attachedImages.length > 0)
 
+    const handleOpenFile = useMemo(() => {
+      if (!onOpenArtifact) return undefined
+      const ws = interaction.workspace || undefined
+      return (filePath: string) => {
+        const resolved = resolveWorkspaceRelativePath(filePath, ws)
+        onOpenArtifact({
+          path: resolved,
+          workspacePath: ws,
+          type: detectArtifactType(resolved),
+        })
+      }
+    }, [onOpenArtifact, interaction.workspace])
+
     const memoizedUserContent = useMemo(() => {
       if (!interaction.userText) return null
       const { userText, attachedDocument } = parsedUserPrompt
@@ -126,11 +140,11 @@ const ChatMessageItem = React.memo(
       if (!displayText && !attachedDocument) return null
       return (
         <>
-          {displayText && <FormattedMessage text={displayText} />}
+          {displayText && <FormattedMessage text={displayText} onOpenFile={handleOpenFile} />}
           {attachedDocument && <AttachedDocumentCard document={attachedDocument} />}
         </>
       )
-    }, [interaction.userText, parsedUserPrompt, hasAttachedImages])
+    }, [interaction.userText, parsedUserPrompt, hasAttachedImages, handleOpenFile])
 
     const progress = agentActivitySnapshots[String(interaction.id)] ?? interaction.agentActivity ?? EMPTY_AGENT_PROGRESS
     const hasDrawerActivity = useMemo(() => hasAgentDrawerActivity(progress), [progress])
@@ -145,8 +159,8 @@ const ChatMessageItem = React.memo(
     const webSources = useMemo(() => parseWebSearchSources(progress), [progress])
     const memoizedAiContent = useMemo(() => {
       if (!interaction.aiText) return null
-      return <FormattedMessage text={interaction.aiText} sources={webSources} />
-    }, [interaction.aiText, webSources])
+      return <FormattedMessage text={interaction.aiText} sources={webSources} onOpenFile={handleOpenFile} />
+    }, [interaction.aiText, webSources, handleOpenFile])
 
     if (isSystemEvent) {
       const rawText = interaction.userText || ''

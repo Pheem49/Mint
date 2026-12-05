@@ -40,6 +40,7 @@ import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
 import { SubagentInspectorPanel } from '../activity/SubagentInspectorPanel'
 import { VirtualChatHistory, type VirtualChatHistoryHandle } from './VirtualChatHistory'
 import type { ArtifactFile } from '../../utils/artifacts'
+import { resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
 import type { AgentProgress, ChatResponse, DiffHunk, FileChange, GitCheckpoint, QueuedPrompt, RuntimeStatus } from '../../types'
 import { shouldShowSessionDivider, formatSessionDividerLabel, createTrimmedImagePreview } from '../../utils/ui'
 import { useVoiceInput } from '@/voiceInput'
@@ -457,6 +458,16 @@ export default function ChatPanel({
     setInspectedSubagent(null)
     if (onOpenArtifact) onOpenArtifact(artifact)
     else setActiveArtifact({ ...artifact, workspacePath: artifact.workspacePath ?? workspacePath })
+  })
+
+  const openChatFileLink = useLatestCallback((filePath: string) => {
+    const ws = workspacePath || undefined
+    const resolved = resolveWorkspaceRelativePath(filePath, ws)
+    openArtifact({
+      path: resolved,
+      workspacePath: ws,
+      type: detectArtifactType(resolved),
+    })
   })
 
   const lastAutoOpenedIdRef = useRef<string | number | null>(
@@ -1456,7 +1467,7 @@ export default function ChatPanel({
           <div className="message user-message">
             <div className="bubble-wrapper">
               {liveAttachedImages.length > 0 && <AttachedImageStrip images={liveAttachedImages} onOpenArtifact={openArtifact} />}
-              {liveUserText && <div className="message-bubble"><FormattedMessage text={liveUserText} /></div>}
+              {liveUserText && <div className="message-bubble"><FormattedMessage text={liveUserText} onOpenFile={openChatFileLink} /></div>}
             </div>
           </div>
           {agentMode && (
@@ -1515,7 +1526,7 @@ export default function ChatPanel({
                   {compaction ? (
                     <ContextCompactionStatus key={compaction.index} />
                   ) : throttledStreamedReply ? (
-                    <FormattedMessage text={throttledStreamedReply} sources={liveWebSources} />
+                    <FormattedMessage text={throttledStreamedReply} sources={liveWebSources} onOpenFile={openChatFileLink} />
                   ) : (
                     <div className="thinking-status">
                       <span className="thinking-status-label">
