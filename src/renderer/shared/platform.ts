@@ -110,8 +110,12 @@ export interface MintPlatformApi {
   getProviderUsage?: (forceRefresh?: boolean) => Promise<ProviderUsageReport>
   getUsageAnalytics?: (days?: number, provider?: string) => Promise<UsageAnalyticsReport>
   startProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
+  beginProviderOAuth?: (provider: string, openBrowser?: boolean) => Promise<OAuthSessionStart>
+  pollProviderOAuth?: (sessionId: string) => Promise<OAuthSessionPollResult>
+  completeProviderOAuthManual?: (sessionId: string, callbackInput: string) => Promise<ProviderAuthStatus>
+  refreshProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
   importProviderCliAuth?: (provider: string) => Promise<ProviderAuthStatus>
-  disconnectProviderOAuth?: (provider: string) => Promise<boolean>
+  disconnectProviderOAuth?: (provider: string) => Promise<ProviderDisconnectResult>
   testProviderConnection?: (provider: string, authMethod?: string) => Promise<ProviderConnectionTestResult>
   detectSystemTools(): Promise<DetectedTools>
   sendChatMessage(
@@ -420,6 +424,34 @@ export const runtimePlatform = {
     }
     return platform.startProviderOAuth(provider)
   },
+  beginProviderOAuth: (provider: string, openBrowser?: boolean): Promise<OAuthSessionStart> => {
+    const platform = requireRendererPlatform()
+    if (!platform.beginProviderOAuth) {
+      return Promise.reject(new Error('Split OAuth session is not supported in this environment'))
+    }
+    return platform.beginProviderOAuth(provider, openBrowser)
+  },
+  pollProviderOAuth: (sessionId: string): Promise<OAuthSessionPollResult> => {
+    const platform = requireRendererPlatform()
+    if (!platform.pollProviderOAuth) {
+      return Promise.resolve({ state: 'not_found' })
+    }
+    return platform.pollProviderOAuth(sessionId)
+  },
+  completeProviderOAuthManual: (sessionId: string, callbackInput: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.completeProviderOAuthManual) {
+      return Promise.reject(new Error('Manual OAuth completion is not supported in this environment'))
+    }
+    return platform.completeProviderOAuthManual(sessionId, callbackInput)
+  },
+  refreshProviderOAuth: (provider: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.refreshProviderOAuth) {
+      return Promise.reject(new Error('Token refresh is not supported in this environment'))
+    }
+    return platform.refreshProviderOAuth(provider)
+  },
   importProviderCliAuth: (provider: string): Promise<ProviderAuthStatus> => {
     const platform = requireRendererPlatform()
     if (!platform.importProviderCliAuth) {
@@ -427,11 +459,11 @@ export const runtimePlatform = {
     }
     return platform.importProviderCliAuth(provider)
   },
-  disconnectProviderOAuth: (provider: string): Promise<boolean> => {
+  disconnectProviderOAuth: (provider: string): Promise<ProviderDisconnectResult> => {
     const platform = requireRendererPlatform()
     return platform.disconnectProviderOAuth
       ? platform.disconnectProviderOAuth(provider)
-      : Promise.resolve(false)
+      : Promise.resolve({ removedLocal: false, revokedRemotely: false, detail: 'Not supported' })
   },
   testProviderConnection: (provider: string, authMethod?: string): Promise<ProviderConnectionTestResult> => {
     const platform = requireRendererPlatform()
@@ -449,6 +481,27 @@ export interface DetectedCliInfo {
   installed: boolean
   path?: string | null
   version?: string | null
+}
+
+export interface OAuthSessionStart {
+  sessionId: string
+  provider: string
+  authorizeUrl: string
+  redirectUri: string
+  expiresAt: number
+  loopbackActive: boolean
+}
+
+export type OAuthSessionPollResult =
+  | { state: 'pending'; expiresAt?: number }
+  | { state: 'completed'; status?: ProviderAuthStatus | null }
+  | { state: 'failed'; error: string }
+  | { state: 'not_found' }
+
+export interface ProviderDisconnectResult {
+  removedLocal: boolean
+  revokedRemotely: boolean
+  detail: string
 }
 
 export interface ProviderAuthStatus {

@@ -410,19 +410,124 @@ export async function importProviderCliAuth(provider: string): Promise<import('.
   return invoke<import('../shared/platform').ProviderAuthStatus>('import_provider_cli_auth', { provider })
 }
 
-export async function disconnectProviderOAuth(provider: string): Promise<boolean> {
+export async function beginProviderOAuth(
+  provider: string,
+  openBrowser = false,
+): Promise<import('../shared/platform').OAuthSessionStart> {
+  if (typeof window === 'undefined' || !isTauriRuntime()) {
+    const API_BASE = getApiBase()
+    const res = await authFetch(`${API_BASE}/provider-auth/oauth/begin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, openBrowser: false }),
+      timeoutMs: 12000,
+    })
+    const data = await res.json()
+    if (!res.ok || !data?.ok || !data?.session) {
+      throw new Error(data?.error || 'Failed to start OAuth session')
+    }
+    return data.session
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<import('../shared/platform').OAuthSessionStart>('begin_provider_oauth', {
+    provider,
+    openBrowser,
+  })
+}
+
+export async function pollProviderOAuth(
+  sessionId: string,
+): Promise<import('../shared/platform').OAuthSessionPollResult> {
+  if (typeof window === 'undefined' || !isTauriRuntime()) {
+    const API_BASE = getApiBase()
+    const res = await authFetch(
+      `${API_BASE}/provider-auth/oauth/poll?sessionId=${encodeURIComponent(sessionId)}`,
+      { timeoutMs: 8000 },
+    )
+    if (!res.ok) return { state: 'not_found' }
+    return res.json()
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<import('../shared/platform').OAuthSessionPollResult>('poll_provider_oauth', {
+    sessionId,
+  })
+}
+
+export async function completeProviderOAuthManual(
+  sessionId: string,
+  callbackInput: string,
+): Promise<import('../shared/platform').ProviderAuthStatus> {
+  if (typeof window === 'undefined' || !isTauriRuntime()) {
+    const API_BASE = getApiBase()
+    const res = await authFetch(`${API_BASE}/provider-auth/oauth/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, callbackInput }),
+      timeoutMs: 15000,
+    })
+    const data = await res.json()
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || 'Failed to complete OAuth sign-in')
+    }
+    return data.status
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<import('../shared/platform').ProviderAuthStatus>('complete_provider_oauth_manual', {
+    sessionId,
+    callbackInput,
+  })
+}
+
+export async function refreshProviderOAuth(
+  provider: string,
+): Promise<import('../shared/platform').ProviderAuthStatus> {
+  if (typeof window === 'undefined' || !isTauriRuntime()) {
+    const API_BASE = getApiBase()
+    const res = await authFetch(`${API_BASE}/provider-auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider }),
+      timeoutMs: 15000,
+    })
+    const data = await res.json()
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || 'Failed to refresh OAuth token')
+    }
+    return data.status
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<import('../shared/platform').ProviderAuthStatus>('refresh_provider_oauth', {
+    provider,
+  })
+}
+
+export async function disconnectProviderOAuth(
+  provider: string,
+): Promise<import('../shared/platform').ProviderDisconnectResult> {
   if (typeof window === 'undefined' || !isTauriRuntime()) {
     const API_BASE = getApiBase()
     const res = await authFetch(`${API_BASE}/provider-auth/disconnect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ provider }),
-      timeoutMs: 8000,
+      timeoutMs: 10000,
     })
-    return res.ok
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || 'Failed to disconnect OAuth session')
+    }
+    return (
+      data.result || {
+        removedLocal: true,
+        revokedRemotely: false,
+        detail: 'Disconnected stored OAuth session.',
+      }
+    )
   }
   const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<boolean>('disconnect_provider_oauth', { provider })
+  return invoke<import('../shared/platform').ProviderDisconnectResult>('disconnect_provider_oauth', {
+    provider,
+  })
 }
 
 export async function testProviderConnection(
@@ -2596,6 +2701,10 @@ const _apiCheck: MintPlatformApi = {
   getProviderUsage,
   getUsageAnalytics,
   startProviderOAuth,
+  beginProviderOAuth,
+  pollProviderOAuth,
+  completeProviderOAuthManual,
+  refreshProviderOAuth,
   importProviderCliAuth,
   disconnectProviderOAuth,
   testProviderConnection,

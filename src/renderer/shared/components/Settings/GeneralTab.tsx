@@ -265,7 +265,11 @@ export default function GeneralTab({
       if (mode !== 'api_key') return Boolean(providerAuthStatuses.gemini?.ready)
       return Boolean(config.apiKey?.trim())
     }
-    if (providerId === 'anthropic') return Boolean(config.anthropicApiKey?.trim())
+    if (providerId === 'anthropic') {
+      const mode = config.anthropicAuthMethod || 'api_key'
+      if (mode !== 'api_key') return Boolean(providerAuthStatuses.anthropic?.ready)
+      return Boolean(config.anthropicApiKey?.trim())
+    }
     if (providerId === 'openai') {
       const mode = config.openaiAuthMethod || 'api_key'
       if (mode !== 'api_key') return Boolean(providerAuthStatuses.openai?.ready)
@@ -862,6 +866,25 @@ export default function GeneralTab({
                 <div className="provider-card-title">
                   <SettingsProviderLogo provider="anthropic" />
                   Anthropic Claude
+                  {(() => {
+                    const b = providerAuthBadge('anthropic', config)
+                    return b ? (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
                 </div>
                 <div className="provider-card-actions">
                   {config.aiProvider === 'anthropic' ? (
@@ -897,14 +920,23 @@ export default function GeneralTab({
                     />
                   </div>
                 )}
-                <div className="setting-row">
-                  <label>Anthropic API Key</label>
-                  <ApiKeyInput
-                    value={config.anthropicApiKey}
-                    onChange={(value) => updateField('anthropicApiKey', value)}
-                    placeholder="Enter Anthropic API Key..."
-                  />
-                </div>
+                <ProviderAuthSelector
+                  provider="anthropic"
+                  supportedMethods={['api_key', 'cli']}
+                  authMethod={(config.anthropicAuthMethod || 'api_key') as AuthMethodValue}
+                  status={providerAuthStatuses.anthropic}
+                  onChangeAuthMethod={(method) => updateField('anthropicAuthMethod', method as 'api_key' | 'cli')}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                >
+                  <div className="setting-row">
+                    <label>Anthropic API Key</label>
+                    <ApiKeyInput
+                      value={config.anthropicApiKey}
+                      onChange={(value) => updateField('anthropicApiKey', value)}
+                      placeholder="Enter Anthropic API Key..."
+                    />
+                  </div>
+                </ProviderAuthSelector>
               </div>
             </div>
 
