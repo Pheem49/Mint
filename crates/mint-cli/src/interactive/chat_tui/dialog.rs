@@ -93,6 +93,10 @@ pub(crate) struct DialogState {
     pub input: Option<Vec<char>>,
     pub resume_picker: Option<ResumePickerCore>,
     pub theme_picker: Option<usize>,
+    pub usage_popup: Option<UsagePopupState>,
+    pub auth_popup: Option<AuthPopupState>,
+    pub models_popup: Option<ModelsPopupState>,
+    pub memory_popup: Option<MemoryPopupState>,
     pub update_prompt: bool,
     pub is_tool_details: bool,
     pub reply: mpsc::Sender<DialogAnswer>,
@@ -159,6 +163,10 @@ impl DialogState {
             input: None,
             resume_picker: None,
             theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -184,6 +192,10 @@ impl DialogState {
             input: Some(Vec::new()),
             resume_picker: None,
             theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -220,6 +232,10 @@ impl DialogState {
                 active_chat_id,
             )),
             theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -244,6 +260,128 @@ impl DialogState {
             input: None,
             resume_picker: None,
             theme_picker: Some(active.min(2)),
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_usage_popup(
+        config: mint_core::MintConfig,
+        tab: UsagePopupTab,
+        days: u32,
+        force_refresh: bool,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        Self {
+            title: "Usage & Quota".to_owned(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: Some(UsagePopupState::new(config, tab, days, force_refresh)),
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_auth_popup(
+        config: mint_core::MintConfig,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        Self {
+            title: "Provider Authentication".to_owned(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: Some(AuthPopupState::new(config)),
+            models_popup: None,
+            memory_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_models_popup(
+        config: mint_core::MintConfig,
+        initial_provider: Option<&str>,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        Self {
+            title: "Select Model".to_owned(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: Some(ModelsPopupState::new(config, initial_provider)),
+            memory_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_memory_popup(
+        config: mint_core::MintConfig,
+        workspace_dir: std::path::PathBuf,
+        tab: MemoryPopupTab,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        Self {
+            title: "Memory & Skills".to_owned(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: Some(MemoryPopupState::new(config, workspace_dir, tab)),
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -304,6 +442,19 @@ impl DialogState {
 
     pub fn handle_key(&mut self, key: event::KeyEvent) -> Option<DialogAnswer> {
         use event::{KeyCode, KeyModifiers};
+
+        if let Some(usage) = self.usage_popup.as_mut() {
+            return usage.handle_key(key);
+        }
+        if let Some(auth) = self.auth_popup.as_mut() {
+            return auth.handle_key(key);
+        }
+        if let Some(models) = self.models_popup.as_mut() {
+            return models.handle_key(key);
+        }
+        if let Some(memory) = self.memory_popup.as_mut() {
+            return memory.handle_key(key);
+        }
 
         if self.body_max_scroll.get() > 0 {
             self.body_scroll = self.body_scroll.min(self.body_max_scroll.get());

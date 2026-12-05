@@ -222,6 +222,43 @@ pub(super) async fn handle_legacy_slash_command(
             }
         }
 
+        "/auth" if rest.is_empty() || rest.eq_ignore_ascii_case("status") => {
+            match ui.show_auth_popup(&mut session.config) {
+                Ok(true) => Some(SlashResult::Handled),
+                Ok(false) => None, // Classic CLI fallback to markdown table
+                Err(error) => {
+                    ui.report_error(&error);
+                    Some(SlashResult::Handled)
+                }
+            }
+        }
+
+        "/usage" => {
+            let trimmed = rest.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            let (tab, days, force_refresh) = if lower.starts_with("stats") {
+                let arg = lower.split_whitespace().nth(1).unwrap_or("30d");
+                let d = match arg {
+                    "7" | "7d" => 7,
+                    "90" | "90d" => 90,
+                    "all" | "0" => 0,
+                    _ => 30,
+                };
+                (super::super::chat_tui::UsagePopupTab::Analytics, d, false)
+            } else {
+                let force = lower == "refresh" || lower == "--refresh";
+                (super::super::chat_tui::UsagePopupTab::Quota, 30, force)
+            };
+            match ui.show_usage_popup(&session.config, tab, days, force_refresh) {
+                Ok(true) => Some(SlashResult::Handled),
+                Ok(false) => None, // Classic CLI fallback to shared markdown output
+                Err(error) => {
+                    ui.report_error(&error);
+                    Some(SlashResult::Handled)
+                }
+            }
+        }
+
         "/theme" => {
             let current = crate::terminal_theme::TuiTheme::from_config(&session.config.tui_theme);
             match ui.prompt_theme(current.index()) {
@@ -464,6 +501,28 @@ pub(super) async fn handle_legacy_slash_command(
         }
 
         "/models" => {
+            if rest.split_whitespace().count() <= 1 {
+                let initial_provider = if rest.trim().is_empty() {
+                    None
+                } else {
+                    Some(rest.trim())
+                };
+                match ui.show_models_popup(&mut session.config, initial_provider) {
+                    Ok(Some(Some(display_name))) => {
+                        ui.push_notice(format!("Active model: {display_name}"));
+                        return Some(SlashResult::Handled);
+                    }
+                    Ok(Some(None)) => {
+                        return Some(SlashResult::Handled);
+                    }
+                    Ok(None) => {} // Classic CLI fallback below
+                    Err(error) => {
+                        ui.report_error(&error);
+                        return Some(SlashResult::Handled);
+                    }
+                }
+            }
+
             let selected_provider = if rest.is_empty() {
                 let providers = session.config.available_providers();
                 let choices: Vec<ChoiceItem> = providers
@@ -1847,6 +1906,18 @@ pub(super) async fn handle_legacy_slash_command(
 
             match subcmd {
                 "" | "list" => {
+                    match ui.show_memory_popup(
+                        &mut session.config,
+                        &session.current_dir,
+                        super::super::chat_tui::MemoryPopupTab::Skills,
+                    ) {
+                        Ok(true) => return Some(SlashResult::Handled),
+                        Ok(false) => {} // Classic CLI fallback below
+                        Err(error) => {
+                            ui.report_error(&error);
+                            return Some(SlashResult::Handled);
+                        }
+                    }
                     let skills = load_all_available_skills(&session.current_dir);
                     if skills.is_empty() {
                         println!(
@@ -1899,6 +1970,25 @@ pub(super) async fn handle_legacy_slash_command(
         }
 
         "/memory" => {
+            let (subcmd, args) = rest
+                .split_once(char::is_whitespace)
+                .map(|(c, a)| (c, a.trim()))
+                .unwrap_or((rest, ""));
+            if matches!(subcmd, "" | "list" | "facts" | "skills") {
+                let tab = if subcmd == "skills" {
+                    super::super::chat_tui::MemoryPopupTab::Skills
+                } else {
+                    super::super::chat_tui::MemoryPopupTab::Facts
+                };
+                match ui.show_memory_popup(&mut session.config, &session.current_dir, tab) {
+                    Ok(true) => return Some(SlashResult::Handled),
+                    Ok(false) => {} // Classic CLI fallback below
+                    Err(error) => {
+                        ui.report_error(&error);
+                        return Some(SlashResult::Handled);
+                    }
+                }
+            }
             let memory = match MemoryStore::open_default() {
                 Ok(m) => m,
                 Err(e) => {
@@ -1906,10 +1996,6 @@ pub(super) async fn handle_legacy_slash_command(
                     return Some(SlashResult::Handled);
                 }
             };
-            let (subcmd, args) = rest
-                .split_once(char::is_whitespace)
-                .map(|(c, a)| (c, a.trim()))
-                .unwrap_or((rest, ""));
             match subcmd {
                 "list" | "" => match memory.recent_interactions_for_chat(
                     &mint_core::scoped_chat_id(

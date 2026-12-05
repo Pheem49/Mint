@@ -101,6 +101,34 @@ pub trait CommandUi {
     fn prompt_onboard(&mut self, _config: &mut mint_core::MintConfig) -> Result<bool> {
         Ok(false)
     }
+    fn show_usage_popup(
+        &mut self,
+        _config: &mint_core::MintConfig,
+        _tab: super::chat_tui::UsagePopupTab,
+        _days: u32,
+        _force_refresh: bool,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+    fn show_auth_popup(&mut self, _config: &mut mint_core::MintConfig) -> Result<bool> {
+        Ok(false)
+    }
+    fn show_models_popup(
+        &mut self,
+        _config: &mut mint_core::MintConfig,
+        _initial_provider: Option<&str>,
+    ) -> Result<Option<Option<String>>> {
+        // None = unsupported (fall back to legacy / core slash handler)
+        Ok(None)
+    }
+    fn show_memory_popup(
+        &mut self,
+        _config: &mut mint_core::MintConfig,
+        _workspace_dir: &std::path::Path,
+        _tab: super::chat_tui::MemoryPopupTab,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     fn report_error(&mut self, error: &anyhow::Error);
     fn clear_transcript(&mut self) {}
     fn reload_transcript(&mut self, _chat_id: &str, _workspace: &std::path::Path) {}
@@ -143,6 +171,41 @@ impl<'a> FullScreenCommandUi<'a> {
 impl CommandUi for FullScreenCommandUi<'_> {
     fn prompt_theme(&mut self, current: usize) -> Result<Option<usize>> {
         self.terminal.prompt_theme(self.handle, current)
+    }
+    fn show_usage_popup(
+        &mut self,
+        config: &mint_core::MintConfig,
+        tab: super::chat_tui::UsagePopupTab,
+        days: u32,
+        force_refresh: bool,
+    ) -> Result<bool> {
+        self.terminal
+            .show_usage_popup(self.handle, config.clone(), tab, days, force_refresh)?;
+        Ok(true)
+    }
+    fn show_auth_popup(&mut self, config: &mut mint_core::MintConfig) -> Result<bool> {
+        self.terminal.show_auth_popup(self.handle, config)?;
+        Ok(true)
+    }
+    fn show_models_popup(
+        &mut self,
+        config: &mut mint_core::MintConfig,
+        initial_provider: Option<&str>,
+    ) -> Result<Option<Option<String>>> {
+        let applied = self
+            .terminal
+            .show_models_popup(self.handle, config, initial_provider)?;
+        Ok(Some(applied))
+    }
+    fn show_memory_popup(
+        &mut self,
+        config: &mut mint_core::MintConfig,
+        workspace_dir: &std::path::Path,
+        tab: super::chat_tui::MemoryPopupTab,
+    ) -> Result<bool> {
+        self.terminal
+            .show_memory_popup(self.handle, config, workspace_dir, tab)?;
+        Ok(true)
     }
 
     fn set_theme(&mut self, theme: crate::terminal_theme::TuiTheme) {
