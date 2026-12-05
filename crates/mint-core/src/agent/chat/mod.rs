@@ -541,6 +541,14 @@ pub struct ChatResponse {
     /// "came back down from the model" half. See `input_tokens`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<u32>,
+    /// Prompt tokens served from the provider's prompt cache for this turn,
+    /// when reported. Subset of `input_tokens`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u32>,
+    /// Reasoning / thinking tokens consumed by the model for this turn, when
+    /// reported separately by the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_tokens: Option<u32>,
     /// Model reasoning / chain-of-thought tokens, when reported by reasoning models
     /// (e.g. DeepSeek Reasoner, Claude 3.7 Thinking, Gemini Thinking, or <think> tags).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -566,6 +574,10 @@ pub(super) struct ProviderReply {
     pub(super) input_tokens: Option<u32>,
     /// Completion tokens generated for this call, when reported.
     pub(super) output_tokens: Option<u32>,
+    /// Cached input tokens (subset of `input_tokens`), when reported.
+    pub(super) cached_tokens: Option<u32>,
+    /// Reasoning / thinking tokens consumed for this call, when reported.
+    pub(super) thinking_tokens: Option<u32>,
 }
 
 #[derive(Debug, Error)]
@@ -633,6 +645,8 @@ pub async fn send_chat(
         },
         input_tokens: reply.input_tokens,
         output_tokens: reply.output_tokens,
+        cached_tokens: reply.cached_tokens,
+        thinking_tokens: reply.thinking_tokens,
     };
     record_turn_usage_best_effort(config, request, &response);
     Ok(response)
@@ -648,6 +662,8 @@ fn record_turn_usage_best_effort(
     }
     let input_tokens = response.input_tokens.unwrap_or(0) as u64;
     let output_tokens = response.output_tokens.unwrap_or(0) as u64;
+    let cached_tokens = response.cached_tokens.unwrap_or(0) as u64;
+    let thinking_tokens = response.thinking_tokens.unwrap_or(0) as u64;
     let auth_method = crate::provider_auth::auth_method_for_provider(config, &response.provider)
         .as_str()
         .to_string();
@@ -656,7 +672,7 @@ fn record_turn_usage_best_effort(
         &response.model,
         input_tokens,
         output_tokens,
-        0,
+        cached_tokens,
     );
     let event = crate::memory::UsageEventInput {
         chat_id: request.chat_id.clone(),
@@ -665,8 +681,8 @@ fn record_turn_usage_best_effort(
         auth_method,
         input_tokens,
         output_tokens,
-        cached_tokens: 0,
-        thinking_tokens: 0,
+        cached_tokens,
+        thinking_tokens,
         estimated_cost_usd,
     };
     tokio::task::spawn_blocking(move || {
@@ -732,6 +748,8 @@ where
         },
         input_tokens: reply.input_tokens,
         output_tokens: reply.output_tokens,
+        cached_tokens: reply.cached_tokens,
+        thinking_tokens: reply.thinking_tokens,
     };
     record_turn_usage_best_effort(config, request, &response);
     Ok(response)

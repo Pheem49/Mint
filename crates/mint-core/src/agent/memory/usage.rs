@@ -70,6 +70,21 @@ pub struct DailyUsageBucket {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ModelUsageBreakdown {
+    pub provider: String,
+    pub model: String,
+    pub cost_usd: f64,
+    pub cost_share_pct: f64,
+    pub total_tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub thinking_tokens: u64,
+    pub turns: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct UsageAnalyticsReport {
     /// Window length in days (`7`, `30`, `90`, or `0` for all time).
     pub days: u32,
@@ -78,7 +93,15 @@ pub struct UsageAnalyticsReport {
     pub total_turns: u64,
     pub totals: UsageTotals,
     pub by_provider: Vec<ProviderUsageBreakdown>,
+    #[serde(default)]
+    pub by_model: Vec<ModelUsageBreakdown>,
     pub daily: Vec<DailyUsageBucket>,
+    /// Earliest recorded event timestamp (unix seconds) in `usage_events`.
+    #[serde(default)]
+    pub first_recorded_at: Option<i64>,
+    /// Timestamp (unix seconds) when this report was computed.
+    #[serde(default)]
+    pub generated_at: i64,
 }
 
 /// Estimates equivalent public API cost in USD for a single turn.
@@ -414,6 +437,93 @@ impl MemoryStore {
             }
         }
 
+        // 2b. Per-model breakdown
+        let mut by_model = Vec::new();
+        {
+            let sql = if normalized_filter.is_some() {
+                "SELECT provider, model, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cached_tokens), 0), COALESCE(SUM(thinking_tokens), 0), COALESCE(SUM(estimated_cost_usd), 0.0)
+                 FROM usage_events
+                 WHERE created_at >= ?1 AND provider = ?2
+                 GROUP BY provider, model
+                 ORDER BY SUM(estimated_cost_usd) DESC, SUM(input_tokens + output_tokens) DESC"
+            } else {
+                "SELECT provider, model, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cached_tokens), 0), COALESCE(SUM(thinking_tokens), 0), COALESCE(SUM(estimated_cost_usd), 0.0)
+                 FROM usage_events
+                 WHERE created_at >= ?1
+                 GROUP BY provider, model
+                 ORDER BY SUM(estimated_cost_usd) DESC, SUM(input_tokens + output_tokens) DESC"
+            };
+            let mut stmt = conn.prepare(sql)?;
+            let rows = if let Some(pf) = normalized_filter {
+                stmt.query_map(params![cutoff_ts, pf], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, f64>(7)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+            } else {
+                stmt.query_map(params![cutoff_ts], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, f64>(7)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+            };
+
+            for (prov, model_name, turns, p_in, p_out, p_cached, p_thinking, p_cost) in rows {
+                let p_in_u = p_in.max(0) as u64;
+                let p_out_u = p_out.max(0) as u64;
+                let p_total = p_in_u.saturating_add(p_out_u);
+                let share = if total_cost_usd > 0.0 {
+                    (p_cost / total_cost_usd) * 100.0
+                } else if total_tokens > 0 {
+                    (p_total as f64 / total_tokens as f64) * 100.0
+                } else {
+                    0.0
+                };
+                by_model.push(ModelUsageBreakdown {
+                    provider: prov,
+                    model: model_name,
+                    cost_usd: p_cost,
+                    cost_share_pct: (share * 10.0).round() / 10.0,
+                    total_tokens: p_total,
+                    input_tokens: p_in_u,
+                    output_tokens: p_out_u,
+                    cached_tokens: p_cached.max(0) as u64,
+                    thinking_tokens: p_thinking.max(0) as u64,
+                    turns: turns.max(0) as u64,
+                });
+            }
+        }
+
+        let first_recorded_at: Option<i64> = if let Some(pf) = normalized_filter {
+            conn.query_row(
+                "SELECT MIN(created_at) FROM usage_events WHERE provider = ?1",
+                params![pf],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten()
+        } else {
+            conn.query_row("SELECT MIN(created_at) FROM usage_events", [], |r| r.get(0))
+                .ok()
+                .flatten()
+        };
+
         Ok(UsageAnalyticsReport {
             days,
             total_cost_usd,
@@ -428,7 +538,10 @@ impl MemoryStore {
                 uncached_tokens,
             },
             by_provider,
+            by_model,
             daily: daily_map.into_values().collect(),
+            first_recorded_at,
+            generated_at: Local::now().timestamp(),
         })
     }
 }

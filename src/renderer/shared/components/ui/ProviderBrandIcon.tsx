@@ -1,7 +1,8 @@
 import React from 'react'
-import anthropicLogo from '@lobehub/icons-static-svg/icons/anthropic.svg?url'
+import claudeLogo from '@lobehub/icons-static-svg/icons/claude.svg?url'
 import deepseekLogo from '@lobehub/icons-static-svg/icons/deepseek-color.svg?url'
 import geminiLogo from '@lobehub/icons-static-svg/icons/gemini-color.svg?url'
+import grokLogo from '@lobehub/icons-static-svg/icons/grok.svg?url'
 import groqLogo from '@lobehub/icons-static-svg/icons/groq.svg?url'
 import huggingFaceLogo from '@lobehub/icons-static-svg/icons/huggingface-color.svg?url'
 import lmStudioLogo from '@lobehub/icons-static-svg/icons/lmstudio.svg?url'
@@ -28,11 +29,13 @@ interface LogoEntry {
 }
 
 const BRAND_LOGOS: Record<string, LogoEntry> = {
-  anthropic: { src: anthropicLogo, color: '#d97757' },
-  claude: { src: anthropicLogo, color: '#d97757' },
+  anthropic: { src: claudeLogo, color: '#d97757' },
+  claude: { src: claudeLogo, color: '#d97757' },
   deepseek: { src: deepseekLogo },
   gemini: { src: geminiLogo },
   google: { src: geminiLogo },
+  grok: { src: grokLogo, color: '#38bdf8' },
+  xai: { src: grokLogo, color: '#38bdf8' },
   groq: { src: groqLogo, color: '#f97316' },
   huggingface: { src: huggingFaceLogo },
   hf: { src: huggingFaceLogo },
@@ -56,7 +59,15 @@ export function matchProviderKey(provider = '', model = ''): string | null {
   if (combined.includes('deepseek')) return 'deepseek'
   if (combined.includes('gemini') || combined.includes('google')) return 'gemini'
   if (combined.includes('claude') || combined.includes('anthropic')) return 'anthropic'
-  if (combined.includes('openai') || combined.includes('gpt')) return 'openai'
+  if (combined.includes('grok') || combined.includes('xai')) return 'grok'
+  if (
+    combined.includes('openai') ||
+    combined.includes('gpt') ||
+    combined.includes('codex') ||
+    /\bo[134](?:-|\b)/.test(m)
+  ) {
+    return 'openai'
+  }
   if (combined.includes('groq')) return 'groq'
   if (combined.includes('openrouter')) return 'openrouter'
   if (combined.includes('ollama')) return 'ollama'

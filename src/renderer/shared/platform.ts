@@ -414,7 +414,10 @@ export const runtimePlatform = {
             uncachedTokens: 0,
           },
           byProvider: [],
+          byModel: [],
           daily: [],
+          firstRecordedAt: null,
+          generatedAt: 0,
         })
   },
   startProviderOAuth: (provider: string): Promise<ProviderAuthStatus> => {
@@ -588,6 +591,19 @@ export interface DailyUsageBucket {
   byProvider: Record<string, DailyProviderSlice>
 }
 
+export interface ModelUsageBreakdown {
+  provider: string
+  model: string
+  costUsd: number
+  costSharePct: number
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  thinkingTokens: number
+  turns: number
+}
+
 export interface UsageAnalyticsReport {
   days: number
   totalCostUsd: number
@@ -595,7 +611,10 @@ export interface UsageAnalyticsReport {
   totalTurns: number
   totals: UsageTotals
   byProvider: ProviderUsageBreakdown[]
+  byModel?: ModelUsageBreakdown[]
   daily: DailyUsageBucket[]
+  firstRecordedAt?: number | null
+  generatedAt?: number
 }
 
 /** Install the Desktop or Web adapter before rendering the application. */

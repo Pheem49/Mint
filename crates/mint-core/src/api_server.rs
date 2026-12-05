@@ -1574,6 +1574,8 @@ async fn run_web_agent_loop(
         total_tokens: None,
         input_tokens: None,
         output_tokens: None,
+        cached_tokens: None,
+        thinking_tokens: None,
         thought: None,
         thinking_blocks: None,
     })

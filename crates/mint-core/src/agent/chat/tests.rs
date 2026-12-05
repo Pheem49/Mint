@@ -1013,6 +1013,61 @@ fn anthropic_cached_prompt_tokens_count_toward_context_in_json_and_streams() {
     let reply = stream.finish("claude-test".into()).unwrap();
     assert_eq!(reply.input_tokens, Some(99_100));
     assert_eq!(reply.output_tokens, Some(400));
+    assert_eq!(reply.cached_tokens, Some(98_000));
+}
+
+#[test]
+fn extracts_cached_and_thinking_tokens_from_provider_json_and_streams() {
+    // Gemini JSON + stream
+    let gemini_json = json!({
+        "candidates": [{ "content": { "parts": [{ "text": "ok" }] }, "finishReason": "STOP" }],
+        "usageMetadata": {
+            "promptTokenCount": 5000,
+            "candidatesTokenCount": 250,
+            "cachedContentTokenCount": 3200,
+            "thoughtsTokenCount": 410
+        }
+    });
+    let gemini = parse_gemini_reply("gemini-2.5-pro".into(), &gemini_json).unwrap();
+    assert_eq!(gemini.cached_tokens, Some(3200));
+    assert_eq!(gemini.thinking_tokens, Some(410));
+
+    let mut g_stream = StreamReplyAccumulator::default();
+    g_stream.consume_gemini(&gemini_json, &mut |_| {});
+    let g_reply = g_stream.finish("gemini-2.5-pro".into()).unwrap();
+    assert_eq!(g_reply.cached_tokens, Some(3200));
+    assert_eq!(g_reply.thinking_tokens, Some(410));
+
+    // OpenAI / DeepSeek JSON + stream
+    let openai_json = json!({
+        "choices": [{ "message": { "content": "ok" }, "finish_reason": "stop" }],
+        "usage": {
+            "prompt_tokens": 4000,
+            "completion_tokens": 600,
+            "prompt_tokens_details": { "cached_tokens": 2500 },
+            "completion_tokens_details": { "reasoning_tokens": 350 }
+        }
+    });
+    let openai = parse_openai_style_reply("o3".into(), &openai_json).unwrap();
+    assert_eq!(openai.cached_tokens, Some(2500));
+    assert_eq!(openai.thinking_tokens, Some(350));
+
+    let mut o_stream = StreamReplyAccumulator::default();
+    o_stream.consume_openai(
+        &json!({
+            "choices": [{ "delta": { "content": "ok" }, "finish_reason": "stop" }],
+            "usage": {
+                "prompt_tokens": 4000,
+                "completion_tokens": 600,
+                "prompt_cache_hit_tokens": 1800,
+                "completion_tokens_details": { "reasoning_tokens": 220 }
+            }
+        }),
+        &mut |_| {},
+    );
+    let o_reply = o_stream.finish("deepseek-reasoner".into()).unwrap();
+    assert_eq!(o_reply.cached_tokens, Some(1800));
+    assert_eq!(o_reply.thinking_tokens, Some(220));
 }
 
 #[test]

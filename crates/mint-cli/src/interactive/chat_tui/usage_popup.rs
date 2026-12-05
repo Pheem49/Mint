@@ -359,10 +359,11 @@ impl UsagePopupState {
                 ),
                 Span::styled(
                     format!(
-                        "  (In {} · Out {} · Cached {})",
+                        "  (In {} · Out {} · Cached {} · Think {})",
                         format_tokens(report.totals.input_tokens),
                         format_tokens(report.totals.output_tokens),
                         format_tokens(report.totals.cached_tokens),
+                        format_tokens(report.totals.thinking_tokens),
                     ),
                     Style::default().fg(MUTED),
                 ),
@@ -409,6 +410,29 @@ impl UsagePopupState {
                     Style::default().fg(MUTED),
                 ),
             ]));
+        }
+
+        if !report.by_model.is_empty() {
+            out.push(Line::raw(""));
+            out.push(Line::styled(
+                " By Model",
+                Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+            ));
+            for m in report.by_model.iter().take(8) {
+                out.push(Line::from(vec![
+                    Span::raw("   "),
+                    Span::styled(truncate_pad(&m.model, 26), Style::default().fg(TEXT)),
+                    Span::styled(
+                        format!(
+                            "  {:>5.1}%  {:>7} tok  ${:.2}",
+                            m.cost_share_pct,
+                            format_tokens(m.total_tokens),
+                            m.cost_usd,
+                        ),
+                        Style::default().fg(MUTED),
+                    ),
+                ]));
+            }
         }
 
         out
@@ -490,7 +514,10 @@ mod tests {
                 total_turns: 12,
                 totals: Default::default(),
                 by_provider: Vec::new(),
+                by_model: Vec::new(),
                 daily: Vec::new(),
+                first_recorded_at: None,
+                generated_at: 0,
             }),
             loading: false,
             spinner_tick: 0,

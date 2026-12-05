@@ -531,6 +531,12 @@ pub(super) fn parse_gemini_reply(
                 output_tokens: response["usageMetadata"]["candidatesTokenCount"]
                     .as_u64()
                     .map(|n| n as u32),
+                cached_tokens: response["usageMetadata"]["cachedContentTokenCount"]
+                    .as_u64()
+                    .map(|n| n as u32),
+                thinking_tokens: response["usageMetadata"]["thoughtsTokenCount"]
+                    .as_u64()
+                    .map(|n| n as u32),
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -548,6 +554,12 @@ pub(super) fn parse_gemini_reply(
             .as_u64()
             .map(|n| n as u32),
         output_tokens: response["usageMetadata"]["candidatesTokenCount"]
+            .as_u64()
+            .map(|n| n as u32),
+        cached_tokens: response["usageMetadata"]["cachedContentTokenCount"]
+            .as_u64()
+            .map(|n| n as u32),
+        thinking_tokens: response["usageMetadata"]["thoughtsTokenCount"]
             .as_u64()
             .map(|n| n as u32),
     })

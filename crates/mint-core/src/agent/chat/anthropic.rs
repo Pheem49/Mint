@@ -293,6 +293,18 @@ pub(crate) fn anthropic_input_tokens(usage: &Value) -> Option<u32> {
     .map(|n| n.min(u32::MAX as u64) as u32)
 }
 
+pub(crate) fn anthropic_cached_tokens(usage: &Value) -> Option<u32> {
+    usage["cache_read_input_tokens"]
+        .as_u64()
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
+pub(crate) fn anthropic_thinking_tokens(usage: &Value) -> Option<u32> {
+    usage["thinking_tokens"]
+        .as_u64()
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
 pub(super) fn parse_anthropic_reply(
     model: String,
     response: &Value,
@@ -369,6 +381,8 @@ pub(super) fn parse_anthropic_reply(
                 output_tokens: response["usage"]["output_tokens"]
                     .as_u64()
                     .map(|n| n as u32),
+                cached_tokens: anthropic_cached_tokens(&response["usage"]),
+                thinking_tokens: anthropic_thinking_tokens(&response["usage"]),
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -384,5 +398,7 @@ pub(super) fn parse_anthropic_reply(
         output_tokens: response["usage"]["output_tokens"]
             .as_u64()
             .map(|n| n as u32),
+        cached_tokens: anthropic_cached_tokens(&response["usage"]),
+        thinking_tokens: anthropic_thinking_tokens(&response["usage"]),
     })
 }

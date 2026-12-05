@@ -1314,7 +1314,7 @@ where
 
     let binary_for_task = binary.clone();
     let runner = tokio::task::spawn_blocking(
-        move || -> Result<(Option<u32>, Option<u32>, Option<u32>), String> {
+        move || -> Result<CliUsageTokens, String> {
         let mut cmd = Command::new(&binary_for_task);
         cmd.args(&args)
             .stdout(Stdio::piped())
@@ -1349,28 +1349,12 @@ where
         });
 
         let mut emitted_any = false;
-        let mut usage_tokens: (Option<u32>, Option<u32>, Option<u32>) = (None, None, None);
+        let mut usage_tokens = CliUsageTokens::default();
         let mut tool_tracker =
             CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
-                if let Some(u) = val
-                    .pointer("/result/usage")
-                    .or_else(|| val.pointer("/step_update/usage"))
-                    .or_else(|| val.get("usage"))
-                {
-                    if let Some(i) = u.get("input_tokens").and_then(Value::as_u64) {
-                        usage_tokens.0 = Some(i as u32);
-                    }
-                    if let Some(o) = u.get("output_tokens").and_then(Value::as_u64) {
-                        usage_tokens.1 = Some(o as u32);
-                    }
-                    if let Some(t) = u.get("thinking_tokens").and_then(Value::as_u64) {
-                        if t > 0 {
-                            usage_tokens.2 = Some(t as u32);
-                        }
-                    }
-                }
+                usage_tokens.update_from_json(&val);
             }
             for chunk in extract_cli_stream_events(&provider_owned, &line, &mut tool_tracker) {
                 if matches!(chunk, CliStreamChunk::TextDelta(_)) {
@@ -1454,7 +1438,7 @@ where
         }
     }
 
-    let (input_tokens, output_tokens, thinking_tokens) = match runner.await {
+    let usage = match runner.await {
         Ok(Ok(usage)) => usage,
         Ok(Err(msg)) => return Err(ChatError::Api(msg)),
         Err(e) => return Err(ChatError::Api(format!("CLI runner panicked: {e}"))),
@@ -1468,7 +1452,7 @@ where
     let thought = if emitted_step_thought {
         None
     } else {
-        thinking_tokens.map(|tokens| {
+        usage.thinking_tokens.map(|tokens| {
             let summary = format!("Internal reasoning: {tokens} thinking tokens ({model})");
             on_event(ChatStreamEvent::ReasoningDelta {
                 delta: summary.clone(),
@@ -1484,9 +1468,104 @@ where
         thinking_blocks: None,
         tool_calls: None,
         stop_reason: Some("stop".to_string()),
-        input_tokens,
-        output_tokens,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cached_tokens: usage.cached_tokens,
+        thinking_tokens: usage.thinking_tokens,
     })
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct CliUsageTokens {
+    input_tokens: Option<u32>,
+    output_tokens: Option<u32>,
+    cached_tokens: Option<u32>,
+    thinking_tokens: Option<u32>,
+}
+
+impl CliUsageTokens {
+    fn update_from_json(&mut self, val: &Value) {
+        let Some(u) = val
+            .pointer("/result/usage")
+            .or_else(|| val.pointer("/step_update/usage"))
+            .or_else(|| val.pointer("/message/usage"))
+            .or_else(|| val.get("usage"))
+            .or_else(|| val.get("stats"))
+        else {
+            return;
+        };
+
+        let cached = u
+            .get("cached_tokens")
+            .and_then(Value::as_u64)
+            .or_else(|| u.get("cache_read_input_tokens").and_then(Value::as_u64))
+            .or_else(|| u.get("cached_input_tokens").and_then(Value::as_u64))
+            .or_else(|| u.get("cachedContentTokenCount").and_then(Value::as_u64))
+            .or_else(|| u.get("cached").and_then(Value::as_u64))
+            .or_else(|| {
+                u.pointer("/prompt_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64)
+            })
+            .or_else(|| {
+                u.pointer("/input_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64)
+            });
+        if let Some(c) = cached {
+            if c > 0 || self.cached_tokens.is_none() {
+                self.cached_tokens = Some(c.min(u32::MAX as u64) as u32);
+            }
+        }
+
+        let is_anthropic_cache_shape = u.get("cache_read_input_tokens").is_some()
+            || u.get("cache_creation_input_tokens").is_some();
+        let input = if is_anthropic_cache_shape {
+            [
+                "input_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ]
+            .into_iter()
+            .filter_map(|k| u.get(k).and_then(Value::as_u64))
+            .reduce(u64::saturating_add)
+        } else {
+            u.get("input_tokens")
+                .and_then(Value::as_u64)
+                .or_else(|| u.get("prompt_tokens").and_then(Value::as_u64))
+                .or_else(|| u.get("promptTokenCount").and_then(Value::as_u64))
+        };
+        if let Some(i) = input {
+            self.input_tokens = Some(i.min(u32::MAX as u64) as u32);
+        }
+
+        if let Some(o) = u
+            .get("output_tokens")
+            .and_then(Value::as_u64)
+            .or_else(|| u.get("completion_tokens").and_then(Value::as_u64))
+            .or_else(|| u.get("candidatesTokenCount").and_then(Value::as_u64))
+        {
+            self.output_tokens = Some(o.min(u32::MAX as u64) as u32);
+        }
+
+        let thinking = u
+            .get("thinking_tokens")
+            .and_then(Value::as_u64)
+            .or_else(|| u.get("thoughts_token_count").and_then(Value::as_u64))
+            .or_else(|| u.get("thoughtsTokenCount").and_then(Value::as_u64))
+            .or_else(|| u.get("reasoning_tokens").and_then(Value::as_u64))
+            .or_else(|| {
+                u.pointer("/completion_tokens_details/reasoning_tokens")
+                    .and_then(Value::as_u64)
+            })
+            .or_else(|| {
+                u.pointer("/output_tokens_details/reasoning_tokens")
+                    .and_then(Value::as_u64)
+            });
+        if let Some(t) = thinking {
+            if t > 0 {
+                self.thinking_tokens = Some(t.min(u32::MAX as u64) as u32);
+            }
+        }
+    }
 }
 
 fn build_cli_command(
@@ -1975,5 +2054,82 @@ mod tests {
         );
         assert_eq!(action_direct, "view_image");
         assert_eq!(input_direct["path"], "/tmp/shot.jpg");
+    }
+
+    #[test]
+    fn cli_usage_tokens_extracts_cached_and_thinking_across_cli_formats() {
+        // agy step_update + final result
+        let mut agy = CliUsageTokens::default();
+        agy.update_from_json(&json!({
+            "event": "step_update",
+            "step_update": {
+                "usage": {
+                    "input_tokens": 1200,
+                    "output_tokens": 77,
+                    "cached_tokens": 800,
+                    "thinking_tokens": 49
+                }
+            }
+        }));
+        agy.update_from_json(&json!({
+            "event": "result",
+            "result": {
+                "usage": {
+                    "input_tokens": 2400,
+                    "output_tokens": 150
+                }
+            }
+        }));
+        assert_eq!(agy.input_tokens, Some(2400));
+        assert_eq!(agy.output_tokens, Some(150));
+        assert_eq!(agy.cached_tokens, Some(800));
+        assert_eq!(agy.thinking_tokens, Some(49));
+
+        // Claude Code CLI: sums cache_read + cache_creation into total input_tokens
+        let mut claude = CliUsageTokens::default();
+        claude.update_from_json(&json!({
+            "type": "result",
+            "usage": {
+                "input_tokens": 120,
+                "cache_read_input_tokens": 40_000,
+                "cache_creation_input_tokens": 500,
+                "output_tokens": 310
+            }
+        }));
+        assert_eq!(claude.input_tokens, Some(40_620));
+        assert_eq!(claude.output_tokens, Some(310));
+        assert_eq!(claude.cached_tokens, Some(40_000));
+
+        // Codex CLI: cached_input_tokens + reasoning_tokens
+        let mut codex = CliUsageTokens::default();
+        codex.update_from_json(&json!({
+            "type": "turn.completed",
+            "usage": {
+                "input_tokens": 10_000,
+                "cached_input_tokens": 7_500,
+                "output_tokens": 420,
+                "reasoning_tokens": 180
+            }
+        }));
+        assert_eq!(codex.input_tokens, Some(10_000));
+        assert_eq!(codex.output_tokens, Some(420));
+        assert_eq!(codex.cached_tokens, Some(7_500));
+        assert_eq!(codex.thinking_tokens, Some(180));
+
+        // Gemini CLI: stats block
+        let mut gemini = CliUsageTokens::default();
+        gemini.update_from_json(&json!({
+            "type": "result",
+            "stats": {
+                "input_tokens": 8_000,
+                "output_tokens": 300,
+                "cached": 5_000,
+                "thoughtsTokenCount": 95
+            }
+        }));
+        assert_eq!(gemini.input_tokens, Some(8_000));
+        assert_eq!(gemini.output_tokens, Some(300));
+        assert_eq!(gemini.cached_tokens, Some(5_000));
+        assert_eq!(gemini.thinking_tokens, Some(95));
     }
 }

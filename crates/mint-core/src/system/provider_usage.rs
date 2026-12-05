@@ -538,7 +538,10 @@ pub fn get_usage_analytics(
             total_turns: 0,
             totals: Default::default(),
             by_provider: Vec::new(),
+            by_model: Vec::new(),
             daily: Vec::new(),
+            first_recorded_at: None,
+            generated_at: chrono::Local::now().timestamp(),
         })
 }
 

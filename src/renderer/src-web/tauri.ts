@@ -362,7 +362,10 @@ export async function getUsageAnalytics(
       totalTurns: 0,
       totals: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, thinkingTokens: 0, totalTokens: 0, uncachedTokens: 0 },
       byProvider: [],
+      byModel: [],
       daily: [],
+      firstRecordedAt: null,
+      generatedAt: Math.floor(Date.now() / 1000),
     }
   }
   const { invoke } = await import('@tauri-apps/api/core')

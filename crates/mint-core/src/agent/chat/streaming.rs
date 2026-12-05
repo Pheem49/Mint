@@ -1,7 +1,10 @@
 use futures_util::StreamExt;
 use serde_json::Value;
 
-use super::{ProviderReply, anthropic_input_tokens, decode_tool_arguments, extract_think_tag};
+use super::{
+    ProviderReply, anthropic_cached_tokens, anthropic_input_tokens, anthropic_thinking_tokens,
+    decode_tool_arguments, extract_think_tag, openai_cached_tokens, openai_thinking_tokens,
+};
 use crate::{ChatError, ChatStreamEvent, ContentBlock, ToolCall};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub(super) struct StreamReplyAccumulator {
     pub(super) stop_reason: Option<String>,
     pub(super) input_tokens: Option<u32>,
     pub(super) output_tokens: Option<u32>,
+    pub(super) cached_tokens: Option<u32>,
+    pub(super) thinking_tokens: Option<u32>,
     pub(super) anthropic_blocks: std::collections::HashMap<usize, usize>,
     pub(super) anthropic_thinking_blocks: std::collections::BTreeMap<usize, StreamThinkingEntry>,
 }
@@ -226,6 +231,8 @@ impl StreamReplyAccumulator {
             .as_u64()
             .map(|n| n as u32)
             .or(self.output_tokens);
+        self.cached_tokens = openai_cached_tokens(&value["usage"]).or(self.cached_tokens);
+        self.thinking_tokens = openai_thinking_tokens(&value["usage"]).or(self.thinking_tokens);
     }
 
     pub(super) fn consume_gemini<F>(&mut self, value: &Value, on_event: &mut F)
@@ -268,6 +275,14 @@ impl StreamReplyAccumulator {
             .as_u64()
             .map(|n| n as u32)
             .or(self.output_tokens);
+        self.cached_tokens = value["usageMetadata"]["cachedContentTokenCount"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or(self.cached_tokens);
+        self.thinking_tokens = value["usageMetadata"]["thoughtsTokenCount"]
+            .as_u64()
+            .map(|n| n as u32)
+            .or(self.thinking_tokens);
     }
 
     pub(super) fn consume_ollama<F>(&mut self, value: &Value, on_event: &mut F)
@@ -327,6 +342,10 @@ impl StreamReplyAccumulator {
         match value["type"].as_str() {
             Some("message_start") => {
                 self.input_tokens = anthropic_input_tokens(&value["message"]["usage"]);
+                self.cached_tokens =
+                    anthropic_cached_tokens(&value["message"]["usage"]).or(self.cached_tokens);
+                self.thinking_tokens =
+                    anthropic_thinking_tokens(&value["message"]["usage"]).or(self.thinking_tokens);
             }
             Some("content_block_start") => {
                 let block_index = value["index"].as_u64().unwrap_or(0) as usize;
@@ -447,6 +466,10 @@ impl StreamReplyAccumulator {
                     .as_u64()
                     .map(|n| n as u32)
                     .or(self.output_tokens);
+                self.cached_tokens =
+                    anthropic_cached_tokens(&value["usage"]).or(self.cached_tokens);
+                self.thinking_tokens =
+                    anthropic_thinking_tokens(&value["usage"]).or(self.thinking_tokens);
             }
             _ => {}
         }
@@ -519,6 +542,8 @@ impl StreamReplyAccumulator {
             stop_reason: self.stop_reason,
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
+            cached_tokens: self.cached_tokens,
+            thinking_tokens: self.thinking_tokens,
         })
     }
 }

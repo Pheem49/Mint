@@ -269,6 +269,22 @@ pub(super) fn strip_json_trailing_commas(input: &str) -> String {
     out
 }
 
+pub(crate) fn openai_cached_tokens(usage: &Value) -> Option<u32> {
+    usage["prompt_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .or_else(|| usage["input_tokens_details"]["cached_tokens"].as_u64())
+        .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
+pub(crate) fn openai_thinking_tokens(usage: &Value) -> Option<u32> {
+    usage["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .or_else(|| usage["output_tokens_details"]["reasoning_tokens"].as_u64())
+        .or_else(|| usage["reasoning_tokens"].as_u64())
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
 pub(super) fn parse_openai_style_reply(
     model: String,
     response: &Value,
@@ -330,6 +346,8 @@ pub(super) fn parse_openai_style_reply(
                 output_tokens: response["usage"]["completion_tokens"]
                     .as_u64()
                     .map(|n| n as u32),
+                cached_tokens: openai_cached_tokens(&response["usage"]),
+                thinking_tokens: openai_thinking_tokens(&response["usage"]),
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -349,6 +367,8 @@ pub(super) fn parse_openai_style_reply(
         output_tokens: response["usage"]["completion_tokens"]
             .as_u64()
             .map(|n| n as u32),
+        cached_tokens: openai_cached_tokens(&response["usage"]),
+        thinking_tokens: openai_thinking_tokens(&response["usage"]),
     })
 }
 
@@ -700,6 +720,8 @@ where
     let mut tool_calls: Vec<ToolCall> = Vec::new();
     let mut input_tokens: Option<u32> = None;
     let mut output_tokens: Option<u32> = None;
+    let mut cached_tokens: Option<u32> = None;
+    let mut thinking_tokens: Option<u32> = None;
     let mut stop_reason: Option<String> = None;
 
     let mut buffer = String::new();
@@ -786,6 +808,8 @@ where
                                 .get("output_tokens")
                                 .and_then(Value::as_u64)
                                 .map(|n| n as u32);
+                            cached_tokens = openai_cached_tokens(usage);
+                            thinking_tokens = openai_thinking_tokens(usage);
                         }
                         stop_reason = resp
                             .get("status")
@@ -832,6 +856,8 @@ where
         stop_reason,
         input_tokens,
         output_tokens,
+        cached_tokens,
+        thinking_tokens,
     })
 }
 
