@@ -60,6 +60,7 @@ pub(crate) struct ModelsPopupState {
     pub selected: usize,
     pub thinking_enabled: bool,
     pub thinking_effort: String,
+    effort_modified: bool,
     pub loading_count: usize,
     pub spinner_tick: usize,
     pub feedback: Option<(bool, String)>,
@@ -96,11 +97,11 @@ impl ModelsPopupState {
             0 // Default to "All" tab for instant global search + recent models
         };
 
-        let thinking_enabled = config.thinking_enabled;
-        let thinking_effort = if config.thinking_effort.trim().is_empty() {
+        let (thinking_enabled, resolved_effort) = config.resolved_thinking();
+        let thinking_effort = if resolved_effort.trim().is_empty() {
             "medium".to_string()
         } else {
-            config.thinking_effort.clone()
+            resolved_effort.to_string()
         };
         let recent_models = load_recent_models(&config);
         let (fetch_tx, fetch_rx) = mpsc::channel();
@@ -117,6 +118,7 @@ impl ModelsPopupState {
             selected: 0,
             thinking_enabled,
             thinking_effort,
+            effort_modified: false,
             loading_count: 0,
             spinner_tick: 0,
             feedback: None,
@@ -400,6 +402,26 @@ impl ModelsPopupState {
             self.thinking_enabled = true;
             self.thinking_effort = next_key.to_string();
         }
+        self.effort_modified = true;
+    }
+
+    fn sync_effort_from_selected_row(&mut self) {
+        if self.effort_modified {
+            return;
+        }
+        let rows = self.filtered_rows();
+        let Some(row) = rows.get(self.selected.min(rows.len().saturating_sub(1))) else {
+            return;
+        };
+        self.thinking_enabled = self
+            .config
+            .resolved_thinking_enabled_for_model(&row.provider, &row.model);
+        let effort = self.config.resolved_thinking_effort_for_model(&row.model);
+        self.thinking_effort = if effort.trim().is_empty() {
+            "medium".to_string()
+        } else {
+            effort.to_string()
+        };
     }
 
     fn cycle_openrouter_filter(&mut self) {
@@ -425,6 +447,16 @@ impl ModelsPopupState {
             self.spawn_provider_fetch(&cur, false);
         }
         self.select_active_row();
+        self.sync_effort_from_selected_row();
+    }
+
+    fn apply_thinking_override_for(&mut self, model: &str) {
+        if self.effort_modified {
+            self.config
+                .set_model_thinking(model, self.thinking_enabled, &self.thinking_effort);
+            self.config.thinking_enabled = self.thinking_enabled;
+            self.config.thinking_effort = self.thinking_effort.clone();
+        }
     }
 
     fn apply_selection(&mut self) -> Option<DialogAnswer> {
@@ -433,8 +465,7 @@ impl ModelsPopupState {
         let provider = row.provider.clone();
         let model = row.model.clone();
 
-        self.config.thinking_enabled = self.thinking_enabled;
-        self.config.thinking_effort = self.thinking_effort.clone();
+        self.apply_thinking_override_for(&model);
 
         let display = match self.config.set_active_model(&provider, Some(&model)) {
             Ok(name) => name,
@@ -455,6 +486,7 @@ impl ModelsPopupState {
                 if !self.filter.is_empty() {
                     self.filter.clear();
                     self.select_active_row();
+                    self.sync_effort_from_selected_row();
                     None
                 } else {
                     Some(DialogAnswer::Cancel)
@@ -501,6 +533,7 @@ impl ModelsPopupState {
                     } else {
                         self.selected - 1
                     };
+                    self.sync_effort_from_selected_row();
                 }
                 None
             }
@@ -508,17 +541,20 @@ impl ModelsPopupState {
                 let len = self.filtered_rows().len();
                 if len > 0 {
                     self.selected = (self.selected + 1) % len;
+                    self.sync_effort_from_selected_row();
                 }
                 None
             }
             KeyCode::PageUp => {
                 self.selected = self.selected.saturating_sub(6);
+                self.sync_effort_from_selected_row();
                 None
             }
             KeyCode::PageDown => {
                 let len = self.filtered_rows().len();
                 if len > 0 {
                     self.selected = (self.selected + 6).min(len - 1);
+                    self.sync_effort_from_selected_row();
                 }
                 None
             }
@@ -526,12 +562,14 @@ impl ModelsPopupState {
             KeyCode::Backspace => {
                 if self.filter.pop().is_some() {
                     self.selected = 0;
+                    self.sync_effort_from_selected_row();
                 }
                 None
             }
             KeyCode::Char(c) if !ctrl && !alt => {
                 self.filter.push(c);
                 self.selected = 0;
+                self.sync_effort_from_selected_row();
                 None
             }
             _ => None,
@@ -853,5 +891,48 @@ mod tests {
         popup.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         assert_eq!(popup.openrouter_filter, OpenRouterFilter::All);
         assert_eq!(popup.filtered_rows().len(), 3);
+    }
+
+    #[test]
+    fn models_popup_reads_and_updates_per_model_thinking_override() {
+        let mut cfg = MintConfig::default();
+        cfg.ai_provider = "gemini".into();
+        cfg.gemini_auth_method = "cli".into();
+        cfg.gemini_model = "gemini-4-hydrogen".into();
+        cfg.thinking_enabled = true;
+        cfg.thinking_effort = "medium".into();
+        // Per-model override differs from global effort
+        cfg.set_model_thinking("gemini-4-hydrogen", true, "low");
+
+        let mut popup = ModelsPopupState::new(cfg, None);
+        // Should initialize from the active model's resolved override ("low"), not stale global ("medium")
+        assert_eq!(popup.current_effort_key(), "low");
+
+        // Pressing Ctrl+E advances Low -> Med and persists to per-model config on apply
+        popup.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+        assert_eq!(popup.current_effort_key(), "medium");
+        popup.apply_thinking_override_for("gemini-4-hydrogen");
+
+        assert_eq!(
+            popup.config.resolved_thinking_effort_for_model("gemini-4-hydrogen"),
+            "medium"
+        );
+        assert!(
+            popup
+                .config
+                .resolved_thinking_enabled_for_model("gemini", "gemini-4-hydrogen")
+        );
+
+        // Cycling to Off disables per-model thinking too
+        for _ in 0..3 {
+            popup.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+        }
+        assert_eq!(popup.current_effort_key(), "off");
+        popup.apply_thinking_override_for("gemini-4-hydrogen");
+        assert!(
+            !popup
+                .config
+                .resolved_thinking_enabled_for_model("gemini", "gemini-4-hydrogen")
+        );
     }
 }

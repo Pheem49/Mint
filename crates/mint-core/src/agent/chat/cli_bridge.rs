@@ -5,17 +5,71 @@
 //! back through Mint's standard [`ChatStreamEvent`] + [`ProviderReply`] seam.
 
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use serde_json::Value;
 
-use super::{ProviderReply, message_text};
-use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, MintConfig};
+use super::{ProviderReply, message_text, split_data_uri};
+use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig};
+
+static TEMP_IMAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// RAII guard that removes temporary materialized image files once a CLI turn finishes.
+pub(crate) struct TempCliImages {
+    paths: Vec<PathBuf>,
+}
+
+impl TempCliImages {
+    fn new() -> Self {
+        Self { paths: Vec::new() }
+    }
+
+    fn materialize_data_uri(&mut self, data_uri: &str) -> Option<PathBuf> {
+        let (mime, b64) = split_data_uri(data_uri, "image/").ok()?;
+        let bytes = BASE64_STANDARD.decode(b64.trim()).ok()?;
+        let ext = match mime.to_ascii_lowercase().as_str() {
+            "image/png" => "png",
+            "image/jpeg" | "image/jpg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            "image/bmp" => "bmp",
+            _ => "png",
+        };
+        let seq = TEMP_IMAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "mint-cli-img-{}-{seq}.{ext}",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).ok()?;
+        self.paths.push(path.clone());
+        Some(path)
+    }
+
+    #[cfg(test)]
+    fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+}
+
+impl Drop for TempCliImages {
+    fn drop(&mut self) {
+        for path in &self.paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 
 /// Builds a single self-contained prompt from `ChatRequest` (including system
-/// instruction and multi-turn conversation history when present) for CLI backends.
-pub(crate) fn format_cli_prompt(request: &ChatRequest) -> String {
+/// instruction, multi-turn conversation history, and materialized image attachments)
+/// for CLI backends.
+pub(crate) fn format_cli_prompt(request: &ChatRequest) -> (String, TempCliImages) {
     let mut parts = Vec::new();
+    let mut temp_images = TempCliImages::new();
+    let mut image_idx = 0usize;
+
     let sys = request.system_instruction.trim();
     if !sys.is_empty() {
         parts.push(format!("System instructions:\n{sys}"));
@@ -31,7 +85,25 @@ pub(crate) fn format_cli_prompt(request: &ChatRequest) -> String {
                     ChatRole::Assistant => "Assistant",
                     ChatRole::Tool => "Tool",
                 };
-                let text = message_text(msg);
+                let mut text = message_text(msg);
+                let mut msg_image_notes = Vec::new();
+                for block in &msg.content {
+                    if let ContentBlock::Image { data_uri } = block {
+                        if let Some(path) = temp_images.materialize_data_uri(data_uri) {
+                            image_idx += 1;
+                            msg_image_notes.push(format!(
+                                "[Attached Image #{image_idx}: @{}]",
+                                path.display()
+                            ));
+                        }
+                    }
+                }
+                if !msg_image_notes.is_empty() {
+                    if !text.trim().is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&msg_image_notes.join("\n"));
+                }
                 if !text.trim().is_empty() {
                     transcript.push(format!("[{role_label}]\n{text}"));
                 }
@@ -48,7 +120,31 @@ pub(crate) fn format_cli_prompt(request: &ChatRequest) -> String {
         }
     }
 
-    parts.join("\n\n")
+    // Fallback for single-turn requests that pass `image_data_uri` directly
+    // (whitespace-separated data URIs) instead of `ContentBlock::Image`.
+    if image_idx == 0 {
+        if let Some(raw_uris) = request.image_data_uri.as_deref() {
+            let mut notes = Vec::new();
+            for uri in raw_uris.split_whitespace() {
+                if let Some(path) = temp_images.materialize_data_uri(uri) {
+                    image_idx += 1;
+                    notes.push(format!("[Attached Image #{image_idx}: @{}]", path.display()));
+                }
+            }
+            if !notes.is_empty() {
+                parts.push(notes.join("\n"));
+            }
+        }
+    }
+
+    if image_idx > 0 {
+        parts.push(
+            "Note: The user attached local image file(s) listed above (e.g. `@/path/to/image`). Inspect those image file(s) directly with your file/image reading tool before answering."
+                .to_string(),
+        );
+    }
+
+    (parts.join("\n\n"), temp_images)
 }
 
 /// Parses a single JSON/NDJSON line from a provider CLI into an optional text delta.
@@ -175,7 +271,7 @@ pub(super) async fn stream_cli_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
-    let prompt = format_cli_prompt(request);
+    let (prompt, temp_images) = format_cli_prompt(request);
     let (binary, model, args) = build_cli_command(provider, config, request, &prompt)?;
     let workspace = request
         .workspace_path
@@ -276,6 +372,7 @@ where
         Ok(Err(msg)) => return Err(ChatError::Api(msg)),
         Err(e) => return Err(ChatError::Api(format!("CLI runner panicked: {e}"))),
     };
+    drop(temp_images);
 
     if accumulated.trim().is_empty() {
         return Err(ChatError::MissingResponseText);
@@ -440,9 +537,45 @@ mod tests {
             ]),
             ..Default::default()
         };
-        let prompt = format_cli_prompt(&req);
+        let (prompt, _temp_images) = format_cli_prompt(&req);
         assert!(prompt.contains("System instructions:\nBe concise."));
         assert!(prompt.contains("[User]\nHi"));
         assert!(prompt.contains("[Assistant]\nHello!"));
+    }
+
+    #[test]
+    fn formats_cli_prompt_materializes_and_cleans_up_attached_images() {
+        let png_uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let req = ChatRequest {
+            message: String::new(),
+            system_instruction: String::new(),
+            messages: Some(vec![crate::ChatMessage {
+                role: ChatRole::User,
+                content: vec![
+                    ContentBlock::Text {
+                        text: "What is in [Image #1]?".into(),
+                    },
+                    ContentBlock::Image {
+                        data_uri: png_uri.into(),
+                    },
+                ],
+            }]),
+            ..Default::default()
+        };
+
+        let temp_path = {
+            let (prompt, temp_images) = format_cli_prompt(&req);
+            assert_eq!(temp_images.paths().len(), 1);
+            let p = temp_images.paths()[0].clone();
+            assert!(p.exists(), "temp image should exist while guard is alive");
+            assert!(prompt.contains(&format!("[Attached Image #1: @{}]", p.display())));
+            assert!(prompt.contains("Inspect those image file(s)"));
+            p
+        };
+
+        assert!(
+            !temp_path.exists(),
+            "temp image should be cleaned up when TempCliImages drops"
+        );
     }
 }
