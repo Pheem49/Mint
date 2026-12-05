@@ -248,7 +248,7 @@ impl ToolActivity {
             }
         } else if matches!(
             self.action.as_str(),
-            "read_file" | "write_file" | "view_image"
+            "read_file" | "write_file" | "edit_file" | "view_image"
         ) {
             if let Some(p) = extract_field(&["path"]) {
                 return p;
@@ -404,31 +404,59 @@ impl ToolActivity {
             return Some(diff.clone());
         }
         match self.action.as_str() {
-            "apply_patch" => {
+            "apply_patch" | "edit_file" => {
                 let patch_val = self.patch_object();
-                let hunks = patch_val
+                if let Some(hunks) = patch_val
                     .as_ref()
                     .and_then(|p| p.get("hunks"))
                     .or_else(|| self.input.get("hunks"))
-                    .and_then(Value::as_array)?;
+                    .and_then(Value::as_array)
+                {
+                    let mut out = Vec::new();
+                    for hunk in hunks {
+                        let old_text = hunk
+                            .get("oldText")
+                            .or_else(|| hunk.get("old_text"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let new_text = hunk
+                            .get("newText")
+                            .or_else(|| hunk.get("new_text"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        for line in old_text.lines() {
+                            out.push(format!("-{line}"));
+                        }
+                        for line in new_text.lines() {
+                            out.push(format!("+{line}"));
+                        }
+                    }
+                    if !out.is_empty() {
+                        return Some(out.join("\n"));
+                    }
+                }
+                let old_text = self
+                    .input
+                    .get("target")
+                    .or_else(|| self.input.get("Target"))
+                    .or_else(|| self.input.get("TargetContent"))
+                    .or_else(|| self.input.get("old_string"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let new_text = self
+                    .input
+                    .get("replacement")
+                    .or_else(|| self.input.get("Replacement"))
+                    .or_else(|| self.input.get("ReplacementContent"))
+                    .or_else(|| self.input.get("new_string"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 let mut out = Vec::new();
-                for hunk in hunks {
-                    let old_text = hunk
-                        .get("oldText")
-                        .or_else(|| hunk.get("old_text"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let new_text = hunk
-                        .get("newText")
-                        .or_else(|| hunk.get("new_text"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    for line in old_text.lines() {
-                        out.push(format!("-{line}"));
-                    }
-                    for line in new_text.lines() {
-                        out.push(format!("+{line}"));
-                    }
+                for line in old_text.lines() {
+                    out.push(format!("-{line}"));
+                }
+                for line in new_text.lines() {
+                    out.push(format!("+{line}"));
                 }
                 if out.is_empty() {
                     None
@@ -484,7 +512,10 @@ impl ToolActivity {
             .is_some()
             || self.shell();
         let mut lines = vec![self.heading_line(width as usize)];
-        let is_file_edit = matches!(self.action.as_str(), "apply_patch" | "write_file");
+        let is_file_edit = matches!(
+            self.action.as_str(),
+            "apply_patch" | "write_file" | "edit_file"
+        );
         let diff_preview = if is_file_edit && self.status == Some(ToolStatus::Success) {
             self.diff_text()
         } else {
@@ -604,7 +635,10 @@ impl ToolActivity {
             Line::styled(format!("Tool: {}", self.action), Style::default().fg(TEXT)),
             Line::default(),
         ];
-        if matches!(self.action.as_str(), "apply_patch" | "write_file")
+        if matches!(
+            self.action.as_str(),
+            "apply_patch" | "write_file" | "edit_file"
+        )
             && let Some(diff) = self.diff_text()
         {
             let (additions, deletions) = crate::agent::diff_render::diff_stats(&diff);

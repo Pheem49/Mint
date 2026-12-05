@@ -6,6 +6,11 @@ const NETWORK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(
 pub(super) enum AgentStreamChunk {
     DirectText(String),
     FinalSummary(String),
+    ExternalToolCompleted {
+        action: String,
+        input: Value,
+        success: bool,
+    },
 }
 
 pub(super) async fn stream_chat_with_network_retry(
@@ -57,6 +62,57 @@ pub(super) async fn stream_chat_with_network_retry(
                 input.as_ref(),
                 &mut |chunk| on_stream_chunk(AgentStreamChunk::FinalSummary(chunk)),
             ),
+            ChatStreamEvent::ExternalToolStart {
+                call_id,
+                action,
+                input,
+            } => {
+                progress(AgentProgress::ToolStart {
+                    call_id: Some(call_id),
+                    action,
+                    input,
+                    subagent: None,
+                });
+            }
+            ChatStreamEvent::ExternalToolEnd {
+                call_id,
+                action,
+                input,
+                result,
+                success,
+                elapsed_ms,
+            } => {
+                let status = if success {
+                    crate::integrations::mcp_result::ToolStatus::Success
+                } else {
+                    crate::integrations::mcp_result::ToolStatus::Failed
+                };
+                progress(AgentProgress::ToolEnd {
+                    call_id: Some(call_id),
+                    elapsed_ms,
+                    status: Some(status),
+                    action: action.clone(),
+                    input: input.clone(),
+                    result,
+                    subagent: None,
+                });
+                on_stream_chunk(AgentStreamChunk::ExternalToolCompleted {
+                    action,
+                    input,
+                    success,
+                });
+            }
+            ChatStreamEvent::ExternalThought {
+                id,
+                thought,
+                elapsed_ms,
+            } if !fast_mode && !thought.is_empty() => {
+                progress(AgentProgress::ExtendedThinking {
+                    id: Some(id),
+                    thought,
+                    elapsed_ms,
+                });
+            }
             _ => {}
         })
         .await;

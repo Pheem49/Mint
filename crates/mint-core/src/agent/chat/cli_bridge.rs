@@ -4,13 +4,15 @@
 //! without requiring separate metered API keys, streaming stdout JSON/NDJSON events
 //! back through Mint's standard [`ChatStreamEvent`] + [`ProviderReply`] seam.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::{ProviderReply, message_text, split_data_uri};
 use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig};
@@ -261,6 +263,990 @@ pub(crate) fn extract_cli_json_delta(provider: &str, line: &str) -> Option<Strin
     }
 }
 
+/// Typed event emitted from the CLI subprocess stdout reader thread to the async
+/// stream consumer in [`stream_cli_reply`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CliStreamChunk {
+    TextDelta(String),
+    ToolStart {
+        call_id: String,
+        action: String,
+        input: Value,
+    },
+    ToolEnd {
+        call_id: String,
+        action: String,
+        input: Value,
+        result: String,
+        success: bool,
+        elapsed_ms: Option<u64>,
+    },
+    ThoughtStep {
+        id: String,
+        thought: String,
+        elapsed_ms: Option<u64>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct PendingCliTool {
+    action: String,
+    input: Value,
+    before_content: Option<String>,
+}
+
+const MAX_DIFF_SNAPSHOT_BYTES: u64 = 512 * 1024;
+
+/// Tracks in-flight CLI subprocess tool calls so repeated `ACTIVE` heartbeats are
+/// deduplicated, `ToolEnd` always carries the matching normalized action/input,
+/// file edits (`agy`, etc.) that omit diff payloads still surface inline diffs,
+/// and per-step reasoning intervals are timed cleanly between tool calls.
+#[derive(Debug)]
+pub(crate) struct CliToolTracker {
+    pending: HashMap<String, PendingCliTool>,
+    workspace: Option<PathBuf>,
+    step_started_at: Instant,
+    thought_seq: u64,
+}
+
+impl Default for CliToolTracker {
+    fn default() -> Self {
+        Self::with_workspace(None)
+    }
+}
+
+impl CliToolTracker {
+    fn with_workspace(workspace: Option<PathBuf>) -> Self {
+        Self {
+            pending: HashMap::new(),
+            workspace,
+            step_started_at: Instant::now(),
+            thought_seq: 0,
+        }
+    }
+
+    fn next_thought_step(
+        &mut self,
+        prefix: &str,
+        thought: String,
+        explicit_elapsed_ms: Option<u64>,
+    ) -> CliStreamChunk {
+        self.thought_seq += 1;
+        let elapsed_ms = explicit_elapsed_ms.or_else(|| {
+            Some(self.step_started_at.elapsed().as_millis() as u64)
+        });
+        self.step_started_at = Instant::now();
+        CliStreamChunk::ThoughtStep {
+            id: format!("{prefix}-thought-{}", self.thought_seq),
+            thought,
+            elapsed_ms,
+        }
+    }
+
+    fn resolve_tool_path(&self, input: &Value) -> Option<PathBuf> {
+        let raw = input.get("path").and_then(Value::as_str)?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            Some(p)
+        } else if let Some(ws) = &self.workspace {
+            Some(ws.join(p))
+        } else {
+            Some(p)
+        }
+    }
+
+    fn read_snapshot(&self, input: &Value) -> Option<String> {
+        let path = self.resolve_tool_path(input)?;
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_DIFF_SNAPSHOT_BYTES {
+            return None;
+        }
+        std::fs::read_to_string(&path).ok()
+    }
+
+    fn enrich_edit_diff(
+        &self,
+        action: &str,
+        input: &mut Value,
+        before_content: Option<String>,
+        result: &mut String,
+    ) {
+        if !matches!(action, "edit_file" | "write_file") {
+            return;
+        }
+        let already_has_diff = input.get("hunks").is_some()
+            || input.get("fileContent").is_some()
+            || input.get("target").is_some()
+            || input.get("replacement").is_some();
+        if already_has_diff {
+            return;
+        }
+        let Some(after) = self.read_snapshot(input) else {
+            return;
+        };
+        let path_label = input
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("file")
+            .to_string();
+
+        if action == "write_file" && before_content.is_none() {
+            if let Some(obj) = input.as_object_mut() {
+                obj.insert("fileContent".to_string(), Value::String(after.clone()));
+            }
+            let diff_str: String = after.lines().map(|l| format!("+{l}\n")).collect();
+            if !diff_str.trim().is_empty() {
+                *result = diff_str.trim_end().to_string();
+            }
+            return;
+        }
+
+        let Some(before) = before_content else {
+            // Without a pre-edit snapshot (e.g. Codex `file_change` emitted only on completion),
+            // do not fabricate a 100%-added diff against an empty string.
+            return;
+        };
+        if before == after {
+            return;
+        }
+
+        let diff = similar::TextDiff::from_lines(&before, &after);
+        let mut hunks = Vec::new();
+        let mut old_all = Vec::new();
+        let mut new_all = Vec::new();
+        for group in diff.grouped_ops(0) {
+            let mut old_lines = Vec::new();
+            let mut new_lines = Vec::new();
+            for op in group {
+                for change in diff.iter_changes(&op) {
+                    let line = change.value().trim_end_matches(['\r', '\n']);
+                    match change.tag() {
+                        similar::ChangeTag::Delete => old_lines.push(line.to_string()),
+                        similar::ChangeTag::Insert => new_lines.push(line.to_string()),
+                        similar::ChangeTag::Equal => {}
+                    }
+                }
+            }
+            if !old_lines.is_empty() || !new_lines.is_empty() {
+                let old_text = old_lines.join("\n");
+                let new_text = new_lines.join("\n");
+                if !old_text.is_empty() {
+                    old_all.push(old_text.clone());
+                }
+                if !new_text.is_empty() {
+                    new_all.push(new_text.clone());
+                }
+                hunks.push(json!({ "oldText": old_text, "newText": new_text }));
+            }
+        }
+
+        if !hunks.is_empty() {
+            if let Some(obj) = input.as_object_mut() {
+                obj.insert("hunks".to_string(), Value::Array(hunks));
+                if !old_all.is_empty() {
+                    obj.insert("target".to_string(), Value::String(old_all.join("\n")));
+                }
+                if !new_all.is_empty() {
+                    obj.insert("replacement".to_string(), Value::String(new_all.join("\n")));
+                }
+            }
+            let unified = diff
+                .unified_diff()
+                .context_radius(2)
+                .header(&path_label, &path_label)
+                .to_string();
+            if !unified.trim().is_empty() {
+                *result = unified.trim_end().to_string();
+            }
+        }
+    }
+
+    fn start(&mut self, call_id: String, action: String, input: Value) -> Option<CliStreamChunk> {
+        if self.pending.contains_key(&call_id) {
+            return None;
+        }
+        let before_content = if matches!(action.as_str(), "edit_file" | "write_file") {
+            self.read_snapshot(&input)
+        } else {
+            None
+        };
+        self.pending.insert(
+            call_id.clone(),
+            PendingCliTool {
+                action: action.clone(),
+                input: input.clone(),
+                before_content,
+            },
+        );
+        Some(CliStreamChunk::ToolStart {
+            call_id,
+            action,
+            input,
+        })
+    }
+
+    fn finish(
+        &mut self,
+        call_id: String,
+        fallback_action: Option<String>,
+        fallback_input: Option<Value>,
+        mut result: String,
+        success: bool,
+        elapsed_ms: Option<u64>,
+    ) -> Vec<CliStreamChunk> {
+        let mut out = Vec::new();
+        let (action, mut input, before_content) = if let Some(prev) = self.pending.remove(&call_id) {
+            (prev.action, prev.input, prev.before_content)
+        } else {
+            let action = fallback_action.unwrap_or_else(|| "cli_tool".to_string());
+            let input = fallback_input.unwrap_or_else(|| json!({}));
+            out.push(CliStreamChunk::ToolStart {
+                call_id: call_id.clone(),
+                action: action.clone(),
+                input: input.clone(),
+            });
+            (action, input, None)
+        };
+        if success {
+            self.enrich_edit_diff(&action, &mut input, before_content, &mut result);
+        }
+        self.step_started_at = Instant::now();
+        out.push(CliStreamChunk::ToolEnd {
+            call_id,
+            action,
+            input,
+            result,
+            success,
+            elapsed_ms,
+        });
+        out
+    }
+
+    fn flush_unfinished(&mut self, exited_ok: bool) -> Vec<CliStreamChunk> {
+        self.pending
+            .drain()
+            .map(|(call_id, tool)| CliStreamChunk::ToolEnd {
+                call_id,
+                action: tool.action,
+                input: tool.input,
+                result: if exited_ok {
+                    "Completed".to_string()
+                } else {
+                    "error: CLI process exited before tool completed".to_string()
+                },
+                success: exited_ok,
+                elapsed_ms: None,
+            })
+            .collect()
+    }
+}
+
+fn first_string_field<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    for &key in keys {
+        if let Some(s) = obj.get(key).and_then(Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+/// Normalizes external CLI tool names and parameter keys (`agy`, `claude`,
+/// `codex`, `gemini`) into Mint's canonical tool schema so CLI TUI, Desktop UI,
+/// and Web UI render them identically to native Mint tools.
+pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String, Value) {
+    let trimmed = raw_name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let mut normalized = match raw_params {
+        Value::Object(map) => map.clone(),
+        _ => Map::new(),
+    };
+
+    let copy_first = |src: &Map<String, Value>, dst: &mut Map<String, Value>, dest: &str, keys: &[&str]| {
+        if !dst.contains_key(dest) {
+            if let Some(val) = first_string_field(src, keys) {
+                dst.insert(dest.to_string(), Value::String(val.to_string()));
+            }
+        }
+    };
+
+    let src_snapshot = normalized.clone();
+    let action = match lower.as_str() {
+        "read_file" | "view_file" | "read" | "view_file_outline" | "view_code_item" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "Path", "AbsolutePath", "file_path", "File", "target_file"],
+            );
+            "read_file".to_string()
+        }
+        "list_dir" | "list_directory" | "list_files" | "ls" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "DirectoryPath", "directory", "dir", "SearchDirectory"],
+            );
+            "list_dir".to_string()
+        }
+        "find_by_name" | "find_files" | "glob" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "SearchDirectory", "directory"],
+            );
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "pattern",
+                &["pattern", "Pattern", "glob"],
+            );
+            "find_files".to_string()
+        }
+        "grep_search" | "grep" | "search_files" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "query",
+                &["query", "Query", "pattern", "Pattern"],
+            );
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "SearchPath", "directory"],
+            );
+            "grep_search".to_string()
+        }
+        "replace_file_content"
+        | "multi_replace_file_content"
+        | "edit_file"
+        | "edit"
+        | "multiedit"
+        | "sed_file"
+        | "notebook_edit" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "TargetFile", "Path", "file_path", "target_file", "NotebookPath"],
+            );
+            // Normalize edit hunks so CLI TUI (`diff_text`) and Desktop/Web (`agentActivity.ts`)
+            // can render colored inline diff previews and `+N -M` stats.
+            let mut hunks = Vec::new();
+            if let Some(chunks) = src_snapshot
+                .get("ReplacementChunks")
+                .or_else(|| src_snapshot.get("edits"))
+                .and_then(Value::as_array)
+            {
+                for chunk in chunks {
+                    let old_text = chunk
+                        .get("TargetContent")
+                        .or_else(|| chunk.get("old_string"))
+                        .or_else(|| chunk.get("oldText"))
+                        .or_else(|| chunk.get("target"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let new_text = chunk
+                        .get("ReplacementContent")
+                        .or_else(|| chunk.get("new_string"))
+                        .or_else(|| chunk.get("newText"))
+                        .or_else(|| chunk.get("replacement"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !old_text.is_empty() || !new_text.is_empty() {
+                        hunks.push(json!({ "oldText": old_text, "newText": new_text }));
+                    }
+                }
+            } else {
+                let old_text = first_string_field(
+                    &src_snapshot,
+                    &["TargetContent", "Target", "target", "old_string", "oldText", "old_text"],
+                )
+                .unwrap_or("");
+                let new_text = first_string_field(
+                    &src_snapshot,
+                    &[
+                        "ReplacementContent",
+                        "Replacement",
+                        "replacement",
+                        "new_string",
+                        "newText",
+                        "new_text",
+                    ],
+                )
+                .unwrap_or("");
+                if !old_text.is_empty() || !new_text.is_empty() {
+                    hunks.push(json!({ "oldText": old_text, "newText": new_text }));
+                }
+            }
+            if !hunks.is_empty() {
+                let joined_old = hunks
+                    .iter()
+                    .filter_map(|h| h.get("oldText").and_then(Value::as_str))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let joined_new = hunks
+                    .iter()
+                    .filter_map(|h| h.get("newText").and_then(Value::as_str))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !normalized.contains_key("hunks") {
+                    normalized.insert("hunks".to_string(), Value::Array(hunks));
+                }
+                if !normalized.contains_key("target") && !joined_old.is_empty() {
+                    normalized.insert("target".to_string(), Value::String(joined_old));
+                }
+                if !normalized.contains_key("replacement") && !joined_new.is_empty() {
+                    normalized.insert("replacement".to_string(), Value::String(joined_new));
+                }
+            }
+            "edit_file".to_string()
+        }
+        "write_to_file" | "write_file" | "write" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "TargetFile", "Path", "file_path", "target_file"],
+            );
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "fileContent",
+                &["fileContent", "file_content", "CodeContent", "Content", "content"],
+            );
+            "write_file".to_string()
+        }
+        "run_command" | "run_shell" | "run_shell_command" | "bash" | "command_execution" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "command",
+                &["command", "CommandLine", "cmd", "script"],
+            );
+            "run_shell".to_string()
+        }
+        "search_web" | "web_search" | "websearch" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "query",
+                &["query", "Query", "search_term"],
+            );
+            "web_search".to_string()
+        }
+        _ => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "Path", "TargetFile", "file_path", "DirectoryPath"],
+            );
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "command",
+                &["command", "CommandLine", "cmd"],
+            );
+            if trimmed.is_empty() {
+                "cli_tool".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
+    };
+
+    (action, Value::Object(normalized))
+}
+
+fn summarize_cli_tool_result(action: &str, input: &Value, raw_output: Option<&str>, success: bool) -> String {
+    if let Some(out) = raw_output.map(str::trim).filter(|s| !s.is_empty()) {
+        return out.to_string();
+    }
+    let target = input
+        .get("path")
+        .or_else(|| input.get("command"))
+        .or_else(|| input.get("query"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !success {
+        return if target.is_empty() {
+            format!("error: {action} failed")
+        } else {
+            format!("error: {action} failed on {target}")
+        };
+    }
+    if target.is_empty() {
+        format!("{action} completed")
+    } else {
+        format!("{action}: {target}")
+    }
+}
+
+/// Parses a single stdout line from a provider CLI into zero or more typed
+/// [`CliStreamChunk`] events (text deltas and normalized external tool lifecycle).
+pub(crate) fn extract_cli_stream_events(
+    provider: &str,
+    line: &str,
+    tracker: &mut CliToolTracker,
+) -> Vec<CliStreamChunk> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return vec![CliStreamChunk::TextDelta(format!("{trimmed}\n"))];
+    };
+
+    let mut events = Vec::new();
+
+    match provider {
+        "gemini" => {
+            // Antigravity CLI (`agy --output-format stream-json`):
+            // {"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE"|"DONE","step_type":"tool","tool_name":"...","tool_info":{"name":"...","parameters":{...}}}}
+            if val.get("event").and_then(Value::as_str) == Some("step_update") {
+                if let Some(step) = val.get("step_update") {
+                    match step.get("step_type").and_then(Value::as_str) {
+                        Some("tool") => {
+                            let step_idx = step
+                                .get("step_index")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            let call_id = format!("agy-step-{step_idx}");
+                            let raw_name = step
+                                .get("tool_name")
+                                .and_then(Value::as_str)
+                                .or_else(|| {
+                                    step.get("tool_info")
+                                        .and_then(|ti| ti.get("name"))
+                                        .and_then(Value::as_str)
+                                })
+                                .unwrap_or("cli_tool");
+                            let raw_params = step
+                                .get("tool_info")
+                                .and_then(|ti| ti.get("parameters"))
+                                .unwrap_or(&Value::Null);
+                            let (action, input) = normalize_cli_tool(raw_name, raw_params);
+                            let state = step
+                                .get("state")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            match state {
+                                "ACTIVE" | "RUNNING" | "PENDING" => {
+                                    if let Some(ev) = tracker.start(call_id, action, input) {
+                                        events.push(ev);
+                                    }
+                                }
+                                "DONE" | "COMPLETED" | "ERROR" | "FAILED" | "CANCELLED" => {
+                                    let success = matches!(state, "DONE" | "COMPLETED")
+                                        && step.get("error").is_none();
+                                    let elapsed_ms = step
+                                        .get("duration_seconds")
+                                        .and_then(Value::as_f64)
+                                        .map(|s| (s.max(0.0) * 1000.0).round() as u64);
+                                    let raw_output = step
+                                        .get("error")
+                                        .and_then(Value::as_str)
+                                        .or_else(|| {
+                                            step.get("tool_info")
+                                                .and_then(|ti| ti.get("output"))
+                                                .and_then(Value::as_str)
+                                        });
+                                    let result = summarize_cli_tool_result(
+                                        &action, &input, raw_output, success,
+                                    );
+                                    events.extend(tracker.finish(
+                                        call_id,
+                                        Some(action),
+                                        Some(input),
+                                        result,
+                                        success,
+                                        elapsed_ms,
+                                    ));
+                                }
+                                _ => {}
+                            }
+                            return events;
+                        }
+                        Some("agent_response") => {
+                            if let Some(delta) = step.get("text_delta").and_then(Value::as_str) {
+                                if !delta.is_empty() {
+                                    events.push(CliStreamChunk::TextDelta(delta.to_string()));
+                                }
+                            }
+                            if step.get("state").and_then(Value::as_str) == Some("DONE") {
+                                let thinking_tokens = step
+                                    .pointer("/usage/thinking_tokens")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                if thinking_tokens > 0 {
+                                    let step_idx = step
+                                        .get("step_index")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or(0);
+                                    let elapsed_ms = step
+                                        .get("duration_seconds")
+                                        .and_then(Value::as_f64)
+                                        .map(|s| (s.max(0.0) * 1000.0).round() as u64);
+                                    events.push(CliStreamChunk::ThoughtStep {
+                                        id: format!("agy-thought-{step_idx}"),
+                                        thought: format!(
+                                            "Internal reasoning: {thinking_tokens} thinking tokens"
+                                        ),
+                                        elapsed_ms,
+                                    });
+                                }
+                            }
+                            return events;
+                        }
+                        _ => return events,
+                    }
+                }
+                return events;
+            }
+            if val.get("event").is_some() {
+                return events;
+            }
+
+            // Gemini CLI (`gemini --output-format stream-json`):
+            // {"type":"tool_use","tool_id":"...","tool_name":"...","parameters":{...}}
+            // {"type":"tool_result","tool_id":"...","status":"success","output":"..."}
+            // {"type":"thought","content":"..."} or {"type":"message","thought":true,"content":"..."}
+            match val.get("type").and_then(Value::as_str) {
+                Some("thought") => {
+                    let text = val
+                        .get("content")
+                        .or_else(|| val.get("text"))
+                        .or_else(|| val.get("thought"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !text.is_empty() {
+                        events.push(tracker.next_thought_step(
+                            "gemini-cli",
+                            text.to_string(),
+                            None,
+                        ));
+                    }
+                    return events;
+                }
+                Some("message")
+                    if val.get("thought").and_then(Value::as_bool) == Some(true) =>
+                {
+                    let text = val
+                        .get("content")
+                        .or_else(|| val.get("text"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !text.is_empty() {
+                        events.push(tracker.next_thought_step(
+                            "gemini-cli",
+                            text.to_string(),
+                            None,
+                        ));
+                    }
+                    return events;
+                }
+                Some("tool_use") => {
+                    let call_id = val
+                        .get("tool_id")
+                        .or_else(|| val.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("gemini-tool")
+                        .to_string();
+                    let raw_name = val
+                        .get("tool_name")
+                        .or_else(|| val.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("cli_tool");
+                    let raw_params = val
+                        .get("parameters")
+                        .or_else(|| val.get("args"))
+                        .unwrap_or(&Value::Null);
+                    let (action, input) = normalize_cli_tool(raw_name, raw_params);
+                    if let Some(ev) = tracker.start(call_id, action, input) {
+                        events.push(ev);
+                    }
+                    return events;
+                }
+                Some("tool_result") => {
+                    let call_id = val
+                        .get("tool_id")
+                        .or_else(|| val.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("gemini-tool")
+                        .to_string();
+                    let success = val
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .map(|s| !s.eq_ignore_ascii_case("error") && !s.eq_ignore_ascii_case("failed"))
+                        .unwrap_or(true);
+                    let raw_output = val.get("output").and_then(Value::as_str);
+                    let result = raw_output
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            if success {
+                                "Completed".to_string()
+                            } else {
+                                "error: tool failed".to_string()
+                            }
+                        });
+                    events.extend(tracker.finish(call_id, None, None, result, success, None));
+                    return events;
+                }
+                _ => {}
+            }
+        }
+        "anthropic" => {
+            // Claude Code CLI (`claude --output-format stream-json --verbose`):
+            // assistant content blocks may include {"type":"tool_use","id":"...","name":"...","input":{...}}
+            // user content blocks may include {"type":"tool_result","tool_use_id":"...","content":"...","is_error":false}
+            match val.get("type").and_then(Value::as_str) {
+                Some("assistant") => {
+                    if let Some(blocks) = val
+                        .get("message")
+                        .and_then(|m| m.get("content"))
+                        .and_then(Value::as_array)
+                    {
+                        for block in blocks {
+                            match block.get("type").and_then(Value::as_str) {
+                                Some("thinking") => {
+                                    let text = block
+                                        .get("thinking")
+                                        .or_else(|| block.get("text"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .trim();
+                                    if !text.is_empty() {
+                                        events.push(tracker.next_thought_step(
+                                            "claude",
+                                            text.to_string(),
+                                            None,
+                                        ));
+                                    }
+                                }
+                                Some("tool_use") => {
+                                    let call_id = block
+                                        .get("id")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("claude-tool")
+                                        .to_string();
+                                    let raw_name = block
+                                        .get("name")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("cli_tool");
+                                    let raw_input =
+                                        block.get("input").unwrap_or(&Value::Null);
+                                    let (action, input) = normalize_cli_tool(raw_name, raw_input);
+                                    if let Some(ev) = tracker.start(call_id, action, input) {
+                                        events.push(ev);
+                                    }
+                                }
+                                Some("text") | None => {
+                                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                                        if !text.is_empty() {
+                                            events.push(CliStreamChunk::TextDelta(text.to_string()));
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    return events;
+                }
+                Some("user") => {
+                    if let Some(blocks) = val
+                        .get("message")
+                        .and_then(|m| m.get("content"))
+                        .and_then(Value::as_array)
+                    {
+                        for block in blocks {
+                            if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+                                let call_id = block
+                                    .get("tool_use_id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("claude-tool")
+                                    .to_string();
+                                let success = !block
+                                    .get("is_error")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                let raw_output: Option<String> = block
+                                    .get("content")
+                                    .and_then(|c| {
+                                        if let Some(s) = c.as_str() {
+                                            Some(s.to_string())
+                                        } else if let Some(arr) = c.as_array() {
+                                            let joined = arr
+                                                .iter()
+                                                .filter_map(|part| {
+                                                    part.get("text")
+                                                        .and_then(Value::as_str)
+                                                        .or_else(|| part.as_str())
+                                                })
+                                                .collect::<Vec<_>>()
+                                                .join("\n");
+                                            if joined.trim().is_empty() {
+                                                None
+                                            } else {
+                                                Some(joined)
+                                            }
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                let result = raw_output
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| {
+                                        if success {
+                                            "Completed".to_string()
+                                        } else {
+                                            "error: tool failed".to_string()
+                                        }
+                                    });
+                                events.extend(tracker.finish(
+                                    call_id, None, None, result, success, None,
+                                ));
+                            }
+                        }
+                    }
+                    return events;
+                }
+                _ => {}
+            }
+        }
+        "openai" => {
+            // Codex CLI (`codex exec --json`):
+            // {"type":"item.started","item":{"id":"...","type":"command_execution","command":"..."}}
+            // {"type":"item.completed","item":{"id":"...","type":"command_execution","command":"...","exit_code":0,"aggregated_output":"..."}}
+            // {"type":"item.completed","item":{"id":"...","type":"file_change","changes":[{"path":"...","kind":"update"|"add"}]}}
+            let ev_type = val.get("type").and_then(Value::as_str);
+            if let Some(item) = val.get("item") {
+                let item_type = item.get("type").and_then(Value::as_str);
+                let item_id = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("codex-item")
+                    .to_string();
+                if ev_type == Some("item.completed") && item_type == Some("reasoning") {
+                    let text = item
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            item.get("summary")
+                                .and_then(Value::as_array)
+                                .map(|parts| {
+                                    parts
+                                        .iter()
+                                        .filter_map(|p| {
+                                            p.get("text")
+                                                .and_then(Value::as_str)
+                                                .or_else(|| p.as_str())
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                        .trim()
+                                        .to_string()
+                                })
+                                .filter(|s| !s.is_empty())
+                        });
+                    if let Some(thought) = text {
+                        events.push(tracker.next_thought_step("codex", thought, None));
+                    }
+                    return events;
+                }
+                if ev_type == Some("item.started") && item_type == Some("command_execution") {
+                    let (action, input) = normalize_cli_tool("command_execution", item);
+                    if let Some(ev) = tracker.start(item_id, action, input) {
+                        events.push(ev);
+                    }
+                    return events;
+                }
+                if ev_type == Some("item.completed") && item_type == Some("command_execution") {
+                    let (action, input) = normalize_cli_tool("command_execution", item);
+                    let exit_code = item.get("exit_code").and_then(Value::as_i64).unwrap_or(0);
+                    let success = exit_code == 0;
+                    let output = item
+                        .get("aggregated_output")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let result = if output.trim().is_empty() {
+                        format!("exit: {exit_code}")
+                    } else {
+                        format!("exit: {exit_code}\n{}", output.trim())
+                    };
+                    events.extend(tracker.finish(
+                        item_id,
+                        Some(action),
+                        Some(input),
+                        result,
+                        success,
+                        None,
+                    ));
+                    return events;
+                }
+                if ev_type == Some("item.completed") && item_type == Some("file_change") {
+                    if let Some(changes) = item.get("changes").and_then(Value::as_array) {
+                        for (idx, change) in changes.iter().enumerate() {
+                            if let Some(path) = change.get("path").and_then(Value::as_str) {
+                                let kind = change
+                                    .get("kind")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("update");
+                                let action = if kind.eq_ignore_ascii_case("add")
+                                    || kind.eq_ignore_ascii_case("create")
+                                {
+                                    "write_file".to_string()
+                                } else {
+                                    "edit_file".to_string()
+                                };
+                                let input = json!({ "path": path });
+                                let cid = format!("{item_id}-{idx}");
+                                let result = summarize_cli_tool_result(&action, &input, None, true);
+                                events.extend(tracker.finish(
+                                    cid,
+                                    Some(action),
+                                    Some(input),
+                                    result,
+                                    true,
+                                    None,
+                                ));
+                            }
+                        }
+                    }
+                    return events;
+                }
+            }
+        }
+        _ => {}
+    }
+
+    if let Some(delta) = extract_cli_json_delta(provider, line) {
+        events.push(CliStreamChunk::TextDelta(delta));
+    }
+    events
+}
+
 /// Executes a provider CLI subprocess and streams output deltas via `on_event`.
 pub(super) async fn stream_cli_reply<F>(
     provider: &str,
@@ -279,7 +1265,7 @@ where
         .filter(|s| !s.trim().is_empty());
     let provider_owned = provider.to_string();
 
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
     let binary_for_task = binary.clone();
     let runner = tokio::task::spawn_blocking(
@@ -288,7 +1274,7 @@ where
         cmd.args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(ws) = workspace {
+        if let Some(ws) = &workspace {
             cmd.current_dir(ws);
         }
 
@@ -319,6 +1305,8 @@ where
 
         let mut emitted_any = false;
         let mut usage_tokens: (Option<u32>, Option<u32>, Option<u32>) = (None, None, None);
+        let mut tool_tracker =
+            CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
                 if let Some(u) = val
@@ -339,15 +1327,19 @@ where
                     }
                 }
             }
-            if let Some(delta) = extract_cli_json_delta(&provider_owned, &line) {
-                emitted_any = true;
-                let _ = tx.send(delta);
+            for chunk in extract_cli_stream_events(&provider_owned, &line, &mut tool_tracker) {
+                if matches!(chunk, CliStreamChunk::TextDelta(_)) {
+                    emitted_any = true;
+                }
+                let _ = tx.send(chunk);
             }
         }
-
         let status = child
             .wait()
             .map_err(|e| format!("Failed waiting for CLI '{binary_for_task}': {e}"))?;
+        for chunk in tool_tracker.flush_unfinished(status.success()) {
+            let _ = tx.send(chunk);
+        }
         let stderr_text = stderr_handle.join().unwrap_or_default();
 
         if !status.success() && !emitted_any {
@@ -362,9 +1354,59 @@ where
     });
 
     let mut accumulated = String::new();
-    while let Some(delta) = rx.recv().await {
-        accumulated.push_str(&delta);
-        on_event(ChatStreamEvent::TextDelta { delta });
+    let mut emitted_step_thought = false;
+    while let Some(chunk) = rx.recv().await {
+        match chunk {
+            CliStreamChunk::TextDelta(delta) => {
+                accumulated.push_str(&delta);
+                on_event(ChatStreamEvent::TextDelta { delta });
+            }
+            CliStreamChunk::ToolStart {
+                call_id,
+                action,
+                input,
+            } => {
+                on_event(ChatStreamEvent::ExternalToolStart {
+                    call_id,
+                    action,
+                    input,
+                });
+            }
+            CliStreamChunk::ToolEnd {
+                call_id,
+                action,
+                input,
+                result,
+                success,
+                elapsed_ms,
+            } => {
+                on_event(ChatStreamEvent::ExternalToolEnd {
+                    call_id,
+                    action,
+                    input,
+                    result,
+                    success,
+                    elapsed_ms,
+                });
+            }
+            CliStreamChunk::ThoughtStep {
+                id,
+                thought,
+                elapsed_ms,
+            } => {
+                emitted_step_thought = true;
+                let formatted = if thought.starts_with("Internal reasoning:") {
+                    format!("{thought} ({model})")
+                } else {
+                    thought
+                };
+                on_event(ChatStreamEvent::ExternalThought {
+                    id,
+                    thought: formatted,
+                    elapsed_ms,
+                });
+            }
+        }
     }
 
     let (input_tokens, output_tokens, thinking_tokens) = match runner.await {
@@ -378,13 +1420,17 @@ where
         return Err(ChatError::MissingResponseText);
     }
 
-    let thought = thinking_tokens.map(|tokens| {
-        let summary = format!("Internal reasoning: {tokens} thinking tokens ({model})");
-        on_event(ChatStreamEvent::ReasoningDelta {
-            delta: summary.clone(),
-        });
-        summary
-    });
+    let thought = if emitted_step_thought {
+        None
+    } else {
+        thinking_tokens.map(|tokens| {
+            let summary = format!("Internal reasoning: {tokens} thinking tokens ({model})");
+            on_event(ChatStreamEvent::ReasoningDelta {
+                delta: summary.clone(),
+            });
+            summary
+        })
+    };
 
     Ok(ProviderReply {
         model,
@@ -577,5 +1623,280 @@ mod tests {
             !temp_path.exists(),
             "temp image should be cleaned up when TempCliImages drops"
         );
+    }
+
+    #[test]
+    fn extracts_and_normalizes_agy_tool_events_with_dedup() {
+        let mut tracker = CliToolTracker::default();
+
+        let active_1 = r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"replace_file_content","tool_info":{"name":"replace_file_content","parameters":{"TargetFile":"src/components/Navbar.tsx"}}}}"#;
+        let evs1 = extract_cli_stream_events("gemini", active_1, &mut tracker);
+        assert_eq!(evs1.len(), 1);
+        match &evs1[0] {
+            CliStreamChunk::ToolStart {
+                call_id,
+                action,
+                input,
+            } => {
+                assert_eq!(call_id, "agy-step-2");
+                assert_eq!(action, "edit_file");
+                assert_eq!(
+                    input.get("path").and_then(Value::as_str),
+                    Some("src/components/Navbar.tsx")
+                );
+            }
+            other => panic!("expected ToolStart, got {other:?}"),
+        }
+
+        // Repeated ACTIVE heartbeat for same step_index must be deduplicated
+        let evs_dup = extract_cli_stream_events("gemini", active_1, &mut tracker);
+        assert!(evs_dup.is_empty());
+
+        let done_1 = r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"replace_file_content","duration_seconds":0.492,"tool_info":{"name":"replace_file_content","parameters":{"TargetFile":"src/components/Navbar.tsx"}}}}"#;
+        let evs2 = extract_cli_stream_events("gemini", done_1, &mut tracker);
+        assert_eq!(evs2.len(), 1);
+        match &evs2[0] {
+            CliStreamChunk::ToolEnd {
+                call_id,
+                action,
+                input,
+                success,
+                elapsed_ms,
+                ..
+            } => {
+                assert_eq!(call_id, "agy-step-2");
+                assert_eq!(action, "edit_file");
+                assert_eq!(
+                    input.get("path").and_then(Value::as_str),
+                    Some("src/components/Navbar.tsx")
+                );
+                assert!(*success);
+                assert_eq!(*elapsed_ms, Some(492));
+            }
+            other => panic!("expected ToolEnd, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn extracts_claude_and_codex_tool_events() {
+        let mut tracker = CliToolTracker::default();
+
+        // Claude Code CLI tool_use + tool_result
+        let claude_use = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"npm run build"}}]}}"#;
+        let evs = extract_cli_stream_events("anthropic", claude_use, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolStart { action, input, .. }
+            if action == "run_shell" && input.get("command").and_then(Value::as_str) == Some("npm run build")
+        ));
+
+        let claude_res = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Build OK","is_error":false}]}}"#;
+        let evs = extract_cli_stream_events("anthropic", claude_res, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolEnd { action, result, success: true, .. }
+            if action == "run_shell" && result == "Build OK"
+        ));
+
+        // Codex CLI file_change
+        let codex_edit = r#"{"type":"item.completed","item":{"id":"item_9","type":"file_change","changes":[{"path":"src/App.tsx","kind":"update"}]}}"#;
+        let evs = extract_cli_stream_events("openai", codex_edit, &mut tracker);
+        assert_eq!(evs.len(), 2); // synthetic ToolStart + ToolEnd
+        assert!(matches!(
+            &evs[1],
+            CliStreamChunk::ToolEnd { action, input, success: true, .. }
+            if action == "edit_file" && input.get("path").and_then(Value::as_str) == Some("src/App.tsx")
+        ));
+    }
+
+    #[test]
+    fn snapshots_and_computes_inline_diff_for_agy_path_only_edit() {
+        let temp_file = std::env::temp_dir().join(format!(
+            "mint-cli-diff-test-{}.css",
+            std::process::id()
+        ));
+        std::fs::write(&temp_file, ".card {\n  aspect-ratio: 1 / 1;\n}\n").unwrap();
+
+        let mut tracker = CliToolTracker::default();
+        let active = json!({
+            "event": "step_update",
+            "step_update": {
+                "step_index": 5,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "edit_file",
+                "tool_info": {
+                    "name": "edit_file",
+                    "parameters": { "Path": temp_file.to_string_lossy() }
+                }
+            }
+        })
+        .to_string();
+        let start_evs = extract_cli_stream_events("gemini", &active, &mut tracker);
+        assert_eq!(start_evs.len(), 1);
+
+        // Simulate agy editing the file on disk between ACTIVE and DONE
+        std::fs::write(
+            &temp_file,
+            ".card {\n  aspect-ratio: 4 / 3;\n  object-fit: cover;\n}\n",
+        )
+        .unwrap();
+
+        let done = json!({
+            "event": "step_update",
+            "step_update": {
+                "step_index": 5,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "edit_file",
+                "duration_seconds": 0.2,
+                "tool_info": {
+                    "name": "edit_file",
+                    "parameters": { "Path": temp_file.to_string_lossy() }
+                }
+            }
+        })
+        .to_string();
+        let done_evs = extract_cli_stream_events("gemini", &done, &mut tracker);
+        let _ = std::fs::remove_file(&temp_file);
+
+        assert_eq!(done_evs.len(), 1);
+        match &done_evs[0] {
+            CliStreamChunk::ToolEnd {
+                action,
+                input,
+                result,
+                success,
+                ..
+            } => {
+                assert_eq!(action, "edit_file");
+                assert!(*success);
+                let hunks = input.get("hunks").and_then(Value::as_array).expect("hunks");
+                assert_eq!(hunks.len(), 1);
+                assert_eq!(
+                    hunks[0].get("oldText").and_then(Value::as_str),
+                    Some("  aspect-ratio: 1 / 1;")
+                );
+                assert_eq!(
+                    hunks[0].get("newText").and_then(Value::as_str),
+                    Some("  aspect-ratio: 4 / 3;\n  object-fit: cover;")
+                );
+                assert!(result.contains("-  aspect-ratio: 1 / 1;"));
+                assert!(result.contains("+  aspect-ratio: 4 / 3;"));
+            }
+            other => panic!("expected ToolEnd, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn emits_per_step_thought_for_agy_agent_response_done() {
+        let mut tracker = CliToolTracker::default();
+        let line = r#"{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","duration_seconds":2.248,"usage":{"input_tokens":1200,"output_tokens":77,"thinking_tokens":49}}}"#;
+        let evs = extract_cli_stream_events("gemini", line, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ThoughtStep { id, thought, elapsed_ms }
+            if id == "agy-thought-3"
+                && thought.contains("49 thinking tokens")
+                && *elapsed_ms == Some(2248)
+        ));
+    }
+
+    #[test]
+    fn emits_per_step_thoughts_for_claude_codex_and_gemini_cli() {
+        let mut tracker = CliToolTracker::default();
+
+        // Claude Code CLI: thinking block followed by tool_use in same assistant turn
+        let claude_line = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Inspecting Navbar.tsx first"},{"type":"tool_use","id":"toolu_9","name":"Read","input":{"file_path":"src/Navbar.tsx"}}]}}"#;
+        let evs = extract_cli_stream_events("anthropic", claude_line, &mut tracker);
+        assert_eq!(evs.len(), 2);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ThoughtStep { id, thought, elapsed_ms }
+            if id.starts_with("claude-thought-")
+                && thought == "Inspecting Navbar.tsx first"
+                && elapsed_ms.is_some()
+        ));
+        assert!(matches!(
+            &evs[1],
+            CliStreamChunk::ToolStart { action, .. } if action == "read_file"
+        ));
+
+        // Codex CLI: reasoning item
+        let codex_reasoning = r#"{"type":"item.completed","item":{"id":"item_r1","type":"reasoning","text":"Checking build output before editing"}}"#;
+        let evs = extract_cli_stream_events("openai", codex_reasoning, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ThoughtStep { id, thought, .. }
+            if id.starts_with("codex-thought-") && thought == "Checking build output before editing"
+        ));
+
+        // Gemini CLI: explicit thought event and message with thought=true
+        let gemini_thought = r#"{"type":"thought","content":"Comparing CSS grid rules"}"#;
+        let evs = extract_cli_stream_events("gemini", gemini_thought, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ThoughtStep { id, thought, .. }
+            if id.starts_with("gemini-cli-thought-") && thought == "Comparing CSS grid rules"
+        ));
+
+        let gemini_msg_thought = r#"{"type":"message","role":"assistant","thought":true,"content":"Planning final verification"}"#;
+        let evs = extract_cli_stream_events("gemini", gemini_msg_thought, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ThoughtStep { thought, .. }
+            if thought == "Planning final verification"
+        ));
+
+        // Gemini CLI tool_use + tool_result
+        let gemini_use = r#"{"type":"tool_use","tool_id":"gt_1","tool_name":"read_file","parameters":{"path":"README.md"}}"#;
+        let evs = extract_cli_stream_events("gemini", gemini_use, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolStart { call_id, action, .. }
+            if call_id == "gt_1" && action == "read_file"
+        ));
+        let gemini_res = r#"{"type":"tool_result","tool_id":"gt_1","status":"success","output":"file contents"}"#;
+        let evs = extract_cli_stream_events("gemini", gemini_res, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolEnd { call_id, result, success: true, .. }
+            if call_id == "gt_1" && result == "file contents"
+        ));
+
+        // Codex CLI command_execution started + completed
+        let codex_cmd_start = r#"{"type":"item.started","item":{"id":"cmd_1","type":"command_execution","command":"npm test"}}"#;
+        let evs = extract_cli_stream_events("openai", codex_cmd_start, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolStart { action, .. } if action == "run_shell"
+        ));
+        let codex_cmd_done = r#"{"type":"item.completed","item":{"id":"cmd_1","type":"command_execution","command":"npm test","exit_code":0,"aggregated_output":"All passed"}}"#;
+        let evs = extract_cli_stream_events("openai", codex_cmd_done, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolEnd { action, result, success: true, .. }
+            if action == "run_shell" && result.contains("All passed")
+        ));
+
+        // Claude CLI tool_result with array-of-blocks content
+        let claude_res_arr = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_9","content":[{"type":"text","text":"export function Navbar() {}"}],"is_error":false}]}}"#;
+        let evs = extract_cli_stream_events("anthropic", claude_res_arr, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            CliStreamChunk::ToolEnd { result, success: true, .. }
+            if result == "export function Navbar() {}"
+        ));
     }
 }

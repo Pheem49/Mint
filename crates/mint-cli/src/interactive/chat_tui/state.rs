@@ -557,6 +557,9 @@ impl ChatViewState {
             self.tools.len() - 1
         });
         if let Some((result, status, elapsed_ms)) = end {
+            if input.as_object().is_some_and(|o| !o.is_empty()) {
+                self.tools[index].input = input.clone();
+            }
             self.tools[index].finish(result, status.clone());
             if let Some(elapsed_ms) = elapsed_ms {
                 self.tools[index].elapsed = Some(std::time::Duration::from_millis(*elapsed_ms));

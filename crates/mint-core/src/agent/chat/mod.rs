@@ -42,6 +42,29 @@ pub enum ChatStreamEvent {
         arguments: Option<String>,
         input: Option<Value>,
     },
+    /// A tool started executing inside an external CLI agent subprocess
+    /// (e.g. `agy`, `claude`, `codex`, `gemini` CLI).
+    ExternalToolStart {
+        call_id: String,
+        action: String,
+        input: Value,
+    },
+    /// A tool finished executing inside an external CLI agent subprocess.
+    ExternalToolEnd {
+        call_id: String,
+        action: String,
+        input: Value,
+        result: String,
+        success: bool,
+        elapsed_ms: Option<u64>,
+    },
+    /// A per-step reasoning summary emitted by an external CLI agent subprocess
+    /// so UIs interleave `Thought · Xs` between tool calls.
+    ExternalThought {
+        id: String,
+        thought: String,
+        elapsed_ms: Option<u64>,
+    },
 }
 
 /// `available_providers()`'s configured-providers list, reordered so

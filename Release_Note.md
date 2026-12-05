@@ -1,5 +1,16 @@
 # Release Notes - Mint Agent v1.18.2
 
+## CLI Bridge Live Tools, Inline Diffs, Interleaved Thoughts & Image Attachments (CLI, Desktop & Web)
+- **Live Tool Cards & Telemetry for CLI Bridges (`cli_bridge.rs`, `stream_retry.rs`, `agent_loop.rs`, `tool_activity.rs`, `agentProgress.ts`, `agentActivity.ts`)**:
+  - Bridged NDJSON tool lifecycle events from `agy`, `claude`, `codex`, and `gemini` CLI subprocesses into Mint's unified `AgentProgress::ToolStart` / `ToolEnd` and `RunTelemetrySummary` pipeline, displaying live tool activity cards (`Analyzed`, `Edited`, `Created`, `Ran`) and accurate `X tools · Y files changed` counts across CLI TUI, Desktop UI, and Web UI.
+  - Added before/after file snapshotting with `similar::TextDiff` in `CliToolTracker` so CLI bridges that omit diff payloads (such as `agy`'s path-only `edit_file`) still render colored inline diffs (`+N -M`, `-old`/`+new`) and unified diff details (`Ctrl+O`).
+  - Added per-step interleaved `Thought · Xs` extraction for `agy` (`agent_response` `thinking_tokens` + `duration_seconds`), Claude Code CLI (`thinking` blocks), Codex CLI (`reasoning` items), and Gemini CLI (`thought` events).
+  - Passed active workspace `root` via `ChatRequest::workspace_path` so Desktop/Web CLI bridges execute in the right project directory.
+- **Image Attachment Materialization for CLI Bridges (`cli_bridge.rs`)**:
+  - Materialized attached `ContentBlock::Image` and `image_data_uri` payloads into temporary local files referenced as `@<path>` for CLI backends (e.g. `agy`), with automatic RAII cleanup after each turn.
+- **Per-Model Thinking Effort Sync in TUI `/models` Popup (`models_popup.rs`)**:
+  - Initialized and synced Thinking effort from `config.resolved_thinking()` (respecting `model_thinking_configs`) and persisted per-model overrides via `set_model_thinking(...)` on `Ctrl+E` + `Enter`, matching `/thinking` and Desktop/Web UI.
+
 ## Sidebar Projects Auto-Ordering (Web & Desktop)
 - **Move Active Chatted Project to Top (`src/renderer/shared/utils/sidebarProjects.ts`, `DashboardSidebar.tsx`)**:
   - Automatically promotes a project to the top of the **Projects** list in the sidebar when you start chatting (sending a message) in either a new or existing session within that project, and persists the order in `localStorage` (`mint_project_order`).
