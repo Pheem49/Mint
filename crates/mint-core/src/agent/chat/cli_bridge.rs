@@ -556,6 +556,22 @@ fn first_string_field<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<
     None
 }
 
+/// Returns true for raster image paths whose `read_file` / `view_file` events
+/// should be normalized to Mint's canonical `view_image` action. `.svg` is
+/// intentionally excluded because agents frequently read/edit SVG XML as text.
+pub(crate) fn is_raster_image_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    let ext = std::path::Path::new(without_query)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp")
+    )
+}
+
 /// Normalizes external CLI tool names and parameter keys (`agy`, `claude`,
 /// `codex`, `gemini`) into Mint's canonical tool schema so CLI TUI, Desktop UI,
 /// and Web UI render them identically to native Mint tools.
@@ -577,6 +593,15 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
 
     let src_snapshot = normalized.clone();
     let action = match lower.as_str() {
+        "view_image" => {
+            copy_first(
+                &src_snapshot,
+                &mut normalized,
+                "path",
+                &["path", "Path", "AbsolutePath", "file_path", "File", "target_file"],
+            );
+            "view_image".to_string()
+        }
         "read_file" | "view_file" | "read" | "view_file_outline" | "view_code_item" => {
             copy_first(
                 &src_snapshot,
@@ -584,7 +609,27 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 "path",
                 &["path", "Path", "AbsolutePath", "file_path", "File", "target_file"],
             );
-            "read_file".to_string()
+            let has_line_range = [
+                "start_line",
+                "end_line",
+                "startLine",
+                "endLine",
+                "StartLine",
+                "EndLine",
+            ]
+            .iter()
+            .any(|key| src_snapshot.get(*key).is_some_and(|v| !v.is_null()));
+            let is_image_read = matches!(lower.as_str(), "read_file" | "view_file" | "read")
+                && !has_line_range
+                && normalized
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_raster_image_path);
+            if is_image_read {
+                "view_image".to_string()
+            } else {
+                "read_file".to_string()
+            }
         }
         "list_dir" | "list_directory" | "list_files" | "ls" => {
             copy_first(
@@ -1898,5 +1943,37 @@ mod tests {
             CliStreamChunk::ToolEnd { result, success: true, .. }
             if result == "export function Navbar() {}"
         ));
+    }
+
+    #[test]
+    fn normalize_cli_tool_maps_raster_image_reads_to_view_image_but_keeps_svg_and_line_ranges() {
+        let (action, input) = normalize_cli_tool(
+            "read_file",
+            &json!({ "Path": "/tmp/mint-cli-img-322810-1.png" }),
+        );
+        assert_eq!(action, "view_image");
+        assert_eq!(input["path"], "/tmp/mint-cli-img-322810-1.png");
+
+        let (action_webp, _) = normalize_cli_tool("view_file", &json!({ "file_path": "public/hero.WEBP" }));
+        assert_eq!(action_webp, "view_image");
+
+        // SVG is editable XML text — must remain read_file
+        let (action_svg, _) = normalize_cli_tool("read_file", &json!({ "path": "assets/logo.svg" }));
+        assert_eq!(action_svg, "read_file");
+
+        // Explicit line ranges stay read_file
+        let (action_ranged, _) = normalize_cli_tool(
+            "read_file",
+            &json!({ "path": "public/hero.png", "start_line": 1, "end_line": 20 }),
+        );
+        assert_eq!(action_ranged, "read_file");
+
+        // Direct view_image normalizes path key
+        let (action_direct, input_direct) = normalize_cli_tool(
+            "view_image",
+            &json!({ "AbsolutePath": "/tmp/shot.jpg" }),
+        );
+        assert_eq!(action_direct, "view_image");
+        assert_eq!(input_direct["path"], "/tmp/shot.jpg");
     }
 }

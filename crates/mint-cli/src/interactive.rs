@@ -637,7 +637,9 @@ pub async fn run_interactive_chat_with_session(
                 pending_draft.take().unwrap_or_default().as_str(),
             )?
         } {
-            if let Some(uri) = input.pasted_image {
+            if let Some(uri) = input.pasted_image
+                && !input.text.trim_start().starts_with('/')
+            {
                 if let Some(ref mut current) = session.pending_image {
                     current.push(' ');
                     current.push_str(&uri);

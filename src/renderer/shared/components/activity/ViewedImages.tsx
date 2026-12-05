@@ -2,7 +2,7 @@ import type { ArtifactFile } from '../../utils/artifacts'
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import { X } from 'lucide-react'
 import type { AgentProgress } from '../../types'
-import { viewedImagesFrom, type ViewedImageItem } from '../../utils/viewedImages'
+import { isUserAttachmentMirrorPath, viewedImagesFrom, type ViewedImageItem } from '../../utils/viewedImages'
 import { resolveWorkspaceRelativePath, setWorkspaceDragData } from '../../utils/workspaceDrag'
 import { mediaPlatform } from '../../platform'
 import '../../css/viewed-images.css'
@@ -165,7 +165,10 @@ export default memo(function ViewedImages({
   workspacePath?: string
   onOpenArtifact?: (artifact: ArtifactFile) => void
 }) {
-  const images = useMemo(() => viewedImagesFrom(progress), [progress])
+  const images = useMemo(
+    () => viewedImagesFrom(progress).filter(img => !isUserAttachmentMirrorPath(img.path || img.name)),
+    [progress],
+  )
   if (!images.length) return null
   return <section className="viewed-images" aria-label="Images viewed by Mint">
     {images.map(image => <ViewedImage key={image.id} image={image} chatId={chatId} workspacePath={workspacePath} onOpenArtifact={onOpenArtifact} />)}
