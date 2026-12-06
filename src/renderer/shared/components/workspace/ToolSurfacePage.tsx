@@ -4,17 +4,18 @@ import type { PointerEvent as ReactPointerEvent, ReactNode, DragEvent as ReactDr
 import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
 import TerminalDock from './TerminalDock'
 import type { FileChange } from '../../types'
-import { ListTodo, Mic, Paperclip, Puzzle, Image as ImageIcon, Layers, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, Layers, ChevronLeft, ChevronRight } from 'lucide-react'
 import { WORKSPACE_FILE_MIME, parseWorkspaceFileDrag, setWorkspaceDragData, type WorkspaceFileDrag } from '../../utils/workspaceDrag'
 
 const ArtifactPreviewPanel = lazy(() => import('./ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
 const CodeReviewPage = lazy(() => import('./CodeReviewPage'))
+const UsageDashboard = lazy(() => import('../usage/UsageDashboard'))
 
 export type ToolSurface =
   | { id: string; kind: 'preview'; title: string; artifact: ArtifactFile }
   | { id: string; kind: 'review'; title: string; reviewTitle: string; changes: FileChange[] }
   | { id: string; kind: 'terminal'; title: string }
-  | { id: string; kind: 'sources' | 'mods' | 'background' | 'live'; title: string }
+  | { id: string; kind: 'sources' | 'mods' | 'background' | 'live' | 'usage'; title: string }
 
 interface Props {
   surfaces: ToolSurface[]
@@ -42,6 +43,7 @@ interface Props {
   onOpenSources: () => void
   onOpenMods: () => void
   onOpenBackgroundTasks: () => void
+  onOpenUsage?: () => void
   onModsPanelTarget: (target: HTMLDivElement | null) => void
   onBackgroundPanelTarget: (target: HTMLDivElement | null) => void
   onLivePanelTarget?: (target: HTMLDivElement | null) => void
@@ -54,6 +56,7 @@ function surfaceIcon(surface: ToolSurface | ToolSurface['kind']) {
   if (kind === 'sources') return <Paperclip size={13} aria-hidden="true" />
   if (kind === 'mods') return <Puzzle size={13} aria-hidden="true" />
   if (kind === 'background') return <ListTodo size={13} aria-hidden="true" />
+  if (kind === 'usage') return <Gauge size={13} aria-hidden="true" />
   if (kind === 'live') return <Mic size={13} aria-hidden="true" />
   if (kind === 'terminal') {
     return (
@@ -113,6 +116,7 @@ export default function ToolSurfacePage({
   onOpenSources,
   onOpenMods,
   onOpenBackgroundTasks,
+  onOpenUsage,
   onModsPanelTarget,
   onBackgroundPanelTarget,
   onLivePanelTarget,
@@ -313,6 +317,9 @@ export default function ToolSurfacePage({
     { label: 'Sources', title: 'Session sources', shortcut: '', icon: <Paperclip />, className: 'is-sources', action: onOpenSources },
     { label: 'Mods', title: 'Workspace mods', shortcut: '', icon: <Puzzle />, className: 'is-mods', action: onOpenMods },
     { label: 'Background tasks', title: 'Background tasks', shortcut: '', icon: <ListTodo />, className: 'is-background', action: onOpenBackgroundTasks },
+    ...(onOpenUsage ? [
+    { label: 'Usage Analytics', title: 'Usage & quota analytics', shortcut: '', icon: <Gauge />, className: 'is-usage', action: onOpenUsage },
+    ] : []),
     ...(desktopTools ? [
     { label: 'Review', title: 'Review changes', shortcut: 'Ctrl+Shift+G', icon: <IconReview />, className: 'is-review', action: onOpenReview },
     { label: 'Terminal', title: 'Integrated terminal', shortcut: 'Ctrl + `', icon: <IconTerminal />, className: 'is-terminal', action: onOpenTerminal },
@@ -448,7 +455,7 @@ export default function ToolSurfacePage({
   }
 
   const handleAddNewTab = () => {
-    if (active?.kind === 'sources' || active?.kind === 'mods' || active?.kind === 'background') {
+    if (active?.kind === 'sources' || active?.kind === 'mods' || active?.kind === 'background' || active?.kind === 'usage') {
       toggleSwitcher()
       return
     }
@@ -461,7 +468,7 @@ export default function ToolSurfacePage({
     }
   }
 
-  const newTabTooltip = active?.kind === 'sources' || active?.kind === 'mods' || active?.kind === 'background' ? 'Open a tool' : active?.kind === 'review'
+  const newTabTooltip = active?.kind === 'sources' || active?.kind === 'mods' || active?.kind === 'background' || active?.kind === 'usage' ? 'Open a tool' : active?.kind === 'review'
     ? 'New Review Tab'
     : active?.kind === 'preview'
     ? 'Duplicate Preview Tab'
@@ -809,6 +816,13 @@ export default function ToolSurfacePage({
         {active?.kind === 'sources' && <div className="tool-surface-sources">{sourcesContent}</div>}
         {active?.kind === 'mods' && <div key="mods" className="tool-surface-panel-host" ref={onModsPanelTarget} />}
         {active?.kind === 'background' && <div key="background" className="tool-surface-panel-host" ref={onBackgroundPanelTarget} />}
+        {active?.kind === 'usage' && (
+          <div key="usage" className="tool-surface-panel-host" style={{ overflowY: 'auto' }}>
+            <Suspense fallback={null}>
+              <UsageDashboard compact />
+            </Suspense>
+          </div>
+        )}
         {active?.kind === 'live' && <div key="live" className="tool-surface-panel-host" ref={onLivePanelTarget} />}
         {active?.kind === 'preview' && (
           <Suspense fallback={null}>

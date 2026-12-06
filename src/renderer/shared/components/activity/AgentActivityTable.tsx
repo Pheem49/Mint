@@ -19,7 +19,7 @@ import { ViewedImage } from './ViewedImages'
 import { AskUserActivityCard } from './AskUserActivityCard'
 import type { AgentProgress } from '../../types'
 import McpToolResults from './McpToolResults'
-import { setWorkspaceDragData, isImageFileName } from '../../utils/workspaceDrag'
+import { setWorkspaceDragData, isImageFileName, resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
 
 export function InlineThoughtNote({ thought }: { thought: string }) {
   const cleaned = cleanIntermediateThought(thought)
@@ -134,20 +134,6 @@ function renderStatusIndicator(state: AgentActivity['state']) {
   return <Check size={13} className="agent-activity-status-check" />
 }
 
-function resolveActivityFilePath(rawPath: string, workspacePath?: string): string {
-  const trimmed = rawPath.trim()
-  if (!trimmed.startsWith('~/') || !workspacePath) return trimmed
-  const normWorkspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
-  const rest = trimmed.slice(2)
-  const parts = normWorkspace.split('/').filter(Boolean)
-  for (let i = 0; i < parts.length; i += 1) {
-    const suffix = parts.slice(i).join('/')
-    if (rest === suffix) return '.'
-    if (rest.startsWith(`${suffix}/`)) return rest.slice(suffix.length + 1)
-  }
-  return trimmed
-}
-
 function DirectoryListingView({
   entries,
   workspacePath,
@@ -224,7 +210,7 @@ function DirectoryListingView({
                   ? (e) => {
                       e.stopPropagation()
                       setWorkspaceDragData(e.dataTransfer, {
-                        path: fullPath,
+                        path: resolveWorkspaceRelativePath(fullPath, workspacePath),
                         root: workspacePath,
                         kind: 'file',
                       })
@@ -279,7 +265,7 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
 
   const openFilePreview = (filePath: string) => {
     if (!onOpenArtifact || !filePath) return
-    const resolved = resolveActivityFilePath(filePath, workspacePath)
+    const resolved = resolveWorkspaceRelativePath(filePath, workspacePath)
     onOpenArtifact({
       path: resolved,
       workspacePath: workspacePath || undefined,
@@ -430,7 +416,7 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
                   ? (e) => {
                       e.stopPropagation()
                       setWorkspaceDragData(e.dataTransfer, {
-                        path: cleanTarget,
+                        path: resolveWorkspaceRelativePath(cleanTarget, workspacePath),
                         root: workspacePath,
                         kind: 'file',
                       })
@@ -490,6 +476,7 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
             <ViewedImage
               image={activity.viewedImage}
               chatId={chatId}
+              workspacePath={workspacePath}
               variant="inline"
               onOpenArtifact={onOpenArtifact}
             />

@@ -100,6 +100,21 @@ Use `/help` to explore commands. See the [usage guide](docs/USAGE.md) for more.
 
 See [features and integrations](docs/FEATURES.md) for details.
 
+### OAuth & CLI-Bridge Provider Authentication (Preview)
+
+Mint includes **OAuth & CLI-bridge authentication** modes alongside standard API keys, plus a live **View Usage** quota panel (`/usage`, `mint usage`, and Model Selector):
+
+> **Supported Providers & Auth Modes:**
+> - **OpenAI** — API Key, ChatGPT Subscription (Codex OAuth PKCE / `~/.codex/auth.json`), or local `codex` CLI bridge
+> - **Google Gemini** — API Key, Google Account OAuth (BYO Google Cloud `GEMINI_OAUTH_CLIENT_ID`), or local `agy` (Antigravity CLI) / `gemini` CLI bridge
+> - **Anthropic Claude** — API Key or local `claude` (Claude Code CLI) bridge
+>
+> **Terms of Service & Safety Notes:**
+> - **CLI Bridges** invoke official, unmodified local CLI binaries (`agy`, `gemini`, `codex`, `claude`) using their documented headless JSON modes — intended for personal local use with your own authenticated session (do not pool, proxy, or resell consumer subscriptions across multiple users).
+> - **No Gemini/Claude CLI Token Harvesting:** To comply with Google and Anthropic Terms of Service, Mint does **not** read or import `~/.gemini/oauth_creds.json` or `~/.claude/` credentials. For direct API integrations or multi-user/commercial deployments, use standard provider API keys (or your own Google Cloud OAuth Client ID for Gemini).
+>
+> Configure authentication via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal.
+
 ### Headless Browser & Future Vision
 
 Mint v1.18.0 retires the legacy headed Mint Browser window (`mint auto`, port 9222 interception) in favor of a modern, decoupled **Headless Browser** architecture (`mint browser run` deterministic workflows and headless Chrome shell playbook). External links and generated HTML artifacts now open seamlessly in your system's default browser.

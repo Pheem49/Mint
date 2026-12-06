@@ -247,6 +247,7 @@ pub async fn handle_slash_command(
             | "/shells"
             | "/palette"
             | "/theme"
+            | "/usage"
             | "/onboard"
             | "/image"
             | "/paste"
@@ -256,7 +257,15 @@ pub async fn handle_slash_command(
             | "/exit"
             | "/quit"
     ) || (matches!(cmd, "/mcp" | "/cron" | "/subagent")
-        && rest.is_empty());
+        && rest.is_empty())
+        || (cmd == "/auth" && (rest.is_empty() || rest.eq_ignore_ascii_case("status")))
+        || (cmd == "/models" && rest.split_whitespace().count() <= 1)
+        || (cmd == "/memory"
+            && (rest.is_empty()
+                || rest.eq_ignore_ascii_case("list")
+                || rest.eq_ignore_ascii_case("facts")
+                || rest.eq_ignore_ascii_case("skills")))
+        || (cmd == "/skill" && (rest.is_empty() || rest.eq_ignore_ascii_case("list")));
 
     if !is_cli_only_or_wizard {
         if let Some(res) = execute_core_slash(session, ui, trimmed).await {
@@ -264,7 +273,17 @@ pub async fn handle_slash_command(
         }
     }
 
-    handlers::handle_legacy_slash_command(session, ui, cmd, rest).await
+    if let Some(res) = handlers::handle_legacy_slash_command(session, ui, cmd, rest).await {
+        return Some(res);
+    }
+
+    if is_cli_only_or_wizard {
+        if let Some(res) = execute_core_slash(session, ui, trimmed).await {
+            return Some(res);
+        }
+    }
+
+    None
 }
 
 /// Pull the just-persisted config back into the session so subsequent turns

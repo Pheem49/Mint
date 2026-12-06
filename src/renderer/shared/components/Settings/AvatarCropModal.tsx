@@ -26,6 +26,7 @@ export default function AvatarCropModal({
   const [rotation, setRotation] = useState(0) // in degrees (0, 90, 180, 270)
   const [position, setPosition] = useState({ x: 0, y: 0 })
   const [isProcessing, setIsProcessing] = useState(false)
+  const [cropError, setCropError] = useState<string | null>(null)
   const [imgNaturalSize, setImgNaturalSize] = useState({ width: 0, height: 0 })
 
   const isDraggingRef = useRef(false)
@@ -232,10 +233,11 @@ export default function AvatarCropModal({
       const croppedDataUri = outputFormat === 'image/png'
         ? canvas.toDataURL('image/png')
         : canvas.toDataURL(outputFormat, 0.95)
+      setCropError(null)
       await onConfirm(croppedDataUri)
     } catch (err) {
       console.error('Failed to crop image:', err)
-      alert('Failed to process image.')
+      setCropError('Failed to process image.')
     } finally {
       setIsProcessing(false)
     }
@@ -361,6 +363,12 @@ export default function AvatarCropModal({
               <span className="crop-rotate-label">Rotate</span>
             </button>
           </div>
+
+          {cropError && (
+            <div className="crop-modal-error" role="alert">
+              {cropError}
+            </div>
+          )}
 
           {/* Actions: Cancel & Next / Confirm */}
           <div className="crop-actions-row">

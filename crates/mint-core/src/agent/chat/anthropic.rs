@@ -1,11 +1,13 @@
 use reqwest::Client;
 use serde_json::{Value, json};
 
+use super::cli_bridge::stream_cli_reply;
 use super::streaming::{StreamFormat, collect_stream_reply};
 use super::{
     ProviderReply, effective_system_instruction, effective_temperature, effective_thinking,
     extract_think_tag, provider_key, required_key, split_data_uri,
 };
+use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider};
 use crate::{
     ChatError, ChatMessage, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig,
     ToolCall,
@@ -16,6 +18,10 @@ pub(super) async fn call_anthropic(
     config: &MintConfig,
     request: &ChatRequest,
 ) -> Result<ProviderReply, ChatError> {
+    if auth_method_for_provider(config, "anthropic") == ProviderAuthMethod::Cli {
+        let mut noop = |_event: ChatStreamEvent| {};
+        return stream_cli_reply("anthropic", config, request, &mut noop).await;
+    }
     let api_key = provider_key(&config.anthropic_api_key, "ANTHROPIC_API_KEY");
     required_key("anthropic", &api_key)?;
     let model = config.anthropic_model.clone();
@@ -43,6 +49,9 @@ pub(super) async fn stream_anthropic_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
+    if auth_method_for_provider(config, "anthropic") == ProviderAuthMethod::Cli {
+        return stream_cli_reply("anthropic", config, request, on_event).await;
+    }
     let api_key = provider_key(&config.anthropic_api_key, "ANTHROPIC_API_KEY");
     required_key("anthropic", &api_key)?;
     let model = config.anthropic_model.clone();
@@ -284,6 +293,18 @@ pub(crate) fn anthropic_input_tokens(usage: &Value) -> Option<u32> {
     .map(|n| n.min(u32::MAX as u64) as u32)
 }
 
+pub(crate) fn anthropic_cached_tokens(usage: &Value) -> Option<u32> {
+    usage["cache_read_input_tokens"]
+        .as_u64()
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
+pub(crate) fn anthropic_thinking_tokens(usage: &Value) -> Option<u32> {
+    usage["thinking_tokens"]
+        .as_u64()
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
 pub(super) fn parse_anthropic_reply(
     model: String,
     response: &Value,
@@ -360,6 +381,8 @@ pub(super) fn parse_anthropic_reply(
                 output_tokens: response["usage"]["output_tokens"]
                     .as_u64()
                     .map(|n| n as u32),
+                cached_tokens: anthropic_cached_tokens(&response["usage"]),
+                thinking_tokens: anthropic_thinking_tokens(&response["usage"]),
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -375,5 +398,7 @@ pub(super) fn parse_anthropic_reply(
         output_tokens: response["usage"]["output_tokens"]
             .as_u64()
             .map(|n| n as u32),
+        cached_tokens: anthropic_cached_tokens(&response["usage"]),
+        thinking_tokens: anthropic_thinking_tokens(&response["usage"]),
     })
 }

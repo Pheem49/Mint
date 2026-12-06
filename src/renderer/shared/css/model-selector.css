@@ -46,8 +46,8 @@
 }
 
 .model-selector-trigger.active {
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel-bg));
-  border-color: var(--accent);
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
   color: var(--text-main);
 }
 
@@ -76,18 +76,35 @@
   white-space: nowrap;
 }
 
+.model-selector-trigger-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 450;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.model-selector-trigger-meta::before {
+  content: '·';
+  opacity: 0.55;
+}
+
+.model-selector-trigger-auth,
 .model-selector-trigger-effort {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
-  font-size: 0.67rem;
-  font-weight: 600;
-  border-radius: var(--radius-full, 9999px);
-  background: color-mix(in srgb, var(--accent) 15%, var(--panel-bg));
-  border: 1px solid var(--accent-border);
-  color: var(--text-main);
-  line-height: 1.2;
+  white-space: nowrap;
   flex-shrink: 0;
+}
+
+.model-selector-trigger-auth + .model-selector-trigger-effort::before {
+  content: '·';
+  margin-right: 5px;
+  opacity: 0.55;
 }
 
 .model-selector-trigger-chevron {
@@ -763,10 +780,52 @@
   color: var(--text-muted);
 }
 
+/* ─── Usage Footer Action ─── */
+.model-spotlight-usage-footer {
+  border-top: 1px solid var(--border-default);
+  padding: 6px;
+  flex-shrink: 0;
+}
+
+.model-spotlight-usage-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.model-spotlight-usage-btn:hover,
+.model-spotlight-usage-btn.is-active {
+  background: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.model-spotlight-usage-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-spotlight-usage-chevron {
+  opacity: 0.6;
+}
+
 .model-selector-trigger:focus-visible,
 .model-detail-switch:focus-visible,
 .model-effort-item:focus-visible,
 .model-spotlight-see-more-btn:focus-visible,
+.model-spotlight-usage-btn:focus-visible,
 .search-clear-btn:focus-visible {
   outline: 2px solid var(--interactive-fg);
   outline-offset: -2px;

@@ -21,8 +21,10 @@ import type {
   CustomProviderHeader,
 } from '../../types'
 import { setActiveModel } from '../../utils/modelManager'
-import { providerLabel as aiProviderLabel } from '../../utils/providers'
+import { providerLabel as aiProviderLabel, providerAuthBadge } from '../../utils/providers'
 import ApiKeyInput from './ApiKeyInput'
+import { ProviderAuthSelector, type AuthMethodValue } from './ProviderAuthSelector'
+import { runtimePlatform, type ProviderAuthStatus } from '../../platform'
 import SearchableModelCombobox from './SearchableModelCombobox'
 import CustomProviderLogoPicker from './CustomProviderLogoPicker'
 import AvatarCropModal from './AvatarCropModal'
@@ -231,6 +233,61 @@ export default function GeneralTab({
     }
   }
 
+  const jumpToSection = (sectionKey: string) => {
+    setOpenSections((prev) => ({ ...prev, [sectionKey]: true }))
+    requestAnimationFrame(() => {
+      document.getElementById(`general-section-${sectionKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  const [providerAuthStatuses, setProviderAuthStatuses] = React.useState<Record<string, ProviderAuthStatus>>({})
+
+  const refreshProviderAuthStatuses = React.useCallback(async () => {
+    try {
+      const list = await runtimePlatform.getProviderAuthStatus()
+      const map: Record<string, ProviderAuthStatus> = {}
+      for (const item of list) {
+        map[item.provider] = item
+      }
+      setProviderAuthStatuses(map)
+    } catch {
+      // ignore if unavailable
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void refreshProviderAuthStatuses()
+  }, [refreshProviderAuthStatuses])
+
+  const isProviderConfigured = (providerId: string): boolean => {
+    if (providerId === 'gemini') {
+      const mode = config.geminiAuthMethod || 'api_key'
+      if (mode !== 'api_key') return Boolean(providerAuthStatuses.gemini?.ready)
+      return Boolean(config.apiKey?.trim())
+    }
+    if (providerId === 'anthropic') {
+      const mode = config.anthropicAuthMethod || 'api_key'
+      if (mode !== 'api_key') return Boolean(providerAuthStatuses.anthropic?.ready)
+      return Boolean(config.anthropicApiKey?.trim())
+    }
+    if (providerId === 'openai') {
+      const mode = config.openaiAuthMethod || 'api_key'
+      if (mode !== 'api_key') return Boolean(providerAuthStatuses.openai?.ready)
+      return Boolean(config.openaiApiKey?.trim())
+    }
+    if (providerId === 'openrouter') return Boolean(config.openrouterApiKey?.trim())
+    if (providerId === 'deepseek') return Boolean(config.deepseekApiKey?.trim())
+    if (providerId === 'ollama') return dynamicOllamaModels.length > 0 || Boolean(config.ollamaModel?.trim())
+    if (providerId === 'huggingface') return Boolean(config.hfApiKey?.trim())
+    if (providerId === 'local_openai') return Boolean(config.localApiBaseUrl?.trim())
+    if (providerId.startsWith('custom:')) {
+      const cpId = providerId.slice('custom:'.length)
+      const cp = (config.customProviders ?? []).find((p) => p.id === cpId)
+      return Boolean(cp?.baseUrl?.trim())
+    }
+    return false
+  }
+
   const renderCollapsibleSection = (
     key: string,
     kicker: string,
@@ -244,6 +301,7 @@ export default function GeneralTab({
 
     return (
       <section
+        id={`general-section-${key}`}
         className={`setting-section collapsible-section ${isOpen ? 'is-open' : 'is-collapsed'}`}
       >
         <div
@@ -287,10 +345,37 @@ export default function GeneralTab({
 
   return (
     <div className="tab-pane active">
-      {/* Accordion Quick Control Bar */}
-      <div className="accordion-controls">
-        <button type="button" onClick={() => setAllSections(true)}>Expand all</button>
-        <button type="button" onClick={() => setAllSections(false)}>Collapse all</button>
+      {/* Sticky Summary, Quick-Jump & Accordion Control Bar */}
+      <div className="general-sticky-bar" role="region" aria-label="General settings quick navigation">
+        <div className="general-quick-jumps">
+          {[
+            { key: 'ai_routing', label: 'AI', value: activeProviderLabel },
+            { key: 'search', label: 'Search', value: activeSearchLabel },
+            { key: 'image_gen', label: 'Image', value: activeImageLabel },
+            { key: 'video_gen', label: 'Video', value: activeVideoLabel },
+            { key: 'custom_providers', label: 'Custom', value: String(customProviderCount) },
+            ...(isDesktopApp
+              ? [
+                  { key: 'desktop_updates', label: 'Updates', value: updateAvailable ? 'Available' : 'Current' },
+                  { key: 'assistant_presence', label: 'Presence', value: '' },
+                ]
+              : []),
+          ].map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`general-jump-pill ${openSections[item.key] ? 'is-open' : ''}`}
+              onClick={() => jumpToSection(item.key)}
+            >
+              <span className="general-jump-label">{item.label}</span>
+              {item.value && <span className="general-jump-value">{item.value}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="accordion-controls">
+          <button type="button" onClick={() => setAllSections(true)}>Expand all</button>
+          <button type="button" onClick={() => setAllSections(false)}>Collapse all</button>
+        </div>
       </div>
 
       {/* ── Section 1: AI Routing ── */}
@@ -318,19 +403,23 @@ export default function GeneralTab({
                     label: cp.displayName || cp.id,
                     title: `${cp.displayName || cp.id} (Custom)`,
                   })),
-                ].map(o => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={config.aiProvider === o.id}
-                    title={o.title}
-                    className={`pill-segmented-btn ${config.aiProvider === o.id ? 'active' : ''}`}
-                    onClick={() => updateField('aiProvider', o.id)}
-                  >
-                    {o.label}
-                  </button>
-                ))}
+                ].map(o => {
+                  const configured = isProviderConfigured(o.id)
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={config.aiProvider === o.id}
+                      title={configured ? `${o.title} • Configured` : o.title}
+                      className={`pill-segmented-btn ${config.aiProvider === o.id ? 'active' : ''}`}
+                      onClick={() => updateField('aiProvider', o.id)}
+                    >
+                      {configured && <span className="provider-configured-dot" aria-hidden="true" />}
+                      <span>{o.label}</span>
+                    </button>
+                  )
+                })}
               </div>
             </div>
             {config.aiProvider.startsWith('custom:') && (() => {
@@ -669,9 +758,9 @@ export default function GeneralTab({
                                 padding: '0.2rem 0.6rem',
                                 fontSize: '0.75rem',
                                 fontWeight: currentEffort === eff ? 600 : 400,
-                                background: currentEffort === eff ? 'var(--accent-subtle)' : undefined,
-                                borderColor: currentEffort === eff ? 'var(--accent)' : undefined,
-                                color: currentEffort === eff ? 'var(--interactive-fg)' : undefined,
+                                background: currentEffort === eff ? 'var(--surface-hover)' : 'transparent',
+                                borderColor: 'transparent',
+                                color: currentEffort === eff ? 'var(--text-primary)' : undefined,
                               }}
                               onClick={() => handleEffortChange(eff)}
                             >
@@ -694,6 +783,25 @@ export default function GeneralTab({
                 <div className="provider-card-title">
                   <SettingsProviderLogo provider="gemini" />
                   Google Gemini (Cloud)
+                  {(() => {
+                    const b = providerAuthBadge('gemini', config)
+                    return b ? (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
                 </div>
                 <div className="provider-card-actions">
                   {config.aiProvider === 'gemini' ? (
@@ -729,14 +837,26 @@ export default function GeneralTab({
                     />
                   </div>
                 )}
-                <div className="setting-row">
-                  <label>Gemini API Key</label>
-                  <ApiKeyInput
-                    value={config.apiKey}
-                    onChange={(value) => updateField('apiKey', value)}
-                    placeholder="Enter Gemini API Key..."
-                  />
-                </div>
+                <ProviderAuthSelector
+                  provider="gemini"
+                  authMethod={(config.geminiAuthMethod || 'api_key') as AuthMethodValue}
+                  status={providerAuthStatuses.gemini}
+                  onChangeAuthMethod={(method) => updateField('geminiAuthMethod', method)}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                  oauthClientId={config.geminiOAuthClientId || ''}
+                  oauthClientSecret={config.geminiOAuthClientSecret || ''}
+                  onChangeOAuthClientId={(val) => updateField('geminiOAuthClientId', val)}
+                  onChangeOAuthClientSecret={(val) => updateField('geminiOAuthClientSecret', val)}
+                >
+                  <div className="setting-row">
+                    <label>Gemini API Key</label>
+                    <ApiKeyInput
+                      value={config.apiKey}
+                      onChange={(value) => updateField('apiKey', value)}
+                      placeholder="Enter Gemini API Key..."
+                    />
+                  </div>
+                </ProviderAuthSelector>
               </div>
             </div>
 
@@ -746,6 +866,25 @@ export default function GeneralTab({
                 <div className="provider-card-title">
                   <SettingsProviderLogo provider="anthropic" />
                   Anthropic Claude
+                  {(() => {
+                    const b = providerAuthBadge('anthropic', config)
+                    return b ? (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
                 </div>
                 <div className="provider-card-actions">
                   {config.aiProvider === 'anthropic' ? (
@@ -781,14 +920,23 @@ export default function GeneralTab({
                     />
                   </div>
                 )}
-                <div className="setting-row">
-                  <label>Anthropic API Key</label>
-                  <ApiKeyInput
-                    value={config.anthropicApiKey}
-                    onChange={(value) => updateField('anthropicApiKey', value)}
-                    placeholder="Enter Anthropic API Key..."
-                  />
-                </div>
+                <ProviderAuthSelector
+                  provider="anthropic"
+                  supportedMethods={['api_key', 'cli']}
+                  authMethod={(config.anthropicAuthMethod || 'api_key') as AuthMethodValue}
+                  status={providerAuthStatuses.anthropic}
+                  onChangeAuthMethod={(method) => updateField('anthropicAuthMethod', method as 'api_key' | 'cli')}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                >
+                  <div className="setting-row">
+                    <label>Anthropic API Key</label>
+                    <ApiKeyInput
+                      value={config.anthropicApiKey}
+                      onChange={(value) => updateField('anthropicApiKey', value)}
+                      placeholder="Enter Anthropic API Key..."
+                    />
+                  </div>
+                </ProviderAuthSelector>
               </div>
             </div>
 
@@ -798,6 +946,25 @@ export default function GeneralTab({
                 <div className="provider-card-title">
                   <SettingsProviderLogo provider="openai" />
                   OpenAI
+                  {(() => {
+                    const b = providerAuthBadge('openai', config)
+                    return b ? (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
                 </div>
                 <div className="provider-card-actions">
                   {config.aiProvider === 'openai' ? (
@@ -833,14 +1000,22 @@ export default function GeneralTab({
                     />
                   </div>
                 )}
-                <div className="setting-row">
-                  <label>OpenAI API Key</label>
-                  <ApiKeyInput
-                    value={config.openaiApiKey}
-                    onChange={(value) => updateField('openaiApiKey', value)}
-                    placeholder="Enter OpenAI API Key..."
-                  />
-                </div>
+                <ProviderAuthSelector
+                  provider="openai"
+                  authMethod={(config.openaiAuthMethod || 'api_key') as AuthMethodValue}
+                  status={providerAuthStatuses.openai}
+                  onChangeAuthMethod={(method) => updateField('openaiAuthMethod', method)}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                >
+                  <div className="setting-row">
+                    <label>OpenAI API Key</label>
+                    <ApiKeyInput
+                      value={config.openaiApiKey}
+                      onChange={(value) => updateField('openaiApiKey', value)}
+                      placeholder="Enter OpenAI API Key..."
+                    />
+                  </div>
+                </ProviderAuthSelector>
               </div>
             </div>
 

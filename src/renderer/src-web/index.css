@@ -76,6 +76,21 @@ button {
   border-color: var(--border-strong, rgba(127, 127, 127, 0.35));
 }
 
+button.chat-mention.chat-file-link {
+  appearance: none;
+  font-family: inherit;
+  text-decoration: none;
+  text-align: left;
+}
+
+.chat-mention.chat-file-link .chat-inline-code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
 .chat-ui-grid-item:hover {
   transform: translateY(-2px);
   border-color: var(--border-strong) !important;

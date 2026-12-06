@@ -40,6 +40,7 @@ Rules:
 - Write only the file, then briefly confirm what you wrote.";
 
 pub mod catalog;
+mod commands_auth;
 mod commands_integrations;
 mod commands_model;
 mod commands_session;
@@ -232,7 +233,7 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
         };
     }
     match token.as_str() {
-        "/mint-web" => match crate::system::mint_web::command(&req.workspace(), rest, None, config) { Ok(text) => message(text), Err(err) => error(err) },
+        "/mint-web" => match crate::system::mint_web::command(&req.workspace(), rest, req.chat_id.as_deref(), None, config) { Ok(text) => message(text), Err(err) => error(err) },
         "/shells" if !req.is_cli() => match crate::bg_shell::shells_command(rest, &req.workspace(), &None, config) {
             Ok(text) => message(text), Err(err) => error(err.to_string()),
         },
@@ -445,6 +446,12 @@ pub async fn execute_async(req: &SlashRequest, config: &mut MintConfig) -> Slash
         None => (raw, ""),
     };
 
+    if cmd == "/auth" {
+        return commands_auth::cmd_auth_async(rest, config).await;
+    }
+    if cmd == "/usage" {
+        return commands_auth::cmd_usage_async(rest, config).await;
+    }
     if cmd == "/models" {
         return cmd_models_async(rest, config).await;
     }

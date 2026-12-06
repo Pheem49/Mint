@@ -188,6 +188,42 @@ export default function SettingsWindow() {
   const [activeTab, setActiveTab] = useState<TabType>('sect-general')
   const [navSearch, setNavSearch] = useState('')
   const [config, setConfig] = useState(DEFAULT_CONFIG)
+  const [settingsNotice, setSettingsNotice] = useState<{ tone: 'info' | 'error' | 'success'; text: string } | null>(null)
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string
+    message: string
+    confirmLabel: string
+    danger?: boolean
+    resolve: (confirmed: boolean) => void
+  } | null>(null)
+
+  const notifySettings = (text: string, tone: 'info' | 'error' | 'success' = 'info') => {
+    setSettingsNotice({ text, tone })
+  }
+
+  const requestConfirm = (options: {
+    title: string
+    message: string
+    confirmLabel?: string
+    danger?: boolean
+  }): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setConfirmDialog({
+        title: options.title,
+        message: options.message,
+        confirmLabel: options.confirmLabel || 'Confirm',
+        danger: options.danger,
+        resolve,
+      })
+    })
+  }
+
+  const closeConfirmDialog = (confirmed: boolean) => {
+    setConfirmDialog((current) => {
+      current?.resolve(confirmed)
+      return null
+    })
+  }
 
   const [userName, setUserName] = useState('')
   const [userPreferences, setUserPreferences] = useState('')
@@ -215,9 +251,9 @@ export default function SettingsWindow() {
   const [customOllama, setCustomOllama] = useState('')
   const [dynamicOllamaModels, setDynamicOllamaModels] = useState<string[]>(OLLAMA_MODELS)
 
-  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey)
-  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey)
-  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey)
+  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod)
+  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod)
+  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod)
   const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey)
   const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey)
   const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl)
@@ -448,7 +484,13 @@ export default function SettingsWindow() {
   }
 
   const handleReset = async () => {
-    if (confirm('Reset all settings to default?')) {
+    const confirmed = await requestConfirm({
+      title: 'Reset settings',
+      message: 'Reset all settings to their default values? Your saved API keys and preferences in this form will be cleared.',
+      confirmLabel: 'Reset Defaults',
+      danger: true,
+    })
+    if (confirmed) {
       setConfig(DEFAULT_CONFIG)
       setCustomGemini('')
       setCustomOpenAI('')
@@ -465,6 +507,7 @@ export default function SettingsWindow() {
         console.error('Failed to reset profile memory:', e)
       }
       applyThemeStyles(DEFAULT_CONFIG)
+      notifySettings('Settings reset to defaults. Click Save Settings to persist.', 'info')
     }
   }
 
@@ -483,19 +526,19 @@ export default function SettingsWindow() {
 
   const handleConnectPlugin = async (plugin: string) => {
     if (!isDesktopApp && plugin === 'discord') {
-      alert('Discord Rich Presence requires the desktop app.')
+      notifySettings('Discord Rich Presence requires the desktop app.', 'error')
       return
     }
     if (plugin === 'discord') {
       try {
         await window.api.executeProactiveAction({ type: 'plugin', pluginName: 'discord', target: '' })
-        alert('Discord Rich Presence updated.')
+        notifySettings('Discord Rich Presence updated.', 'success')
       } catch (reason) {
-        alert(String(reason))
+        notifySettings(String(reason), 'error')
       }
       return
     }
-    alert(`Configure ${plugin} credentials, then invoke the plugin from Mint chat.`)
+    notifySettings(`Configure ${plugin} credentials, then invoke the plugin from Mint chat.`, 'info')
   }
 
   const handleCheckUpdates = async () => {
@@ -517,7 +560,12 @@ export default function SettingsWindow() {
       setUpdateMessage('Desktop updates are only available in the Tauri app.')
       return
     }
-    if (!confirm('Install the signed Mint update now?')) return
+    const confirmed = await requestConfirm({
+      title: 'Install update',
+      message: 'Install the signed Mint update now?',
+      confirmLabel: 'Install Update',
+    })
+    if (!confirmed) return
     try {
       setUpdateMessage(await window.settingsApi.installAvailableUpdate())
       setUpdateAvailable(false)
@@ -567,7 +615,7 @@ export default function SettingsWindow() {
             <p>{isDesktopApp ? 'Configure Mint assistant behavior and integrations.' : `Web settings through Local API: ${getLocalApiBase()}`}</p>
           </div>
         </div>
-        <button className="close-btn" onClick={handleClose} aria-label="Close">
+        <button type="button" className="close-btn" onClick={handleClose} aria-label="Close">
           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -589,20 +637,50 @@ export default function SettingsWindow() {
               onChange={(e) => setNavSearch(e.target.value)}
               aria-label="Search settings"
             />
+            {navSearch && (
+              <button
+                type="button"
+                className="settings-nav-clear"
+                onClick={() => setNavSearch('')}
+                aria-label="Clear search"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            )}
           </div>
           <div className="settings-nav-scroll">
-            {SETTINGS_NAV_GROUPS.map((group) => {
-              const items = SETTINGS_NAV.filter(
-                (item) => item.group === group && item.label.toLowerCase().includes(navSearch.trim().toLowerCase()),
-              )
-              if (!items.length) return null
-              return (
+            {(() => {
+              const query = navSearch.trim().toLowerCase()
+              const groups = SETTINGS_NAV_GROUPS.map((group) => ({
+                group,
+                items: SETTINGS_NAV.filter(
+                  (item) => item.group === group && item.label.toLowerCase().includes(query),
+                ),
+              })).filter((entry) => entry.items.length > 0)
+
+              if (groups.length === 0) {
+                return (
+                  <div className="settings-nav-empty" role="status">
+                    <span>No matching sections</span>
+                    <button type="button" className="settings-nav-empty-reset" onClick={() => setNavSearch('')}>
+                      Clear search
+                    </button>
+                  </div>
+                )
+              }
+
+              return groups.map(({ group, items }) => (
                 <div className="settings-nav-group" key={group}>
                   <p className="settings-nav-group-label">{group}</p>
                   {items.map((item) => (
                     <button
+                      type="button"
                       key={item.id}
                       className={`tab-btn ${activeTab === item.id ? 'active' : ''}`}
+                      aria-current={activeTab === item.id ? 'page' : undefined}
                       onClick={() => setActiveTab(item.id)}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center' }}>{item.icon}</span>
@@ -610,12 +688,31 @@ export default function SettingsWindow() {
                     </button>
                   ))}
                 </div>
-              )
-            })}
+              ))
+            })()}
           </div>
         </nav>
 
         <div className="settings-content">
+          {settingsNotice && (
+            <div
+              className={`settings-inline-notice ${settingsNotice.tone === 'error' ? 'is-error' : settingsNotice.tone === 'success' ? 'is-success' : ''}`}
+              role={settingsNotice.tone === 'error' ? 'alert' : 'status'}
+            >
+              <span>{settingsNotice.text}</span>
+              <button
+                type="button"
+                className="settings-inline-notice-close"
+                onClick={() => setSettingsNotice(null)}
+                aria-label="Dismiss notice"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+          )}
           {!isDesktopApp && (
             <div className="web-safe-notice">
               <strong>Web mode</strong>
@@ -715,6 +812,8 @@ export default function SettingsWindow() {
               updateField={updateField}
               updateFields={updateFields}
               handleConnectPlugin={handleConnectPlugin}
+              onNotify={notifySettings}
+              onConfirm={requestConfirm}
             />
           )}
 
@@ -731,6 +830,8 @@ export default function SettingsWindow() {
                 deepseek: dynamicDeepSeekModels,
                 local_openai: dynamicLocalModels,
               }}
+              onNotify={notifySettings}
+              onConfirm={requestConfirm}
             />
           )}
         </div>
@@ -791,6 +892,36 @@ export default function SettingsWindow() {
           </button>
         </div>
       </footer>
+      {confirmDialog && (
+        <div
+          className="settings-confirm-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-confirm-title"
+          onClick={() => closeConfirmDialog(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') closeConfirmDialog(false)
+          }}
+        >
+          <div className="settings-confirm-card" onClick={(e) => e.stopPropagation()}>
+            <h3 id="settings-confirm-title" className="settings-confirm-title">{confirmDialog.title}</h3>
+            <p className="settings-confirm-message">{confirmDialog.message}</p>
+            <div className="settings-confirm-actions">
+              <button type="button" className="btn-secondary" onClick={() => closeConfirmDialog(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={confirmDialog.danger ? 'btn-danger' : 'btn-primary'}
+                autoFocus
+                onClick={() => closeConfirmDialog(true)}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

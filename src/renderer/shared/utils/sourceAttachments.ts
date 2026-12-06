@@ -6,14 +6,14 @@ async function thumbnail(dataUri: string): Promise<string | null> {
     const image = new Image()
     image.src = dataUri
     await image.decode()
-    const ratio = Math.min(1, 160 / Math.max(image.naturalWidth, image.naturalHeight))
+    const ratio = Math.min(1, 480 / Math.max(image.naturalWidth, image.naturalHeight))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio))
     canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio))
     const context = canvas.getContext('2d')
     if (!context) return null
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    return canvas.toDataURL('image/webp', .75)
+    return canvas.toDataURL('image/webp', 0.8)
   } catch { return null }
 }
 

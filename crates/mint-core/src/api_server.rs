@@ -1070,7 +1070,18 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("POST", "/api/oauth/revoke") => {
+                ("POST", "/api/oauth/revoke")
+                | ("GET", "/api/provider-auth/status")
+                | ("GET", "/api/provider-auth/usage")
+                | ("GET", "/api/provider-auth/analytics")
+                | ("POST", "/api/provider-auth/oauth/start")
+                | ("POST", "/api/provider-auth/oauth/begin")
+                | ("GET", "/api/provider-auth/oauth/poll")
+                | ("POST", "/api/provider-auth/oauth/complete")
+                | ("POST", "/api/provider-auth/refresh")
+                | ("POST", "/api/provider-auth/import")
+                | ("POST", "/api/provider-auth/disconnect")
+                | ("POST", "/api/provider-auth/test") => {
                     routes::profile_oauth::execute(
                         routes::RequestCtx {
                             method,
@@ -1563,6 +1574,8 @@ async fn run_web_agent_loop(
         total_tokens: None,
         input_tokens: None,
         output_tokens: None,
+        cached_tokens: None,
+        thinking_tokens: None,
         thought: None,
         thinking_blocks: None,
     })

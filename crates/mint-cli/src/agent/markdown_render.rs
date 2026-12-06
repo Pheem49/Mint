@@ -3,6 +3,7 @@ use super::*;
 const ANSI_ACCENT: &str = crate::terminal_theme::ANSI_ACCENT;
 const ANSI_BLUE: &str = crate::terminal_theme::ANSI_BLUE;
 const ANSI_ACCENT_BOLD: &str = crate::terminal_theme::ANSI_ACCENT_BOLD;
+const ANSI_ACCENT_UNDERLINE: &str = crate::terminal_theme::ANSI_ACCENT_UNDERLINE;
 const ANSI_MUTED: &str = crate::terminal_theme::ANSI_MUTED;
 const ANSI_WARNING: &str = crate::terminal_theme::ANSI_WARNING;
 const ANSI_ERROR: &str = crate::terminal_theme::ANSI_ERROR;
@@ -879,11 +880,158 @@ pub(crate) fn process_inline_code(text: &str) -> String {
     result
 }
 
+/// Converts Markdown inline links `[label](url)` into clean underlined accent text (`label`),
+/// hiding verbose `file:///...` or `https://...` targets while skipping image syntax `![alt](url)`
+/// and literal inline code spans `` `[label](url)` ``.
+pub(crate) fn process_inline_links(text: &str) -> String {
+    if !text.contains("](") {
+        return text.to_string();
+    }
+
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        // Skip literal inline code spans (`...`) so code examples like `` `[a](file:///b)` `` stay intact.
+        if bytes[i] == b'`' {
+            if let Some(rel_end) = text[i + 1..].find('`') {
+                let end = i + 1 + rel_end + 1;
+                out.push_str(&text[i..end]);
+                i = end;
+                continue;
+            }
+        }
+
+        if bytes[i] == b'[' {
+            // Do not convert Markdown images (`![alt](url)`).
+            let is_image = i > 0 && bytes[i - 1] == b'!';
+            if !is_image {
+                if let Some((label, next_idx)) = parse_markdown_link_at(text, i) {
+                    let display_label = strip_wrapping_backticks(label);
+                    if !display_label.is_empty() {
+                        out.push_str(ANSI_ACCENT_UNDERLINE);
+                        out.push_str(display_label);
+                        out.push_str(RESET);
+                        i = next_idx;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn strip_wrapping_backticks(label: &str) -> &str {
+    let trimmed = label.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('`') && trimmed.ends_with('`') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        if !inner.contains('`') {
+            return inner;
+        }
+    }
+    label
+}
+
+fn parse_markdown_link_at(text: &str, start: usize) -> Option<(&str, usize)> {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    if start >= len || bytes[start] != b'[' {
+        return None;
+    }
+
+    // Find matching `]` on the same line (supporting nested `[...]`).
+    let mut bracket_depth = 0usize;
+    let mut close_bracket = None;
+    let mut j = start;
+    while j < len {
+        match bytes[j] {
+            b'\n' | b'\r' => return None,
+            b'\\' if j + 1 < len => {
+                j += 2;
+                continue;
+            }
+            b'[' => bracket_depth += 1,
+            b']' => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                if bracket_depth == 0 {
+                    close_bracket = Some(j);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+
+    let close_bracket = close_bracket?;
+    if close_bracket + 1 >= len || bytes[close_bracket + 1] != b'(' {
+        return None;
+    }
+
+    let label = &text[start + 1..close_bracket];
+    if label.trim().is_empty() {
+        return None;
+    }
+
+    // Find matching `)` with balanced parentheses (handles Wikipedia-style URLs).
+    let url_start = close_bracket + 2;
+    let mut paren_depth = 1usize;
+    let mut close_paren = None;
+    let mut k = url_start;
+    while k < len {
+        match bytes[k] {
+            b'\n' | b'\r' => return None,
+            b'\\' if k + 1 < len => {
+                k += 2;
+                continue;
+            }
+            b'(' => paren_depth += 1,
+            b')' => {
+                paren_depth -= 1;
+                if paren_depth == 0 {
+                    close_paren = Some(k);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+
+    let close_paren = close_paren?;
+    let raw_target = text[url_start..close_paren].trim();
+    if raw_target.is_empty() {
+        return None;
+    }
+
+    // Require a plausible link target (no raw whitespace unless angle-bracketed).
+    let target = raw_target
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(raw_target);
+    if target.is_empty()
+        || (!raw_target.starts_with('<') && target.chars().any(char::is_whitespace))
+    {
+        return None;
+    }
+
+    Some((label, close_paren + 1))
+}
+
 pub(crate) fn process_inline_bold(text: &str) -> String {
-    let count = text.matches("**").count();
+    let with_links = process_inline_links(text);
+    let count = with_links.matches("**").count();
     let pair_limit = (count / 2) * 2;
-    let mut result = String::with_capacity(text.len());
-    let parts = text.split("**");
+    let mut result = String::with_capacity(with_links.len());
+    let parts = with_links.split("**");
     let mut is_bold = false;
     let mut processed_markers = 0;
     for part in parts {
@@ -970,6 +1118,40 @@ mod tests {
         let output = format_markdown_bold(input);
         assert!(output.contains("Success"));
         assert!(output.contains("Info"));
+    }
+
+    #[test]
+    fn test_format_markdown_inline_links_clean_in_tui() {
+        let input = "ปรับแก้ใน [index.css](file:///home/user/src/index.css) ([index.css#L215-L228](file:///home/user/src/index.css#L215-L228)) และ [`ClassName`](file:///home/user/utils.py#L10-L20)";
+        let output = format_markdown_bold(input);
+
+        assert!(output.contains(&format!("{ANSI_ACCENT_UNDERLINE}index.css{RESET}")));
+        assert!(output.contains(&format!(
+            "{ANSI_ACCENT_UNDERLINE}index.css#L215-L228{RESET}"
+        )));
+        assert!(output.contains(&format!("{ANSI_ACCENT_UNDERLINE}ClassName{RESET}")));
+        assert!(!output.contains("file:///home/user"));
+
+        let (lines, plain) = render_markdown_to_lines(input, 100);
+        assert!(!lines.is_empty());
+        let plain_joined = plain.join("\n");
+        assert!(plain_joined.contains("index.css#L215-L228"));
+        assert!(plain_joined.contains("ClassName"));
+        assert!(!plain_joined.contains("file:///"));
+    }
+
+    #[test]
+    fn test_format_markdown_inline_links_preserves_code_and_images() {
+        let input = "Literal `[index.css](file:///a.css)` and image ![logo](https://example.com/a.png) and [docs](https://en.wikipedia.org/wiki/Rust_(programming_language))";
+        let output = format_markdown_bold(input);
+
+        // Literal inline code must NOT be rewritten into a link
+        assert!(output.contains("[index.css](file:///a.css)"));
+        // Image syntax must NOT be rewritten into a link
+        assert!(output.contains("![logo](https://example.com/a.png)"));
+        // Balanced parens in URL must be parsed cleanly
+        assert!(output.contains(&format!("{ANSI_ACCENT_UNDERLINE}docs{RESET}")));
+        assert!(!output.contains("en.wikipedia.org"));
     }
 
     #[test]

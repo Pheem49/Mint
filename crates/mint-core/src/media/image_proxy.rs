@@ -266,13 +266,41 @@ pub fn prune_cache_if_needed(cache_dir: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+fn normalize_referer_origin(referer: Option<&str>) -> Option<String> {
+    let raw = referer?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(raw).ok()?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let port = parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Some(format!("{}://{}{}/", parsed.scheme(), host, port))
+}
+
 /// Fetches a remote image safely, verifying content-type and size, and writes through cache.
 pub async fn fetch_and_cache_image(
     cache_dir: &Path,
     target_url: &str,
 ) -> Result<(String, Vec<u8>), ImageProxyError> {
+    fetch_and_cache_image_with_referer(cache_dir, target_url, None).await
+}
+
+/// Fetches a remote image with an optional HTTP `Referer` origin for hotlink-protected CDNs.
+pub async fn fetch_and_cache_image_with_referer(
+    cache_dir: &Path,
+    target_url: &str,
+    referer: Option<&str>,
+) -> Result<(String, Vec<u8>), ImageProxyError> {
     ensure_legacy_cache_cleaned();
-    let key = url_cache_key(target_url);
+    let referer_origin = normalize_referer_origin(referer);
+    let cache_input = match &referer_origin {
+        Some(origin) => format!("{target_url}::referer={origin}"),
+        None => target_url.to_owned(),
+    };
+    let key = url_cache_key(&cache_input);
 
     // 1. Check local cache
     if let Some(cached) = read_from_cache(cache_dir, &key) {
@@ -284,10 +312,14 @@ pub async fn fetch_and_cache_image(
 
     // 3. Perform HTTP request
     let client = crate::HTTP_CLIENT.clone();
-    let response = client
+    let mut request = client
         .get(parsed_url)
         .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-        .header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+        .header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+    if let Some(origin) = &referer_origin {
+        request = request.header("Referer", origin);
+    }
+    let response = request
         .timeout(Duration::from_secs(10))
         .send()
         .await

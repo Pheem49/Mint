@@ -194,8 +194,15 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 return;
             }
 
+            let referer = query_param(query, "referer");
             let cache_dir = crate::media::image_proxy::default_cache_dir();
-            match crate::media::image_proxy::fetch_and_cache_image(&cache_dir, &target_url).await {
+            match crate::media::image_proxy::fetch_and_cache_image_with_referer(
+                &cache_dir,
+                &target_url,
+                referer.as_deref(),
+            )
+            .await
+            {
                 Ok((mime_type, bytes)) => {
                     send_binary_response(socket, "200 OK", &mime_type, &bytes).await;
                 }
@@ -635,14 +642,20 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("baseUrl="))
                 .map(|v| percent_decode(v));
+            let auth_method_opt = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("authMethod="))
+                .map(|v| percent_decode(v))
+                .filter(|s| !s.trim().is_empty());
 
             let models = match load_config() {
                 Ok(cfg) => {
-                    crate::slash::models::model_options_for_provider_with_credentials_async(
+                    crate::slash::models::model_options_for_provider_with_auth_async(
                         &cfg,
                         &provider,
                         &api_key,
                         base_url_opt.as_deref(),
+                        auth_method_opt.as_deref(),
                     )
                     .await
                 }

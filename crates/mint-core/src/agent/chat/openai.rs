@@ -1,21 +1,39 @@
+use futures_util::StreamExt;
 use reqwest::Client;
 use serde_json::{Value, json};
 
+use super::cli_bridge::stream_cli_reply;
 use super::streaming::{StreamFormat, collect_stream_reply};
 use super::{
     ProviderReply, effective_system_instruction, effective_temperature, effective_thinking,
     extract_think_tag, provider_key, required_key, split_data_uri, wants_agent_json,
 };
+use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider, send_with_oauth_retry};
 use crate::{
     ChatError, ChatMessage, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig,
     ToolCall,
 };
+
+const OPENAI_CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 
 pub(super) async fn call_openai(
     client: &Client,
     config: &MintConfig,
     request: &ChatRequest,
 ) -> Result<ProviderReply, ChatError> {
+    if config.ai_provider == "openai" {
+        match auth_method_for_provider(config, "openai") {
+            ProviderAuthMethod::OAuth => {
+                let mut noop = |_event: ChatStreamEvent| {};
+                return stream_openai_codex_oauth(client, config, request, &mut noop).await;
+            }
+            ProviderAuthMethod::Cli => {
+                let mut noop = |_event: ChatStreamEvent| {};
+                return stream_cli_reply("openai", config, request, &mut noop).await;
+            }
+            ProviderAuthMethod::ApiKey => {}
+        }
+    }
     let local = config.ai_provider == "local_openai";
     let openrouter = config.ai_provider == "openrouter";
     let deepseek = config.ai_provider == "deepseek";
@@ -71,6 +89,17 @@ pub(super) async fn stream_openai_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
+    if config.ai_provider == "openai" {
+        match auth_method_for_provider(config, "openai") {
+            ProviderAuthMethod::OAuth => {
+                return stream_openai_codex_oauth(client, config, request, on_event).await;
+            }
+            ProviderAuthMethod::Cli => {
+                return stream_cli_reply("openai", config, request, on_event).await;
+            }
+            ProviderAuthMethod::ApiKey => {}
+        }
+    }
     let local = config.ai_provider == "local_openai";
     let openrouter = config.ai_provider == "openrouter";
     let deepseek = config.ai_provider == "deepseek";
@@ -240,6 +269,22 @@ pub(super) fn strip_json_trailing_commas(input: &str) -> String {
     out
 }
 
+pub(crate) fn openai_cached_tokens(usage: &Value) -> Option<u32> {
+    usage["prompt_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .or_else(|| usage["input_tokens_details"]["cached_tokens"].as_u64())
+        .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
+pub(crate) fn openai_thinking_tokens(usage: &Value) -> Option<u32> {
+    usage["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .or_else(|| usage["output_tokens_details"]["reasoning_tokens"].as_u64())
+        .or_else(|| usage["reasoning_tokens"].as_u64())
+        .map(|n| n.min(u32::MAX as u64) as u32)
+}
+
 pub(super) fn parse_openai_style_reply(
     model: String,
     response: &Value,
@@ -301,6 +346,8 @@ pub(super) fn parse_openai_style_reply(
                 output_tokens: response["usage"]["completion_tokens"]
                     .as_u64()
                     .map(|n| n as u32),
+                cached_tokens: openai_cached_tokens(&response["usage"]),
+                thinking_tokens: openai_thinking_tokens(&response["usage"]),
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -320,6 +367,8 @@ pub(super) fn parse_openai_style_reply(
         output_tokens: response["usage"]["completion_tokens"]
             .as_u64()
             .map(|n| n as u32),
+        cached_tokens: openai_cached_tokens(&response["usage"]),
+        thinking_tokens: openai_thinking_tokens(&response["usage"]),
     })
 }
 
@@ -612,5 +661,398 @@ pub(super) fn openai_audio_format(mime_type: &str) -> &'static str {
         "wav"
     } else {
         "mp3"
+    }
+}
+
+/// Calls OpenAI's ChatGPT Codex Responses endpoint using an OAuth subscription token
+/// (`https://chatgpt.com/backend-api/codex/responses`), streaming SSE events into
+/// Mint's standard [`ChatStreamEvent`] + [`ProviderReply`] seam.
+async fn stream_openai_codex_oauth<F>(
+    client: &Client,
+    config: &MintConfig,
+    request: &ChatRequest,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let model = if config.openai_model.trim().is_empty() {
+        "gpt-5.3-codex".to_string()
+    } else {
+        config.openai_model.clone()
+    };
+
+    let payload = codex_responses_payload(config, &model, request);
+
+    let (response, _record) = send_with_oauth_retry(client, "openai", |record| {
+        let mut req_builder = client
+            .post(OPENAI_CODEX_RESPONSES_URL)
+            .bearer_auth(&record.access_token)
+            .header("OpenAI-Beta", "responses=experimental")
+            .header("originator", "mint_agent")
+            .header("Accept", "text/event-stream")
+            .json(&payload);
+
+        if let Some(account_id) = record
+            .account_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            req_builder = req_builder.header("chatgpt-account-id", account_id);
+        }
+        req_builder
+    })
+    .await
+    .map_err(|e| match e {
+        crate::provider_auth::ProviderAuthError::Http(err) if err.is_connect() => {
+            ChatError::NetworkUnavailable
+        }
+        crate::provider_auth::ProviderAuthError::Http(err) => ChatError::Request(err),
+        other => ChatError::Api(other.to_string()),
+    })?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(ChatError::Api(format!(
+            "ChatGPT Codex OAuth request failed (HTTP {status}): {body}"
+        )));
+    }
+
+    let mut text = String::new();
+    let mut thought = String::new();
+    let mut tool_calls: Vec<ToolCall> = Vec::new();
+    let mut input_tokens: Option<u32> = None;
+    let mut output_tokens: Option<u32> = None;
+    let mut cached_tokens: Option<u32> = None;
+    let mut thinking_tokens: Option<u32> = None;
+    let mut stop_reason: Option<String> = None;
+
+    let mut buffer = String::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim_end_matches('\r').to_string();
+            buffer.drain(..=pos);
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            let Ok(event) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
+            match event.get("type").and_then(Value::as_str).unwrap_or("") {
+                "response.output_text.delta" => {
+                    if let Some(delta) = event.get("delta").and_then(Value::as_str) {
+                        if !delta.is_empty() {
+                            text.push_str(delta);
+                            on_event(ChatStreamEvent::TextDelta {
+                                delta: delta.to_string(),
+                            });
+                        }
+                    }
+                }
+                "response.reasoning_summary_text.delta" => {
+                    if let Some(delta) = event.get("delta").and_then(Value::as_str) {
+                        if !delta.is_empty() {
+                            thought.push_str(delta);
+                            on_event(ChatStreamEvent::ReasoningDelta {
+                                delta: delta.to_string(),
+                            });
+                        }
+                    }
+                }
+                "response.output_item.done" => {
+                    if let Some(item) = event.get("item") {
+                        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                            let call_id = item
+                                .get("call_id")
+                                .or_else(|| item.get("id"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("call_0")
+                                .to_string();
+                            let name = item
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let arguments = item.get("arguments").cloned().unwrap_or(Value::Null);
+                            let input = decode_tool_arguments(&arguments);
+                            if !name.is_empty() {
+                                let idx = tool_calls.len();
+                                on_event(ChatStreamEvent::ToolCallDelta {
+                                    index: idx,
+                                    name: Some(name.clone()),
+                                    arguments: arguments.as_str().map(str::to_string),
+                                    input: Some(input.clone()),
+                                });
+                                tool_calls.push(ToolCall {
+                                    id: call_id,
+                                    name,
+                                    input,
+                                    thought_signature: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                "response.completed" => {
+                    if let Some(resp) = event.get("response") {
+                        if let Some(usage) = resp.get("usage") {
+                            input_tokens = usage
+                                .get("input_tokens")
+                                .and_then(Value::as_u64)
+                                .map(|n| n as u32);
+                            output_tokens = usage
+                                .get("output_tokens")
+                                .and_then(Value::as_u64)
+                                .map(|n| n as u32);
+                            cached_tokens = openai_cached_tokens(usage);
+                            thinking_tokens = openai_thinking_tokens(usage);
+                        }
+                        stop_reason = resp
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                    }
+                }
+                "error" | "response.failed" => {
+                    let msg = event
+                        .get("error")
+                        .or_else(|| event.get("response").and_then(|r| r.get("error")))
+                        .and_then(|e| e.get("message"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("ChatGPT Codex response failed");
+                    return Err(ChatError::Api(msg.to_string()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let final_tools = if tool_calls.is_empty() {
+        None
+    } else {
+        stop_reason = Some("tool_use".to_string());
+        Some(tool_calls)
+    };
+    let final_thought = if thought.trim().is_empty() {
+        None
+    } else {
+        Some(thought)
+    };
+
+    if text.trim().is_empty() && final_tools.is_none() {
+        return Err(ChatError::MissingResponseText);
+    }
+
+    Ok(ProviderReply {
+        model,
+        text,
+        thought: final_thought,
+        thinking_blocks: None,
+        tool_calls: final_tools,
+        stop_reason,
+        input_tokens,
+        output_tokens,
+        cached_tokens,
+        thinking_tokens,
+    })
+}
+
+fn codex_responses_payload(config: &MintConfig, model: &str, request: &ChatRequest) -> Value {
+    let instructions = effective_system_instruction(config, request, "openai", model);
+    let instructions = if instructions.trim().is_empty() {
+        "You are a helpful AI assistant.".to_string()
+    } else {
+        instructions
+    };
+
+    let mut input: Vec<Value> = Vec::new();
+    if let Some(messages) = &request.messages {
+        for msg in messages {
+            match msg.role {
+                ChatRole::System => {}
+                ChatRole::User => {
+                    let mut parts: Vec<Value> = Vec::new();
+                    for block in &msg.content {
+                        match block {
+                            ContentBlock::Text { text } if !text.is_empty() => {
+                                parts.push(json!({ "type": "input_text", "text": text }));
+                            }
+                            ContentBlock::Image { data_uri } if !data_uri.trim().is_empty() => {
+                                parts.push(json!({ "type": "input_image", "image_url": data_uri }));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !parts.is_empty() {
+                        input.push(json!({
+                            "role": "user",
+                            "content": parts
+                        }));
+                    }
+                }
+                ChatRole::Assistant => {
+                    let mut text = String::new();
+                    for block in &msg.content {
+                        match block {
+                            ContentBlock::Text { text: t } => text.push_str(t),
+                            ContentBlock::ToolUse {
+                                id,
+                                name,
+                                input: args,
+                                ..
+                            } => {
+                                input.push(json!({
+                                    "type": "function_call",
+                                    "call_id": id,
+                                    "name": name,
+                                    "arguments": args.to_string(),
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !text.is_empty() {
+                        input.push(json!({
+                            "role": "assistant",
+                            "content": [{ "type": "output_text", "text": text }]
+                        }));
+                    }
+                }
+                ChatRole::Tool => {
+                    for block in &msg.content {
+                        if let ContentBlock::ToolResult {
+                            tool_use_id,
+                            content,
+                            ..
+                        } = block
+                        {
+                            input.push(json!({
+                                "type": "function_call_output",
+                                "call_id": tool_use_id,
+                                "output": content,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        let mut parts = vec![json!({ "type": "input_text", "text": request.message })];
+        if let Some(image_uri) = request
+            .image_data_uri
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            parts.push(json!({ "type": "input_image", "image_url": image_uri }));
+        }
+        input.push(json!({
+            "role": "user",
+            "content": parts
+        }));
+    }
+
+    let mut payload = json!({
+        "model": model,
+        "instructions": instructions,
+        "input": input,
+        "store": false,
+        "stream": true,
+    });
+
+    if let Some(tools) = &request.tools {
+        if !tools.is_empty() {
+            payload["tools"] = json!(
+                tools
+                    .iter()
+                    .map(|t| json!({
+                        "type": "function",
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    }))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    payload
+}
+
+#[cfg(test)]
+mod codex_oauth_tests {
+    use super::*;
+    use crate::ToolSpec;
+
+    #[test]
+    fn codex_responses_payload_preserves_text_images_and_tools() {
+        let config = MintConfig {
+            ai_provider: "openai".into(),
+            openai_auth_method: "oauth".into(),
+            ..MintConfig::default()
+        };
+        let req = ChatRequest {
+            message: String::new(),
+            system_instruction: "Be helpful.".into(),
+            messages: Some(vec![
+                ChatMessage {
+                    role: ChatRole::User,
+                    content: vec![
+                        ContentBlock::Text {
+                            text: "Inspect this".into(),
+                        },
+                        ContentBlock::Image {
+                            data_uri: "data:image/png;base64,AAAA".into(),
+                        },
+                    ],
+                },
+                ChatMessage {
+                    role: ChatRole::Assistant,
+                    content: vec![ContentBlock::ToolUse {
+                        id: "call_1".into(),
+                        name: "read_file".into(),
+                        input: json!({ "path": "README.md" }),
+                        thought_signature: None,
+                    }],
+                },
+                ChatMessage {
+                    role: ChatRole::Tool,
+                    content: vec![ContentBlock::ToolResult {
+                        tool_use_id: "call_1".into(),
+                        content: "ok".into(),
+                        is_error: false,
+                    }],
+                },
+            ]),
+            tools: Some(vec![ToolSpec {
+                name: "read_file".into(),
+                description: "Reads a file".into(),
+                parameters: json!({ "type": "object" }),
+            }]),
+            ..Default::default()
+        };
+
+        let payload = codex_responses_payload(&config, "gpt-5.3-codex", &req);
+        assert_eq!(payload["model"], "gpt-5.3-codex");
+        assert_eq!(payload["store"], false);
+        assert_eq!(payload["stream"], true);
+        let input = payload["input"].as_array().expect("input array");
+        assert_eq!(input.len(), 3);
+        let user_parts = input[0]["content"].as_array().expect("user parts");
+        assert_eq!(user_parts[0]["type"], "input_text");
+        assert_eq!(user_parts[1]["type"], "input_image");
+        assert_eq!(user_parts[1]["image_url"], "data:image/png;base64,AAAA");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[1]["call_id"], "call_1");
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(input[2]["call_id"], "call_1");
+        assert_eq!(payload["tools"][0]["name"], "read_file");
     }
 }

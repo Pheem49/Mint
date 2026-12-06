@@ -199,7 +199,12 @@ export function ArtifactPreviewPanel({
     setImageDimensions(null)
     setReloadRevision((value) => value + 1)
     if (!filePath) return
-    if (refreshImage && activeTab === 'preview' && (artifactType === 'image' || artifactType === 'svg') && artifact?.url?.startsWith('data:image/') && sourceWorkspace) {
+    const shouldLoadImage =
+      activeTab === 'preview' &&
+      Boolean(sourceWorkspace) &&
+      ((artifactType === 'image' && (!artifact?.url || (refreshImage && artifact.url.startsWith('data:image/')))) ||
+        (refreshImage && artifactType === 'svg' && Boolean(artifact?.url?.startsWith('data:image/'))))
+    if (shouldLoadImage && sourceWorkspace) {
       setLoading(true)
       try {
         const url = await runtimePlatform.readWorkspaceImage(filePath, sourceWorkspace)

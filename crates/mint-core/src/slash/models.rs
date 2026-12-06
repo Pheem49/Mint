@@ -31,6 +31,21 @@ pub const OPENAI_MODEL_PRESETS: &[&str] = &[
     "gpt-5.5-pro",
 ];
 
+/// Models supported by OpenAI's ChatGPT Subscription / Codex OAuth backend
+/// (`chatgpt.com/backend-api/codex/responses`) and `codex` CLI.
+pub const OPENAI_CODEX_OAUTH_MODELS: &[&str] = &[
+    "gpt-5.3-codex",
+    "gpt-5.2-codex",
+    "gpt-5.1-codex-max",
+    "gpt-5.1-codex-mini",
+    "gpt-5.2",
+    "gpt-5.1",
+];
+
+/// Models supported by Anthropic's Claude Code CLI (`claude -p --model ...`).
+pub const CLAUDE_CLI_MODELS: &[&str] =
+    &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"];
+
 pub const OPENROUTER_MODEL_PRESETS: &[&str] = &[
     "openai/gpt-5.6-terra",
     "anthropic/claude-sonnet-5",
@@ -181,6 +196,52 @@ pub async fn model_options_for_provider_with_credentials_async(
     api_key: &str,
     base_url: Option<&str>,
 ) -> Vec<String> {
+    model_options_for_provider_with_auth_async(config, provider, api_key, base_url, None).await
+}
+
+/// Auth-method-aware model resolver shared by TUI `/models`, Desktop IPC, and Web API.
+///
+/// When `provider` is using OAuth or CLI-bridge authentication (either saved in `config`
+/// or supplied as an unsaved `auth_method_override` from the Settings UI), returns the
+/// models actually supported by that subscription / CLI instead of the API-key catalog.
+pub async fn model_options_for_provider_with_auth_async(
+    config: &MintConfig,
+    provider: &str,
+    api_key: &str,
+    base_url: Option<&str>,
+    auth_method_override: Option<&str>,
+) -> Vec<String> {
+    use crate::provider_auth::{
+        ProviderAuthMethod, auth_method_for_provider, resolve_installed_cli_binary,
+    };
+
+    let method = auth_method_override
+        .filter(|s| !s.trim().is_empty())
+        .map(ProviderAuthMethod::parse)
+        .unwrap_or_else(|| auth_method_for_provider(config, provider));
+
+    match (provider, method) {
+        ("gemini", ProviderAuthMethod::Cli) => {
+            if resolve_installed_cli_binary("gemini").map(|(bin, _)| bin) == Some("agy") {
+                let agy_models = fetch_agy_models_cached().await;
+                if !agy_models.is_empty() {
+                    return agy_models;
+                }
+            }
+            return GEMINI_MODEL_PRESETS.iter().map(|s| s.to_string()).collect();
+        }
+        ("openai", ProviderAuthMethod::OAuth | ProviderAuthMethod::Cli) => {
+            return OPENAI_CODEX_OAUTH_MODELS
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        }
+        ("anthropic", ProviderAuthMethod::Cli) => {
+            return CLAUDE_CLI_MODELS.iter().map(|s| s.to_string()).collect();
+        }
+        _ => {}
+    }
+
     use super::model_fetcher;
 
     let dynamic = model_fetcher::fetch_provider_models(provider, api_key, base_url).await;
@@ -190,6 +251,187 @@ pub async fn model_options_for_provider_with_credentials_async(
         // Network/auth error → fall back to static presets.
         model_options_for_provider(config, provider)
     }
+}
+
+struct AgyModelCatalog {
+    base_models: Vec<String>,
+    raw_variants: Vec<String>,
+}
+
+static AGY_MODELS_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<Option<(std::time::Instant, AgyModelCatalog)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+const AGY_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const AGY_EFFORT_SUFFIXES: &[&str] = &["-xhigh", "-high", "-medium", "-low"];
+
+/// Strips an `agy` effort suffix (`-low`, `-medium`, `-high`, `-xhigh`) from a raw
+/// model ID, returning `(base_id, Option<effort_suffix_without_dash>)`.
+pub(crate) fn strip_agy_effort_suffix(id: &str) -> (&str, Option<&str>) {
+    for suffix in AGY_EFFORT_SUFFIXES {
+        if let Some(base) = id.strip_suffix(suffix) {
+            if !base.is_empty() {
+                return (base, Some(&suffix[1..]));
+            }
+        }
+    }
+    (id, None)
+}
+
+/// Runs `agy models` and caches both the grouped base model IDs (for UI display)
+/// and the raw effort-suffixed variants (for exact CLI invocation) for 10 minutes.
+pub async fn fetch_agy_models_cached() -> Vec<String> {
+    if let Ok(guard) = AGY_MODELS_CACHE.lock() {
+        if let Some((ts, ref catalog)) = *guard {
+            if ts.elapsed() < AGY_MODELS_CACHE_TTL && !catalog.base_models.is_empty() {
+                return catalog.base_models.clone();
+            }
+        }
+    }
+
+    let fetched = tokio::task::spawn_blocking(|| {
+        let output = std::process::Command::new("agy")
+            .arg("models")
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let raw_variants = parse_agy_raw_models_output(&stdout);
+        if raw_variants.is_empty() {
+            return None;
+        }
+        let base_models = group_agy_base_models(&raw_variants);
+        Some(AgyModelCatalog {
+            base_models,
+            raw_variants,
+        })
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(catalog) = fetched {
+        let out = catalog.base_models.clone();
+        if let Ok(mut guard) = AGY_MODELS_CACHE.lock() {
+            *guard = Some((std::time::Instant::now(), catalog));
+        }
+        return out;
+    }
+    Vec::new()
+}
+
+/// Parses stdout from `agy models`, stripping spinner `\r` progress lines and
+/// returning the raw model IDs from column 1.
+pub(crate) fn parse_agy_raw_models_output(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw_line in raw.lines() {
+        let line = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some(token) = line.split_whitespace().next() else {
+            continue;
+        };
+        let looks_like_id = token.contains('-')
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.');
+        if looks_like_id && !out.iter().any(|existing| existing == token) {
+            out.push(token.to_string());
+        }
+    }
+    out
+}
+
+/// Collapses effort-suffixed `agy` model IDs (e.g. `gemini-4-hydrogen-low/medium/high/xhigh`)
+/// into unique base model IDs (`gemini-4-hydrogen`) while preserving order.
+pub(crate) fn group_agy_base_models(raw_ids: &[String]) -> Vec<String> {
+    let mut grouped = Vec::new();
+    for id in raw_ids {
+        let (base, _) = strip_agy_effort_suffix(id);
+        if !grouped.iter().any(|existing| existing == base) {
+            grouped.push(base.to_string());
+        }
+    }
+    grouped
+}
+
+/// Returns true if `model_id` is a valid `agy` CLI model slug (either a grouped
+/// base model like `gemini-4-hydrogen` or a raw variant like `gemini-4-hydrogen-medium`).
+pub fn is_known_agy_model(model_id: &str) -> bool {
+    let trimmed = model_id.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Ok(guard) = AGY_MODELS_CACHE.lock() {
+        if let Some((_, ref catalog)) = *guard {
+            if catalog.base_models.iter().any(|m| m == trimmed)
+                || catalog.raw_variants.iter().any(|m| m == trimmed)
+            {
+                return true;
+            }
+        }
+    }
+    trimmed.starts_with("gemini-4-")
+        || trimmed.starts_with("gemini-pro-orchestrator")
+        || trimmed.starts_with("claude-opus-5-5")
+        || trimmed.starts_with("claude-sonnet-5-5")
+}
+
+/// Resolves a Mint model ID + `(thinking_enabled, thinking_effort)` into the exact
+/// `--model` slug expected by `agy` CLI.
+///
+/// - Base models like `gemini-4-hydrogen` + `("medium")` → `"gemini-4-hydrogen-medium"`.
+/// - `extra_high` maps to `-xhigh` when supported (`gemini-4-neon`, `gemini-4-hydrogen`,
+///   or present in the live `agy models` cache), otherwise safely falls back to `-high`.
+/// - Orchestrator models and already-suffixed legacy IDs pass through verbatim.
+pub fn resolve_agy_model_with_effort(
+    model_id: &str,
+    thinking_enabled: bool,
+    effort: &str,
+) -> Option<String> {
+    let trimmed = model_id.trim();
+    if !is_known_agy_model(trimmed) {
+        return None;
+    }
+    // Already has an explicit effort suffix or is an orchestrator model.
+    if strip_agy_effort_suffix(trimmed).1.is_some()
+        || trimmed.starts_with("gemini-pro-orchestrator")
+    {
+        return Some(trimmed.to_string());
+    }
+
+    let desired_suffix = if !thinking_enabled {
+        "low"
+    } else {
+        match effort.trim().to_ascii_lowercase().as_str() {
+            "low" => "low",
+            "medium" => "medium",
+            "high" => "high",
+            "extra_high" | "xhigh" | "max" => "xhigh",
+            _ => "medium",
+        }
+    };
+
+    let candidate = format!("{trimmed}-{desired_suffix}");
+    if desired_suffix == "xhigh" {
+        let supports_xhigh = if let Ok(guard) = AGY_MODELS_CACHE.lock() {
+            if let Some((_, ref catalog)) = *guard {
+                catalog.raw_variants.iter().any(|v| v == &candidate)
+            } else {
+                trimmed == "gemini-4-neon" || trimmed == "gemini-4-hydrogen"
+            }
+        } else {
+            trimmed == "gemini-4-neon" || trimmed == "gemini-4-hydrogen"
+        };
+        if !supports_xhigh {
+            return Some(format!("{trimmed}-high"));
+        }
+    }
+
+    Some(candidate)
 }
 
 #[cfg(test)]
@@ -211,5 +453,68 @@ mod tests {
         assert!(OPENROUTER_POPULAR_MODELS.contains(&"openai/gpt-4o"));
         assert!(OPENROUTER_POPULAR_MODELS.contains(&"deepseek/deepseek-r1"));
         assert!(OPENROUTER_POPULAR_MODELS.contains(&"google/gemini-2.5-flash"));
+    }
+
+    #[test]
+    fn test_parse_agy_models_output_strips_spinner_and_groups_base_ids() {
+        let raw = "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\ngemini-4-neon-medium           Gemini 4 Neon (Medium)\ngemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\ngemini-pro-orchestrator-neon   Orchestrator (Neon)\nclaude-opus-5-5-high           Claude Opus 5.5 (High)\nclaude-opus-5-5-medium         Claude Opus 5.5 (Medium)\n";
+        let raw_ids = parse_agy_raw_models_output(raw);
+        assert_eq!(raw_ids.len(), 6);
+        let grouped = group_agy_base_models(&raw_ids);
+        assert_eq!(
+            grouped,
+            vec![
+                "gemini-4-neon",
+                "gemini-pro-orchestrator-neon",
+                "claude-opus-5-5",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_resolve_agy_model_with_effort_maps_and_clamps_xhigh() {
+        assert_eq!(
+            resolve_agy_model_with_effort("gemini-4-hydrogen", true, "medium").as_deref(),
+            Some("gemini-4-hydrogen-medium")
+        );
+        assert_eq!(
+            resolve_agy_model_with_effort("gemini-4-hydrogen", true, "extra_high").as_deref(),
+            Some("gemini-4-hydrogen-xhigh")
+        );
+        // claude-opus-5-5 does not have xhigh → clamps to high
+        assert_eq!(
+            resolve_agy_model_with_effort("claude-opus-5-5", true, "extra_high").as_deref(),
+            Some("claude-opus-5-5-high")
+        );
+        // Thinking OFF maps to low
+        assert_eq!(
+            resolve_agy_model_with_effort("gemini-4-neon", false, "high").as_deref(),
+            Some("gemini-4-neon-low")
+        );
+        // Orchestrator passes through untouched
+        assert_eq!(
+            resolve_agy_model_with_effort("gemini-pro-orchestrator-neon", true, "high").as_deref(),
+            Some("gemini-pro-orchestrator-neon")
+        );
+        // Non-agy API model returns None so agy uses its default safely
+        assert_eq!(
+            resolve_agy_model_with_effort("gemini-3.5-flash-lite", true, "medium"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn test_auth_method_aware_models_for_oauth_and_cli() {
+        let cfg = MintConfig::default();
+        let openai_oauth =
+            model_options_for_provider_with_auth_async(&cfg, "openai", "", None, Some("oauth"))
+                .await;
+        assert!(openai_oauth.contains(&"gpt-5.3-codex".to_string()));
+        assert!(!openai_oauth.contains(&"gpt-5.6-luna".to_string()));
+
+        let claude_cli =
+            model_options_for_provider_with_auth_async(&cfg, "anthropic", "", None, Some("cli"))
+                .await;
+        assert!(claude_cli.contains(&"claude-sonnet-4-6".to_string()));
     }
 }

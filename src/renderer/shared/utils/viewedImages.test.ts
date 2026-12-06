@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { viewedImagesFrom, viewedImageDataUri } from './viewedImages'
+import { isUserAttachmentMirrorPath, viewedImagesFrom, viewedImageDataUri } from './viewedImages'
 import type { AgentProgress } from '../types'
 
 describe('viewedImagesFrom', () => {
@@ -125,5 +125,12 @@ describe('viewedImagesFrom', () => {
 
     const items = viewedImagesFrom(progress)
     expect(items).toHaveLength(0)
+  })
+
+  it('identifies temporary CLI-bridge user attachment mirror paths without matching project images', () => {
+    expect(isUserAttachmentMirrorPath('/tmp/mint-cli-img-322810-1.png')).toBe(true)
+    expect(isUserAttachmentMirrorPath('mint-cli-img-99-2.webp')).toBe(true)
+    expect(isUserAttachmentMirrorPath('/workspace/public/hero.png')).toBe(false)
+    expect(isUserAttachmentMirrorPath('.mint-screenshots/captured.png')).toBe(false)
   })
 })

@@ -487,6 +487,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                                             total_tokens: None,
                                             input_tokens: None,
                                             output_tokens: None,
+                                            cached_tokens: None,
+                                            thinking_tokens: None,
                                             thought: None,
                                             thinking_blocks: None,
                                         };

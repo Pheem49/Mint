@@ -615,6 +615,10 @@
     text-align: left;
   }
 
+  #chat-form .model-selector-trigger-meta::before {
+    display: none;
+  }
+
   #chat-form .chat-tool-menu-wrap,
   #chat-form #screen-capture-btn,
   #chat-form #send-btn,

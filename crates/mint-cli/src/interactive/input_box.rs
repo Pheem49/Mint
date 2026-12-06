@@ -583,7 +583,7 @@ pub fn read_line_interactive(
     let placeholder = "Ask anything...";
     let mut ctrl_d_pressed = false;
     let mut ctrl_c_pressed = false;
-    let mut pasted_image: Option<String> = None;
+    let mut pasted_images = PastedImages::default();
     let mut paste_contents: Vec<(String, String)> = Vec::new();
     let mut last_paste_time: Option<std::time::Instant> = None;
 
@@ -801,6 +801,7 @@ pub fn read_line_interactive(
                         for (placeholder, content) in &paste_contents {
                             text = text.replace(placeholder, content);
                         }
+                        let pasted_image = pasted_images.collect_for_text(&text);
                         break Some(InteractiveInput {
                             text,
                             pasted_image,
@@ -888,13 +889,7 @@ pub fn read_line_interactive(
                             .contains(crossterm::event::KeyModifiers::CONTROL) =>
                     {
                         if let Ok(Some(uri)) = image::read_clipboard_image() {
-                            if let Some(ref mut current) = pasted_image {
-                                current.push(' ');
-                                current.push_str(&uri);
-                            } else {
-                                pasted_image = Some(uri);
-                            }
-                            insert_image_placeholder(&mut input_chars, &mut cursor_pos);
+                            pasted_images.insert(&mut input_chars, &mut cursor_pos, uri);
 
                             disable_raw_mode()?;
                             redraw_input_box(
@@ -947,7 +942,10 @@ pub fn read_line_interactive(
                     }
                     // ── Forward-delete one character ──
                     KeyCode::Delete if cursor_pos < input_chars.len() => {
-                        input_chars.remove(cursor_pos);
+                        let range = image_placeholder_range_at(&input_chars, cursor_pos)
+                            .unwrap_or(cursor_pos..cursor_pos + 1);
+                        cursor_pos = range.start;
+                        input_chars.drain(range);
                         redraw!();
                     }
                     // ── Kill: word before cursor / to line start / to line end.
@@ -1007,8 +1005,10 @@ pub fn read_line_interactive(
                         enable_raw_mode()?;
                     }
                     KeyCode::Backspace if cursor_pos > 0 => {
-                        cursor_pos -= 1;
-                        input_chars.remove(cursor_pos);
+                        let range = image_placeholder_range_at(&input_chars, cursor_pos - 1)
+                            .unwrap_or(cursor_pos - 1..cursor_pos);
+                        cursor_pos = range.start;
+                        input_chars.drain(range);
 
                         disable_raw_mode()?;
                         redraw_input_box(
@@ -1579,6 +1579,7 @@ pub fn read_line_interactive(
                         println!("{echo_divider}");
                         let _ = io::stdout().flush();
 
+                        let pasted_image = pasted_images.collect_for_text(&expanded_str);
                         break Some(InteractiveInput {
                             text: expanded_str,
                             pasted_image,
@@ -1629,7 +1630,53 @@ pub fn read_line_interactive(
     let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
     Ok(result)
 }
-pub fn insert_image_placeholder(input_chars: &mut Vec<char>, cursor_pos: &mut usize) {
+/// Tracks clipboard-pasted images bound 1:1 to their `[Image #N]` placeholders
+/// in the composer. If the user deletes a placeholder, clears the composer, or
+/// switches to a slash command / history entry, orphaned URIs are dropped
+/// automatically so stale images can never accumulate and duplicate on submit.
+#[derive(Debug, Default, Clone)]
+pub struct PastedImages {
+    entries: Vec<(usize, String)>,
+}
+
+impl PastedImages {
+    /// Removes entries whose `[Image #N]` placeholder no longer appears in `text`.
+    pub fn prune_for_text(&mut self, text: &str) {
+        self.entries
+            .retain(|(idx, _)| text.contains(&format!("[Image #{idx}]")));
+    }
+
+    /// Inserts a new `[Image #N]` placeholder at `cursor_pos` and binds `uri` to `N`.
+    pub fn insert(&mut self, input_chars: &mut Vec<char>, cursor_pos: &mut usize, uri: String) {
+        let current_text: String = input_chars.iter().collect();
+        self.prune_for_text(&current_text);
+        let idx = insert_image_placeholder(input_chars, cursor_pos);
+        self.entries.retain(|(existing, _)| *existing != idx);
+        self.entries.push((idx, uri));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Returns space-separated data URIs only for `[Image #N]` placeholders that
+    /// still exist in `text`, in placeholder order.
+    pub fn collect_for_text(&self, text: &str) -> Option<String> {
+        let mut uris = Vec::new();
+        for (idx, uri) in &self.entries {
+            if text.contains(&format!("[Image #{idx}]")) {
+                uris.push(uri.as_str());
+            }
+        }
+        if uris.is_empty() {
+            None
+        } else {
+            Some(uris.join(" "))
+        }
+    }
+}
+
+pub fn insert_image_placeholder(input_chars: &mut Vec<char>, cursor_pos: &mut usize) -> usize {
     let input: String = input_chars.iter().collect();
     let mut idx = 1;
     while input.contains(&format!("[Image #{}]", idx)) {
@@ -1639,6 +1686,40 @@ pub fn insert_image_placeholder(input_chars: &mut Vec<char>, cursor_pos: &mut us
     let placeholder_chars = placeholder.chars().collect::<Vec<_>>();
     input_chars.splice(*cursor_pos..*cursor_pos, placeholder_chars.iter().copied());
     *cursor_pos += placeholder_chars.len();
+    idx
+}
+
+/// If `char_idx` falls anywhere inside an `[Image #N]` placeholder token in `chars`,
+/// returns the full char range `start..end` of that token so Backspace/Delete can
+/// remove it atomically in a single keypress.
+pub fn image_placeholder_range_at(
+    chars: &[char],
+    char_idx: usize,
+) -> Option<std::ops::Range<usize>> {
+    const PREFIX: &[char] = &['[', 'I', 'm', 'a', 'g', 'e', ' ', '#'];
+    if char_idx >= chars.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i + PREFIX.len() + 2 <= chars.len() {
+        if &chars[i..i + PREFIX.len()] == PREFIX {
+            let mut j = i + PREFIX.len();
+            let digits_start = j;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > digits_start && j < chars.len() && chars[j] == ']' {
+                let end = j + 1;
+                if char_idx >= i && char_idx < end {
+                    return Some(i..end);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    None
 }
 #[cfg(test)]
 mod tests {
@@ -1649,10 +1730,77 @@ mod tests {
         let mut chars = "ask ".chars().collect::<Vec<_>>();
         let mut cursor = chars.len();
 
-        insert_image_placeholder(&mut chars, &mut cursor);
+        let idx = insert_image_placeholder(&mut chars, &mut cursor);
 
+        assert_eq!(idx, 1);
         assert_eq!(chars.iter().collect::<String>(), "ask [Image #1]");
         assert_eq!(cursor, "ask [Image #1]".chars().count());
+    }
+
+    #[test]
+    fn pasted_images_does_not_duplicate_when_placeholder_was_deleted_or_cleared() {
+        let mut images = PastedImages::default();
+        let mut chars: Vec<char> = "check ".chars().collect();
+        let mut cursor = chars.len();
+
+        // First paste
+        images.insert(&mut chars, &mut cursor, "data:image/png;base64,AAA".into());
+        assert_eq!(chars.iter().collect::<String>(), "check [Image #1]");
+
+        // User deletes [Image #1] (e.g. Backspace or Ctrl+C) and pastes again
+        chars = "check again ".chars().collect();
+        cursor = chars.len();
+        images.insert(&mut chars, &mut cursor, "data:image/png;base64,AAA".into());
+
+        let final_text: String = chars.iter().collect();
+        assert_eq!(final_text, "check again [Image #1]");
+        assert_eq!(
+            images.collect_for_text(&final_text).as_deref(),
+            Some("data:image/png;base64,AAA")
+        );
+    }
+
+    #[test]
+    fn pasted_images_drops_orphans_on_slash_command_or_selective_delete() {
+        let mut images = PastedImages::default();
+        let mut chars: Vec<char> = Vec::new();
+        let mut cursor = 0;
+
+        images.insert(&mut chars, &mut cursor, "data:image/png;base64,ONE".into());
+        chars.push(' ');
+        cursor += 1;
+        images.insert(&mut chars, &mut cursor, "data:image/png;base64,TWO".into());
+
+        // Switching to a slash command leaves no placeholder -> no leaked image
+        assert_eq!(images.collect_for_text("/resume"), None);
+
+        // Deleting [Image #1] keeps only [Image #2]
+        assert_eq!(
+            images.collect_for_text("look at [Image #2]").as_deref(),
+            Some("data:image/png;base64,TWO")
+        );
+    }
+
+    #[test]
+    fn image_placeholder_range_at_matches_atomic_token_with_unicode_around_it() {
+        let chars: Vec<char> = "ดูรูป [Image #12] หน่อย".chars().collect();
+        let start = "ดูรูป ".chars().count();
+        let end = start + "[Image #12]".chars().count();
+
+        // Backspace on `]` (end - 1) or Delete on `[` (start) selects the whole token
+        assert_eq!(
+            image_placeholder_range_at(&chars, end - 1),
+            Some(start..end)
+        );
+        assert_eq!(image_placeholder_range_at(&chars, start), Some(start..end));
+        assert_eq!(
+            image_placeholder_range_at(&chars, start + 5),
+            Some(start..end)
+        );
+
+        // Adjacent spaces outside the token return None
+        assert_eq!(image_placeholder_range_at(&chars, start - 1), None);
+        assert_eq!(image_placeholder_range_at(&chars, end), None);
     }
 
     #[test]

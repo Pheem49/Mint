@@ -187,6 +187,14 @@ impl ChatViewState {
             let max_allowed = main_area.height.saturating_sub(7);
             if dialog.theme_picker.is_some() {
                 15.min(max_allowed)
+            } else if let Some(usage) = &dialog.usage_popup {
+                usage.desired_height(max_allowed)
+            } else if let Some(auth) = &dialog.auth_popup {
+                auth.desired_height(max_allowed)
+            } else if let Some(models) = &dialog.models_popup {
+                models.desired_height(max_allowed)
+            } else if let Some(memory) = &dialog.memory_popup {
+                memory.desired_height(max_allowed)
             } else if dialog.resume_picker.is_some() {
                 let visible_rows = filtered_len.clamp(1, 24);
                 (8 + visible_rows as u16).min(max_allowed)
@@ -567,6 +575,46 @@ impl ChatViewState {
             if dialog.theme_picker.is_some() {
                 frame.render_widget(
                     Paragraph::new(theme_picker_lines(dialog, rows[3].height)).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(usage) = &dialog.usage_popup {
+                let lines = usage.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(auth) = &dialog.auth_popup {
+                let lines = auth.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(models) = &dialog.models_popup {
+                let lines = models.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(memory) = &dialog.memory_popup {
+                let lines = memory.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
                         Block::default()
                             .borders(Borders::TOP)
                             .border_style(Style::default().fg(crate::terminal_theme::MUTED)),

@@ -348,6 +348,20 @@ function deriveFileChangesFromProgress(progress: AgentProgress[]): FileChange[] 
       if (activeEdit && (event.data.action === 'apply_patch' || event.data.action === 'write_file' || event.data.action === 'note_write' || event.data.action === 'edit_file')) {
         const isError = typeof event.data.result === 'string' && (event.data.result.startsWith('Error:') || event.data.result.startsWith('Failed:'))
         if (!isError) {
+          // Enrich activeEdit from ToolEnd input when ToolStart omitted diff hunks (e.g. agy CLI bridge)
+          const endInput = (event.data.input as any) || {}
+          if (Array.isArray(endInput.hunks) && endInput.hunks.length > 0) {
+            const parsedHunks = endInput.hunks.map((h: any) => ({
+              oldText: typeof h?.oldText === 'string' ? h.oldText : typeof h?.old_text === 'string' ? h.old_text : '',
+              newText: typeof h?.newText === 'string' ? h.newText : typeof h?.new_text === 'string' ? h.new_text : '',
+            }))
+            activeEdit.hunks = parsedHunks
+            activeEdit.additions = parsedHunks.reduce((sum: number, h: { newText: string }) => sum + (h.newText ? h.newText.split('\n').length : 0), 0)
+            activeEdit.deletions = parsedHunks.reduce((sum: number, h: { oldText: string }) => sum + (h.oldText ? h.oldText.split('\n').length : 0), 0)
+          } else if (typeof endInput.fileContent === 'string' && endInput.fileContent && activeEdit.additions === 0) {
+            activeEdit.additions = endInput.fileContent.split('\n').length
+            activeEdit.hunks = [{ oldText: '', newText: endInput.fileContent }]
+          }
           const lineMatch = typeof event.data.result === 'string' && event.data.result.match(/\+(\d+)\/-(\d+) lines/)
           if (lineMatch) {
             const add = parseInt(lineMatch[1], 10)

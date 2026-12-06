@@ -26,6 +26,52 @@ pub(super) const MAX_RETAINED_IMAGE_STEPS: usize = 2;
 pub(super) const ADAPTIVE_COMPACTION_TOKEN_CEILING: u32 = 140_000;
 pub(super) const ADAPTIVE_COMPACTION_MIN_STEPS: usize = 20;
 
+/// Records a tool executed inside an external CLI subprocess (`agy`, `claude`,
+/// `codex`, `gemini`) into the run's telemetry timeline and modified/created
+/// file sets so `RunTelemetrySummary` reflects accurate tool & file counts.
+fn record_external_cli_tool(
+    step: usize,
+    action: String,
+    input: &Value,
+    success: bool,
+    executed_tools: &mut Vec<ToolExecutionRecord>,
+    files_created: &mut std::collections::BTreeSet<String>,
+    files_modified: &mut std::collections::BTreeSet<String>,
+) {
+    let target = input
+        .get("path")
+        .or_else(|| input.get("command"))
+        .or_else(|| input.get("query"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    if success && !target.is_empty() {
+        match action.as_str() {
+            "write_file" => {
+                if !files_modified.contains(&target) {
+                    files_created.insert(target.clone());
+                }
+            }
+            "edit_file" | "apply_patch" => {
+                if !files_created.contains(&target) {
+                    files_modified.insert(target.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    executed_tools.push(ToolExecutionRecord {
+        step,
+        action,
+        target,
+        success,
+        retried: false,
+    });
+}
+
 /// Returns a boxed `dyn Future` trait object rather than being a plain
 /// `async fn` (whose return type would otherwise be an opaque, compiler-
 /// inferred type). This is required, not just a style choice: `execute_tool`
@@ -408,6 +454,21 @@ where
                             streamed_finish_summary.push_str(&delta);
                             on_chunk(delta);
                         }
+                        AgentStreamChunk::ExternalToolCompleted {
+                            action,
+                            input,
+                            success,
+                        } => {
+                            record_external_cli_tool(
+                                step,
+                                action,
+                                &input,
+                                success,
+                                &mut executed_tools,
+                                &mut files_created,
+                                &mut files_modified,
+                            );
+                        }
                     };
                     run_control::run(stream_chat_with_network_retry(
                         &active_config,
@@ -419,7 +480,7 @@ where
                             audio_data_uri: None,
                             video_data_uri: None,
                             document_attachment: None,
-                            workspace_path: None,
+                            workspace_path: Some(root.to_string_lossy().into_owned()),
                             agent_id: None,
                             plan_mode: false,
                             pinned_mcp_server: None,
@@ -454,6 +515,21 @@ where
                             streamed_finish_summary.push_str(&delta);
                             on_chunk(delta);
                         }
+                        AgentStreamChunk::ExternalToolCompleted {
+                            action,
+                            input,
+                            success,
+                        } => {
+                            record_external_cli_tool(
+                                step,
+                                action,
+                                &input,
+                                success,
+                                &mut executed_tools,
+                                &mut files_created,
+                                &mut files_modified,
+                            );
+                        }
                     };
                     run_control::run(stream_chat_with_network_retry(
                         &active_config,
@@ -465,7 +541,7 @@ where
                             audio_data_uri: pending_audio.take(),
                             video_data_uri: pending_video.take(),
                             document_attachment: None,
-                            workspace_path: None,
+                            workspace_path: Some(root.to_string_lossy().into_owned()),
                             agent_id: None,
                             plan_mode: false,
                             pinned_mcp_server: None,
@@ -1440,6 +1516,7 @@ where
                 final_streamed_summary.push_str(&delta);
                 on_chunk(delta);
             }
+            AgentStreamChunk::ExternalToolCompleted { .. } => {}
         };
 
         let synthesis_instruction = format!(
@@ -1466,7 +1543,7 @@ where
                 audio_data_uri: None,
                 video_data_uri: None,
                 document_attachment: None,
-                workspace_path: None,
+                workspace_path: Some(root.to_string_lossy().into_owned()),
                 agent_id: None,
                 plan_mode: false,
                 pinned_mcp_server: None,
@@ -1499,7 +1576,7 @@ where
                 audio_data_uri: None,
                 video_data_uri: None,
                 document_attachment: None,
-                workspace_path: None,
+                workspace_path: Some(root.to_string_lossy().into_owned()),
                 agent_id: None,
                 plan_mode: false,
                 pinned_mcp_server: None,

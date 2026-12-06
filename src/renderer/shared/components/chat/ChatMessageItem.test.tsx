@@ -181,3 +181,53 @@ Copyright (c) 2013-2020 GitHub Inc.
     expect(html).not.toContain('--- Extracted document text ---')
   })
 })
+
+describe('user-attached image thumbnails on Desktop and Web', () => {
+  const thumb = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA='
+
+  it('renders thumbnails and strips [Image #1] placeholder when attachedImages are present', () => {
+    const html = renderToStaticMarkup(
+      <ChatMessageItem
+        {...base}
+        onOpenArtifact={() => {}}
+        interaction={{ ...base.interaction, userText: 'ดูรูปนี้ให้หน่อย [Image #1]' }}
+        attachedImages={[{ id: 'img-1', name: 'screenshot.png', src: thumb }]}
+      />
+    )
+    expect(html).toContain('chat-attached-images')
+    expect(html).toContain(`src="${thumb}"`)
+    expect(html).toContain('aria-label="View attached image: screenshot.png"')
+    expect(html).toContain('Open in Tools')
+    expect(html).toContain('ดูรูปนี้ให้หน่อย')
+    expect(html).not.toContain('[Image #1]')
+  })
+
+  it('omits empty user bubble when message contains only image placeholders', () => {
+    const html = renderToStaticMarkup(
+      <ChatMessageItem
+        {...base}
+        interaction={{ ...base.interaction, userText: '[Image #1]' }}
+        attachedImages={[{ id: 'img-1', name: 'photo.png', src: thumb }]}
+      />
+    )
+    expect(html).toContain('chat-attached-images')
+    expect(html).not.toContain('[Image #1]')
+    // Only the AI reply bubble should exist, not an empty user message-bubble
+    expect(html.match(/class="message-bubble"/g) ?? []).toHaveLength(1)
+  })
+
+  it('falls back to [Image #1] text when attachedImages are unavailable (e.g. TUI history)', () => {
+    const html = renderToStaticMarkup(
+      <ChatMessageItem
+        {...base}
+        interaction={{ ...base.interaction, userText: 'ช่วยเช็ค [Image #1]' }}
+      />
+    )
+    expect(html).not.toContain('chat-attached-images')
+    expect(html).toContain('[Image #1]')
+  })
+
+  it('re-renders memoized message when attachedImages arrives asynchronously', () => {
+    expect(unchanged({ attachedImages: [{ id: 'img-1', name: 'a.png', src: thumb }] })).toBe(false)
+  })
+})

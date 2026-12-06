@@ -378,6 +378,9 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
     return (
       clean.startsWith('gemini-2.5') ||
       clean.startsWith('gemini-3') ||
+      clean.startsWith('gemini-4') ||
+      clean.includes('opus-5') ||
+      clean.includes('sonnet-5') ||
       clean.includes('thinking')
     )
   }

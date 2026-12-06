@@ -6,6 +6,11 @@ const NETWORK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(
 pub(super) enum AgentStreamChunk {
     DirectText(String),
     FinalSummary(String),
+    ExternalToolCompleted {
+        action: String,
+        input: Value,
+        success: bool,
+    },
 }
 
 pub(super) async fn stream_chat_with_network_retry(
@@ -57,6 +62,69 @@ pub(super) async fn stream_chat_with_network_retry(
                 input.as_ref(),
                 &mut |chunk| on_stream_chunk(AgentStreamChunk::FinalSummary(chunk)),
             ),
+            ChatStreamEvent::ExternalToolStart {
+                call_id,
+                action,
+                input,
+            } => {
+                progress(AgentProgress::ToolStart {
+                    call_id: Some(call_id),
+                    action,
+                    input,
+                    subagent: None,
+                });
+            }
+            ChatStreamEvent::ExternalToolEnd {
+                call_id,
+                action,
+                input,
+                result,
+                success,
+                elapsed_ms,
+            } => {
+                if success && action == "view_image" {
+                    if let Some(outcome) = persist_external_viewed_image(&call_id, &input, request)
+                    {
+                        if !outcome.artifacts.is_empty() {
+                            progress(AgentProgress::ToolArtifacts {
+                                call_id: call_id.clone(),
+                                artifacts: outcome.artifacts,
+                                warnings: outcome.warnings,
+                            });
+                        }
+                    }
+                }
+                let status = if success {
+                    crate::integrations::mcp_result::ToolStatus::Success
+                } else {
+                    crate::integrations::mcp_result::ToolStatus::Failed
+                };
+                progress(AgentProgress::ToolEnd {
+                    call_id: Some(call_id),
+                    elapsed_ms,
+                    status: Some(status),
+                    action: action.clone(),
+                    input: input.clone(),
+                    result,
+                    subagent: None,
+                });
+                on_stream_chunk(AgentStreamChunk::ExternalToolCompleted {
+                    action,
+                    input,
+                    success,
+                });
+            }
+            ChatStreamEvent::ExternalThought {
+                id,
+                thought,
+                elapsed_ms,
+            } if !fast_mode && !thought.is_empty() => {
+                progress(AgentProgress::ExtendedThinking {
+                    id: Some(id),
+                    thought,
+                    elapsed_ms,
+                });
+            }
             _ => {}
         })
         .await;
@@ -312,4 +380,64 @@ pub(super) fn json_string_field_prefix(input: &str, field: &str) -> Option<Strin
         return serde_json::from_str::<String>(&partial).ok();
     }
     None
+}
+
+/// Persists a raster image inspected by an external CLI tool (`view_image`) into
+/// Mint's artifact store so Desktop and Web UIs can render inline thumbnails and
+/// keep previews working even after temporary CLI image files are cleaned up.
+fn persist_external_viewed_image(
+    call_id: &str,
+    input: &Value,
+    request: &ChatRequest,
+) -> Option<crate::integrations::mcp_result::ToolOutcome> {
+    let raw_path = input.get("path").and_then(Value::as_str)?.trim();
+    if raw_path.is_empty() {
+        return None;
+    }
+
+    let path_buf = {
+        let candidate = Path::new(raw_path);
+        if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else if let Some(workspace) = request
+            .workspace_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            Path::new(workspace).join(candidate)
+        } else {
+            candidate.to_path_buf()
+        }
+    };
+
+    let meta = std::fs::metadata(&path_buf).ok()?;
+    if !meta.is_file()
+        || meta.len() == 0
+        || meta.len() > crate::media::tool_images::ORIGINAL_LIMIT as u64
+    {
+        return None;
+    }
+
+    let mime = match path_buf
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        _ => return None,
+    };
+
+    let bytes = std::fs::read(&path_buf).ok()?;
+    let name = path_buf
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image.png");
+    let chat = request.chat_id.as_deref().unwrap_or("cli");
+
+    crate::media::tool_images::save(&bytes, mime, name, chat, call_id, "view_image", None).ok()
 }

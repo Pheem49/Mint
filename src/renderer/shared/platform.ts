@@ -106,6 +106,17 @@ export interface MintPlatformApi {
   getRuntimeStatus(): Promise<RuntimeStatus>
   discoverEnvironment?: () => Promise<EnvironmentDiscovery>
   testBridgeConnection?: (channel: string) => Promise<{ ok: boolean; detail: string }>
+  getProviderAuthStatus?: () => Promise<ProviderAuthStatus[]>
+  getProviderUsage?: (forceRefresh?: boolean) => Promise<ProviderUsageReport>
+  getUsageAnalytics?: (days?: number, provider?: string) => Promise<UsageAnalyticsReport>
+  startProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
+  beginProviderOAuth?: (provider: string, openBrowser?: boolean) => Promise<OAuthSessionStart>
+  pollProviderOAuth?: (sessionId: string) => Promise<OAuthSessionPollResult>
+  completeProviderOAuthManual?: (sessionId: string, callbackInput: string) => Promise<ProviderAuthStatus>
+  refreshProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
+  importProviderCliAuth?: (provider: string) => Promise<ProviderAuthStatus>
+  disconnectProviderOAuth?: (provider: string) => Promise<ProviderDisconnectResult>
+  testProviderConnection?: (provider: string, authMethod?: string) => Promise<ProviderConnectionTestResult>
   detectSystemTools(): Promise<DetectedTools>
   sendChatMessage(
     message: string,
@@ -373,9 +384,237 @@ export const runtimePlatform = {
       ? platform.testBridgeConnection(channel)
       : Promise.resolve({ ok: false, detail: 'Not supported in this environment' })
   },
+  getProviderAuthStatus: (): Promise<ProviderAuthStatus[]> => {
+    const platform = requireRendererPlatform()
+    return platform.getProviderAuthStatus
+      ? platform.getProviderAuthStatus()
+      : Promise.resolve([])
+  },
+  getProviderUsage: (forceRefresh = false): Promise<ProviderUsageReport> => {
+    const platform = requireRendererPlatform()
+    return platform.getProviderUsage
+      ? platform.getProviderUsage(forceRefresh)
+      : Promise.resolve({ providers: [], fetchedAt: 0 })
+  },
+  getUsageAnalytics: (days = 30, provider?: string): Promise<UsageAnalyticsReport> => {
+    const platform = requireRendererPlatform()
+    return platform.getUsageAnalytics
+      ? platform.getUsageAnalytics(days, provider)
+      : Promise.resolve({
+          days,
+          totalCostUsd: 0,
+          totalSessions: 0,
+          totalTurns: 0,
+          totals: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            thinkingTokens: 0,
+            totalTokens: 0,
+            uncachedTokens: 0,
+          },
+          byProvider: [],
+          byModel: [],
+          daily: [],
+          firstRecordedAt: null,
+          generatedAt: 0,
+        })
+  },
+  startProviderOAuth: (provider: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.startProviderOAuth) {
+      return Promise.reject(new Error('Provider OAuth is not supported in this environment'))
+    }
+    return platform.startProviderOAuth(provider)
+  },
+  beginProviderOAuth: (provider: string, openBrowser?: boolean): Promise<OAuthSessionStart> => {
+    const platform = requireRendererPlatform()
+    if (!platform.beginProviderOAuth) {
+      return Promise.reject(new Error('Split OAuth session is not supported in this environment'))
+    }
+    return platform.beginProviderOAuth(provider, openBrowser)
+  },
+  pollProviderOAuth: (sessionId: string): Promise<OAuthSessionPollResult> => {
+    const platform = requireRendererPlatform()
+    if (!platform.pollProviderOAuth) {
+      return Promise.resolve({ state: 'not_found' })
+    }
+    return platform.pollProviderOAuth(sessionId)
+  },
+  completeProviderOAuthManual: (sessionId: string, callbackInput: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.completeProviderOAuthManual) {
+      return Promise.reject(new Error('Manual OAuth completion is not supported in this environment'))
+    }
+    return platform.completeProviderOAuthManual(sessionId, callbackInput)
+  },
+  refreshProviderOAuth: (provider: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.refreshProviderOAuth) {
+      return Promise.reject(new Error('Token refresh is not supported in this environment'))
+    }
+    return platform.refreshProviderOAuth(provider)
+  },
+  importProviderCliAuth: (provider: string): Promise<ProviderAuthStatus> => {
+    const platform = requireRendererPlatform()
+    if (!platform.importProviderCliAuth) {
+      return Promise.reject(new Error('CLI credential import is not supported in this environment'))
+    }
+    return platform.importProviderCliAuth(provider)
+  },
+  disconnectProviderOAuth: (provider: string): Promise<ProviderDisconnectResult> => {
+    const platform = requireRendererPlatform()
+    return platform.disconnectProviderOAuth
+      ? platform.disconnectProviderOAuth(provider)
+      : Promise.resolve({ removedLocal: false, revokedRemotely: false, detail: 'Not supported' })
+  },
+  testProviderConnection: (provider: string, authMethod?: string): Promise<ProviderConnectionTestResult> => {
+    const platform = requireRendererPlatform()
+    return platform.testProviderConnection
+      ? platform.testProviderConnection(provider, authMethod)
+      : Promise.resolve({ ok: false, provider, authMethod: authMethod || 'api_key', detail: 'Not supported' })
+  },
   selectWorkspaceDirectory: operation('selectWorkspaceDirectory'), selectLinkedFolderPath: operation('selectLinkedFolderPath'),
   isTauriRuntime: operation('isTauriRuntime'), readWorkspaceFile: operation('readWorkspaceFile'), readWorkspaceImage: operation('readWorkspaceImage'), readWorkspaceMedia: operation('readWorkspaceMedia'),
   openExternal: operation('openExternal'),
+}
+
+export interface DetectedCliInfo {
+  binary: string
+  installed: boolean
+  path?: string | null
+  version?: string | null
+}
+
+export interface OAuthSessionStart {
+  sessionId: string
+  provider: string
+  authorizeUrl: string
+  redirectUri: string
+  expiresAt: number
+  loopbackActive: boolean
+}
+
+export type OAuthSessionPollResult =
+  | { state: 'pending'; expiresAt?: number }
+  | { state: 'completed'; status?: ProviderAuthStatus | null }
+  | { state: 'failed'; error: string }
+  | { state: 'not_found' }
+
+export interface ProviderDisconnectResult {
+  removedLocal: boolean
+  revokedRemotely: boolean
+  detail: string
+}
+
+export interface ProviderAuthStatus {
+  provider: string
+  authMethod: string
+  supportedMethods: string[]
+  oauthConnected: boolean
+  accountLabel?: string | null
+  source?: string | null
+  expiresAt?: number | null
+  cliCredentialsDetected: boolean
+  cli: DetectedCliInfo
+  ready: boolean
+  summary: string
+}
+
+export interface ProviderConnectionTestResult {
+  ok: boolean
+  provider: string
+  authMethod: string
+  detail: string
+}
+
+export interface UsageBucket {
+  id: string
+  name: string
+  window: string
+  remainingFraction: number
+  resetTime?: string | null
+  resetInLabel?: string | null
+  detail?: string | null
+}
+
+export interface UsageGroup {
+  name: string
+  description?: string | null
+  buckets: UsageBucket[]
+}
+
+export interface ProviderQuotaCard {
+  provider: string
+  label: string
+  authMethod: string
+  source: string
+  groups: UsageGroup[]
+  error?: string | null
+}
+
+export interface ProviderUsageReport {
+  providers: ProviderQuotaCard[]
+  fetchedAt: number
+}
+
+export interface UsageTotals {
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  thinkingTokens: number
+  totalTokens: number
+  uncachedTokens: number
+}
+
+export interface ProviderUsageBreakdown {
+  provider: string
+  label: string
+  costUsd: number
+  costSharePct: number
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  turns: number
+}
+
+export interface DailyProviderSlice {
+  costUsd: number
+  totalTokens: number
+  turns: number
+}
+
+export interface DailyUsageBucket {
+  dateKey: string
+  totalCostUsd: number
+  totalTokens: number
+  byProvider: Record<string, DailyProviderSlice>
+}
+
+export interface ModelUsageBreakdown {
+  provider: string
+  model: string
+  costUsd: number
+  costSharePct: number
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  thinkingTokens: number
+  turns: number
+}
+
+export interface UsageAnalyticsReport {
+  days: number
+  totalCostUsd: number
+  totalSessions: number
+  totalTurns: number
+  totals: UsageTotals
+  byProvider: ProviderUsageBreakdown[]
+  byModel?: ModelUsageBreakdown[]
+  daily: DailyUsageBucket[]
+  firstRecordedAt?: number | null
+  generatedAt?: number
 }
 
 /** Install the Desktop or Web adapter before rendering the application. */

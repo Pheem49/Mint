@@ -519,6 +519,8 @@ pub(super) fn parse_ollama_reply(
                 stop_reason: None,
                 input_tokens: response["prompt_eval_count"].as_u64().map(|n| n as u32),
                 output_tokens: response["eval_count"].as_u64().map(|n| n as u32),
+                cached_tokens: None,
+                thinking_tokens: None,
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -532,6 +534,8 @@ pub(super) fn parse_ollama_reply(
         stop_reason: None,
         input_tokens: response["prompt_eval_count"].as_u64().map(|n| n as u32),
         output_tokens: response["eval_count"].as_u64().map(|n| n as u32),
+        cached_tokens: None,
+        thinking_tokens: None,
     })
 }
 

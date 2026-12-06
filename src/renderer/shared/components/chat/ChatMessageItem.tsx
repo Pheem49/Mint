@@ -1,4 +1,5 @@
-import type { ArtifactFile } from '../../utils/artifacts'
+import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
+import { resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
 import React, { useMemo, useState, useRef, useCallback, useEffect } from 'react'
 import { FormattedMessage, renderCopyIcon, renderSpeakerIcon } from '../../utils/markdown'
 import { fallbackNotice } from '../../utils/providers'
@@ -15,6 +16,7 @@ import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { ToolResultCards } from '../cards/ToolResultCards'
 import { ArtifactCards } from './ArtifactCards'
 import { AttachedDocumentCard } from './AttachedDocumentCard'
+import { AttachedImageStrip, stripImagePlaceholders, type AttachedImageItem } from './AttachedImageStrip'
 import { parseAttachedDocument } from '../../utils/attachedDocument'
 import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 
@@ -41,6 +43,7 @@ export interface ChatMessageItemProps {
   onRewindError?: (message: string) => void
   activeSubagentName?: string | null
   onInspectSubagent?: (turnId: string, subagentName: string, mode?: 'timeline' | 'dag') => void
+  attachedImages?: AttachedImageItem[]
 }
 
 const ChatMessageItem = React.memo(
@@ -64,6 +67,7 @@ const ChatMessageItem = React.memo(
       onRewindError,
       activeSubagentName,
       onInspectSubagent,
+      attachedImages,
     } = props
 
     const [isEditing, setIsEditing] = useState(false)
@@ -114,16 +118,33 @@ const ChatMessageItem = React.memo(
 
     const isSystemEvent = interaction.provider === 'system' && interaction.model === 'provider_change'
 
+    const hasAttachedImages = Boolean(attachedImages && attachedImages.length > 0)
+
+    const handleOpenFile = useMemo(() => {
+      if (!onOpenArtifact) return undefined
+      const ws = interaction.workspace || undefined
+      return (filePath: string) => {
+        const resolved = resolveWorkspaceRelativePath(filePath, ws)
+        onOpenArtifact({
+          path: resolved,
+          workspacePath: ws,
+          type: detectArtifactType(resolved),
+        })
+      }
+    }, [onOpenArtifact, interaction.workspace])
+
     const memoizedUserContent = useMemo(() => {
       if (!interaction.userText) return null
       const { userText, attachedDocument } = parsedUserPrompt
+      const displayText = hasAttachedImages ? stripImagePlaceholders(userText) : userText
+      if (!displayText && !attachedDocument) return null
       return (
         <>
-          {userText && <FormattedMessage text={userText} />}
+          {displayText && <FormattedMessage text={displayText} onOpenFile={handleOpenFile} />}
           {attachedDocument && <AttachedDocumentCard document={attachedDocument} />}
         </>
       )
-    }, [interaction.userText, parsedUserPrompt])
+    }, [interaction.userText, parsedUserPrompt, hasAttachedImages, handleOpenFile])
 
     const progress = agentActivitySnapshots[String(interaction.id)] ?? interaction.agentActivity ?? EMPTY_AGENT_PROGRESS
     const hasDrawerActivity = useMemo(() => hasAgentDrawerActivity(progress), [progress])
@@ -138,8 +159,8 @@ const ChatMessageItem = React.memo(
     const webSources = useMemo(() => parseWebSearchSources(progress), [progress])
     const memoizedAiContent = useMemo(() => {
       if (!interaction.aiText) return null
-      return <FormattedMessage text={interaction.aiText} sources={webSources} />
-    }, [interaction.aiText, webSources])
+      return <FormattedMessage text={interaction.aiText} sources={webSources} onOpenFile={handleOpenFile} />
+    }, [interaction.aiText, webSources, handleOpenFile])
 
     if (isSystemEvent) {
       const rawText = interaction.userText || ''
@@ -212,7 +233,8 @@ const ChatMessageItem = React.memo(
                 </div>
               ) : (
                 <>
-                  <div className="message-bubble">{memoizedUserContent}</div>
+                  {hasAttachedImages && <AttachedImageStrip images={attachedImages!} onOpenArtifact={onOpenArtifact} />}
+                  {memoizedUserContent && <div className="message-bubble">{memoizedUserContent}</div>}
                   <div className="message-time" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span>{parseUtcDate(interaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     <button
@@ -316,7 +338,7 @@ const ChatMessageItem = React.memo(
               {interaction.status === 'failed' && <span>This turn failed. Send the prompt again to retry.</span>}
               {interaction.status === 'interrupted' && <span>This turn was interrupted. Send the prompt again to retry.</span>}
               <McpToolResults progress={progress} running={interaction.status === 'running'} interrupted={interaction.status === 'interrupted'} chatId={props.chatId || interaction.chatId} mode="artifacts-only" />
-              <ViewedImages progress={progress} chatId={props.chatId || interaction.chatId} onOpenArtifact={onOpenArtifact} />
+              <ViewedImages progress={progress} chatId={props.chatId || interaction.chatId} workspacePath={interaction.workspace || undefined} onOpenArtifact={onOpenArtifact} />
               <ToolResultCards progress={progress} aiText={interaction.aiText} />
               <ArtifactCards progress={progress} aiText={interaction.aiText} workspacePath={interaction.workspace || undefined} onOpenArtifact={onOpenArtifact} />
               {memoizedAiContent}
@@ -365,7 +387,8 @@ const ChatMessageItem = React.memo(
       prevProps.onOpenArtifact !== nextProps.onOpenArtifact ||
       prevProps.onOpenReview !== nextProps.onOpenReview ||
       prevProps.onRewindRequest !== nextProps.onRewindRequest ||
-      prevProps.onRewindError !== nextProps.onRewindError
+      prevProps.onRewindError !== nextProps.onRewindError ||
+      prevProps.attachedImages !== nextProps.attachedImages
     ) {
       return false
     }

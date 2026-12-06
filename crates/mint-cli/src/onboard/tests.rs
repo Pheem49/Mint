@@ -72,4 +72,34 @@ mod tests {
             panic!("anthropic_model must be FieldType::Choice");
         }
     }
+
+    #[test]
+    fn test_auth_method_cycling_and_persistence() {
+        let config = MintConfig::default();
+        let mut wizard = OnboardWizard::new(config);
+
+        assert_eq!(wizard.auth_method_for("gemini"), "api_key");
+        wizard.cycle_auth_method("gemini", 1);
+        assert_eq!(wizard.auth_method_for("gemini"), "oauth");
+        wizard.cycle_auth_method("gemini", 1);
+        assert_eq!(wizard.auth_method_for("gemini"), "cli");
+        wizard.cycle_auth_method("gemini", -1);
+        assert_eq!(wizard.auth_method_for("gemini"), "oauth");
+
+        wizard.cycle_auth_method("openai", 1);
+        assert_eq!(wizard.auth_method_for("openai"), "oauth");
+
+        wizard.cycle_auth_method("anthropic", 1);
+        assert_eq!(wizard.auth_method_for("anthropic"), "cli");
+        wizard.cycle_auth_method("anthropic", 1);
+        assert_eq!(wizard.auth_method_for("anthropic"), "api_key");
+        wizard.cycle_auth_method("anthropic", 1);
+        assert_eq!(wizard.auth_method_for("anthropic"), "cli");
+
+        wizard.apply_all_to_config();
+        let out = wizard.take_config();
+        assert_eq!(out.gemini_auth_method, "oauth");
+        assert_eq!(out.openai_auth_method, "oauth");
+        assert_eq!(out.anthropic_auth_method, "cli");
+    }
 }

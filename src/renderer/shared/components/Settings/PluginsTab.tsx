@@ -38,6 +38,8 @@ interface PluginsTabProps {
   handleAddMcpServer?: (allowAll?: boolean) => void
   handleRemoveMcpServer?: (name: string) => void
   handleConnectPlugin: (plugin: string) => void
+  onNotify?: (text: string, tone?: 'info' | 'error' | 'success') => void
+  onConfirm?: (options: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>
 }
 
 export default function PluginsTab({
@@ -56,7 +58,9 @@ export default function PluginsTab({
   setMcpIcon: controlledSetMcpIcon,
   handleAddMcpServer: controlledHandleAdd,
   handleRemoveMcpServer: controlledHandleRemove,
-  handleConnectPlugin
+  handleConnectPlugin,
+  onNotify,
+  onConfirm,
 }: PluginsTabProps) {
   const [internalName, setInternalName] = useState('')
   const [internalCmd, setInternalCmd] = useState('')
@@ -81,7 +85,7 @@ export default function PluginsTab({
       return
     }
     if (!mcpName.trim() || !mcpCmd.trim()) {
-      alert('Please provide at least a server name and command.')
+      onNotify?.('Please provide at least a server name and command.', 'error')
       return
     }
     let parsedEnv = {}
@@ -89,7 +93,7 @@ export default function PluginsTab({
       try {
         parsedEnv = JSON.parse(mcpEnv)
       } catch {
-        alert('Invalid JSON in Environment variable field.')
+        onNotify?.('Invalid JSON in Environment variable field.', 'error')
         return
       }
     }
@@ -180,23 +184,23 @@ export default function PluginsTab({
   const handleConnectOAuth = async (provider: string, pluginKey?: string) => {
     if (provider === 'spotify' && !(config as any).spotifyClientId?.trim()) {
       setExpandedPlugin(pluginKey || 'spotify')
-      alert('Please click "Configure" below and enter your Spotify Client ID before signing in (Get it from developer.spotify.com/dashboard)')
+      onNotify?.('Please click "Configure" below and enter your Spotify Client ID before signing in (Get it from developer.spotify.com/dashboard).', 'info')
       return
     }
     if (provider === 'github' && !(config as any).githubClientId?.trim() && !(config as any).githubToken?.trim()) {
       setExpandedPlugin(pluginKey || 'github')
-      alert('Please click "Configure" below and enter your GitHub Client ID (or Personal Access Token) before signing in.')
+      onNotify?.('Please click "Configure" below and enter your GitHub Client ID (or Personal Access Token) before signing in.', 'info')
       return
     }
     if (provider === 'vercel' && !(config as any).vercelClientId?.trim() && !(config as any).vercelToken?.trim()) {
       setExpandedPlugin(pluginKey || 'vercel')
-      alert('Please click "Configure" below and enter your Vercel Client ID (or Access Token) before signing in.')
+      onNotify?.('Please click "Configure" below and enter your Vercel Client ID (or Access Token) before signing in.', 'info')
       return
     }
     if ((provider === 'google' || provider === 'gmail' || provider === 'google_calendar') && 
         !(config as any).gmailClientId?.trim() && !(config as any).googleCalendarClientId?.trim()) {
       setExpandedPlugin(pluginKey || 'gmail')
-      alert('Please click "Configure" below and enter your Google Client ID before signing in.')
+      onNotify?.('Please click "Configure" below and enter your Google Client ID before signing in.', 'info')
       return
     }
 
@@ -257,18 +261,26 @@ export default function PluginsTab({
       fetchSkills()
     } catch (err) {
       console.error('Failed to add learned skill:', err)
-      alert('Error saving skill')
+      onNotify?.('Error saving skill.', 'error')
     }
   }
 
   const handleDeleteSkill = async (name: string) => {
-    if (!confirm(`Are you sure you want to forget skill "${name}"?`)) return
+    const confirmed = onConfirm
+      ? await onConfirm({
+          title: 'Forget learned skill',
+          message: `Are you sure you want to forget skill "${name}"?`,
+          confirmLabel: 'Forget Skill',
+          danger: true,
+        })
+      : true
+    if (!confirmed) return
     try {
       await deleteLearnedSkill(name)
       fetchSkills()
     } catch (err) {
       console.error('Failed to delete skill:', err)
-      alert('Error deleting skill')
+      onNotify?.('Error deleting skill.', 'error')
     }
   }
 

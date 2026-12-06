@@ -74,6 +74,8 @@ pub use system::bg_shell;
 pub use system::calculation;
 pub use system::config;
 pub use system::docker_sandbox;
+pub use system::provider_auth;
+pub use system::provider_usage;
 pub use system::release_notes;
 pub use system::shell;
 pub use system::stock;

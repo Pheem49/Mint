@@ -557,6 +557,9 @@ impl ChatViewState {
             self.tools.len() - 1
         });
         if let Some((result, status, elapsed_ms)) = end {
+            if input.as_object().is_some_and(|o| !o.is_empty()) {
+                self.tools[index].input = input.clone();
+            }
             self.tools[index].finish(result, status.clone());
             if let Some(elapsed_ms) = elapsed_ms {
                 self.tools[index].elapsed = Some(std::time::Duration::from_millis(*elapsed_ms));
@@ -896,10 +899,15 @@ impl ChatViewState {
                     });
             }
             KeyCode::Backspace if self.cursor > 0 => {
-                self.replace_composer(self.cursor - 1..self.cursor, "");
+                let range =
+                    super::super::image_placeholder_range_at(&self.composer, self.cursor - 1)
+                        .unwrap_or(self.cursor - 1..self.cursor);
+                self.replace_composer(range, "");
             }
             KeyCode::Delete if self.cursor < self.composer.len() => {
-                self.replace_composer(self.cursor..self.cursor + 1, "");
+                let range = super::super::image_placeholder_range_at(&self.composer, self.cursor)
+                    .unwrap_or(self.cursor..self.cursor + 1);
+                self.replace_composer(range, "");
             }
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
                 self.replace_composer(self.cursor..self.cursor, "\n");

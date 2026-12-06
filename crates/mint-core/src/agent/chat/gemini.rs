@@ -1,23 +1,63 @@
 use reqwest::Client;
 use serde_json::{Value, json};
 
+use super::cli_bridge::stream_cli_reply;
 use super::streaming::{StreamFormat, collect_stream_reply};
 use super::{
     ProviderReply, effective_system_instruction, effective_temperature, effective_thinking,
     extract_think_tag, provider_key, required_key, split_data_uri, wants_agent_json,
+};
+use crate::provider_auth::{
+    ProviderAuthError, ProviderAuthMethod, auth_method_for_provider, send_with_oauth_retry,
 };
 use crate::{
     ChatError, ChatMessage, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig,
     ToolCall,
 };
 
+async fn send_gemini_post(
+    client: &Client,
+    config: &MintConfig,
+    url: &str,
+    payload: &Value,
+) -> Result<reqwest::Response, ChatError> {
+    match auth_method_for_provider(config, "gemini") {
+        ProviderAuthMethod::OAuth => {
+            let (resp, _) = send_with_oauth_retry(client, "gemini", |record| {
+                client
+                    .post(url)
+                    .bearer_auth(&record.access_token)
+                    .json(payload)
+            })
+            .await
+            .map_err(|e| match e {
+                ProviderAuthError::Http(err) => ChatError::Request(err),
+                other => ChatError::Api(other.to_string()),
+            })?;
+            Ok(resp)
+        }
+        _ => {
+            let api_key = provider_key(&config.api_key, "GEMINI_API_KEY");
+            required_key("gemini", &api_key)?;
+            Ok(client
+                .post(url)
+                .header("x-goog-api-key", api_key)
+                .json(payload)
+                .send()
+                .await?)
+        }
+    }
+}
+
 pub(super) async fn call_gemini(
     client: &Client,
     config: &MintConfig,
     request: &ChatRequest,
 ) -> Result<ProviderReply, ChatError> {
-    let api_key = provider_key(&config.api_key, "GEMINI_API_KEY");
-    required_key("gemini", &api_key)?;
+    if auth_method_for_provider(config, "gemini") == ProviderAuthMethod::Cli {
+        let mut noop = |_event: ChatStreamEvent| {};
+        return stream_cli_reply("gemini", config, request, &mut noop).await;
+    }
     let model = config.gemini_model.clone();
     let url =
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
@@ -35,23 +75,14 @@ pub(super) async fn call_gemini(
         gemini_chat_payload(config, request)?
     };
 
-    let raw_resp = client
-        .post(&url)
-        .header("x-goog-api-key", &api_key)
-        .json(&payload)
-        .send()
-        .await?;
+    let raw_resp = send_gemini_post(client, config, &url, &payload).await?;
     let response: Value = if raw_resp.status() == reqwest::StatusCode::BAD_REQUEST
         && payload["generationConfig"].get("thinkingConfig").is_some()
     {
         if let Some(gen_obj) = payload["generationConfig"].as_object_mut() {
             gen_obj.remove("thinkingConfig");
         }
-        client
-            .post(&url)
-            .header("x-goog-api-key", &api_key)
-            .json(&payload)
-            .send()
+        send_gemini_post(client, config, &url, &payload)
             .await?
             .error_for_status()?
             .json()
@@ -71,8 +102,9 @@ pub(super) async fn stream_gemini_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
-    let api_key = provider_key(&config.api_key, "GEMINI_API_KEY");
-    required_key("gemini", &api_key)?;
+    if auth_method_for_provider(config, "gemini") == ProviderAuthMethod::Cli {
+        return stream_cli_reply("gemini", config, request, on_event).await;
+    }
     let model = config.gemini_model.clone();
     let mut payload = if request.messages.is_some() {
         let mut p = gemini_native_payload(request)?;
@@ -89,23 +121,14 @@ where
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     );
-    let raw_resp = client
-        .post(&url)
-        .header("x-goog-api-key", &api_key)
-        .json(&payload)
-        .send()
-        .await?;
+    let raw_resp = send_gemini_post(client, config, &url, &payload).await?;
     let response = if raw_resp.status() == reqwest::StatusCode::BAD_REQUEST
         && payload["generationConfig"].get("thinkingConfig").is_some()
     {
         if let Some(gen_obj) = payload["generationConfig"].as_object_mut() {
             gen_obj.remove("thinkingConfig");
         }
-        client
-            .post(&url)
-            .header("x-goog-api-key", &api_key)
-            .json(&payload)
-            .send()
+        send_gemini_post(client, config, &url, &payload)
             .await?
             .error_for_status()?
     } else {
@@ -508,6 +531,12 @@ pub(super) fn parse_gemini_reply(
                 output_tokens: response["usageMetadata"]["candidatesTokenCount"]
                     .as_u64()
                     .map(|n| n as u32),
+                cached_tokens: response["usageMetadata"]["cachedContentTokenCount"]
+                    .as_u64()
+                    .map(|n| n as u32),
+                thinking_tokens: response["usageMetadata"]["thoughtsTokenCount"]
+                    .as_u64()
+                    .map(|n| n as u32),
             });
         }
         return Err(ChatError::MissingResponseText);
@@ -525,6 +554,12 @@ pub(super) fn parse_gemini_reply(
             .as_u64()
             .map(|n| n as u32),
         output_tokens: response["usageMetadata"]["candidatesTokenCount"]
+            .as_u64()
+            .map(|n| n as u32),
+        cached_tokens: response["usageMetadata"]["cachedContentTokenCount"]
+            .as_u64()
+            .map(|n| n as u32),
+        thinking_tokens: response["usageMetadata"]["thoughtsTokenCount"]
             .as_u64()
             .map(|n| n as u32),
     })

@@ -1107,6 +1107,12 @@ function deriveActivitiesFrom(progress: AgentProgress[], scopeSubagent: string |
         if (typeof elapsed === 'number') {
           activities[index].elapsedMs = elapsed
         }
+        if (
+          finished.diffStats &&
+          (finished.diffStats.additions > 0 || finished.diffStats.deletions > 0)
+        ) {
+          activities[index].diffStats = finished.diffStats
+        }
         const lineMatch = typeof event.data.result === 'string' && event.data.result.match(/\+(\d+)\/-(\d+) lines/)
         if (lineMatch) {
           const add = parseInt(lineMatch[1], 10)

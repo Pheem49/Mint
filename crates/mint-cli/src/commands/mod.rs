@@ -35,6 +35,23 @@ pub enum Command {
     },
     /// List AI providers that are configured locally.
     Providers,
+    /// Manage OAuth subscription login and CLI bridge authentication for AI providers.
+    Auth {
+        #[command(subcommand)]
+        command: Option<AuthCommand>,
+    },
+    /// View remaining subscription quota and reset timers for OAuth / CLI providers.
+    Usage {
+        /// Bypass the 60-second cache and fetch live quota usage.
+        #[arg(long)]
+        refresh: bool,
+        /// Show historical token & estimated API cost analytics instead of live quota.
+        #[arg(long)]
+        stats: bool,
+        /// Window in days for `--stats` (7, 30, 90, or 0 for all time).
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+    },
     /// Send one message through the configured Rust AI provider.
     Chat {
         message: String,
@@ -128,6 +145,9 @@ pub enum Command {
         /// Open the default browser once the web UI and API are ready.
         #[arg(long, default_value_t = false, conflicts_with = "tailscale")]
         open: bool,
+        /// Target URL to open when `--open` is enabled (defaults to http://localhost:9000).
+        #[arg(long)]
+        url: Option<String>,
         /// Force development mode with Hot Module Replacement (HMR)
         #[arg(long, default_value_t = false, conflicts_with = "tailscale")]
         dev: bool,
@@ -284,6 +304,12 @@ pub async fn dispatch(cmd: Command, config: &mut MintConfig, cli: &crate::Cli) -
         Command::Status => config::handle_status(config),
         Command::Config { command } => config::handle_config(command),
         Command::Providers => config::handle_providers(),
+        Command::Auth { command } => config::handle_auth(command).await,
+        Command::Usage {
+            refresh,
+            stats,
+            days,
+        } => config::handle_usage(refresh, stats, days).await,
         Command::Update {
             check,
             dry_run,
@@ -363,7 +389,8 @@ pub async fn dispatch(cmd: Command, config: &mut MintConfig, cli: &crate::Cli) -
             dev,
             tailscale,
             open,
-        } => agent::handle_web(dev, tailscale, open).await,
+            url,
+        } => agent::handle_web(dev, tailscale, open, url).await,
         Command::Api { port } => agent::handle_api(port).await,
         Command::Gateway { command } => agent::handle_gateway(command).await,
         Command::Chat {

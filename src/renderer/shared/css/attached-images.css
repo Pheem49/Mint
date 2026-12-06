@@ -1,0 +1,51 @@
+/* ── User Message Attached Image Thumbnails ── */
+.chat-attached-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 6px;
+  max-width: 100%;
+}
+
+.chat-attached-image-btn {
+  position: relative;
+  display: block;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-lg, 14px);
+  overflow: hidden;
+  background: var(--bg-surface-soft, rgba(255, 255, 255, 0.04));
+  cursor: zoom-in;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.18s ease,
+              box-shadow 0.18s ease;
+}
+
+.chat-attached-image-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent, #10b981);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.chat-attached-image-btn:focus-visible {
+  outline: 2px solid var(--accent, #10b981);
+  outline-offset: 2px;
+}
+
+.chat-attached-image-btn img {
+  display: block;
+  max-width: 220px;
+  max-height: 156px;
+  min-width: 64px;
+  min-height: 64px;
+  object-fit: cover;
+}
+
+.chat-attached-image-btn.is-single img {
+  max-width: 280px;
+  max-height: 200px;
+  object-fit: contain;
+}

@@ -29,12 +29,16 @@ use unicode_width::UnicodeWidthStr;
 
 use super::composer::normalize_prompt_newlines;
 
+mod auth_popup;
 mod dialog;
+mod memory_popup;
+mod models_popup;
 mod render;
 mod selection;
 mod state;
 mod thought;
 mod transcript;
+mod usage_popup;
 mod watermark;
 
 #[cfg(test)]
@@ -43,10 +47,14 @@ mod tests;
 #[cfg(test)]
 pub(crate) use self::state::SwarmAgentUiState;
 pub(crate) use self::{
+    auth_popup::AuthPopupState,
     dialog::{DialogAnswer, DialogState},
+    memory_popup::{MemoryPopupState, MemoryPopupTab},
+    models_popup::ModelsPopupState,
     state::{ChatViewState, SwarmUiStatus, TuiHandle},
     thought::ThoughtModalState,
     transcript::{TranscriptEntry, TranscriptRole},
+    usage_popup::{UsagePopupState, UsagePopupTab},
 };
 use self::{
     dialog::{resume_picker_lines, theme_picker_lines},
@@ -516,7 +524,7 @@ impl ChatTui {
         let mut state = shared_state
             .lock()
             .map_err(|_| anyhow::anyhow!("TUI state lock poisoned"))?;
-        let mut pasted_image: Option<String> = None;
+        let mut pasted_images = super::PastedImages::default();
         let mut last_ctrl_d: Option<std::time::Instant> = None;
         let mut last_sync = std::time::Instant::now();
         state.mods = mint_core::mods::list(
@@ -851,9 +859,20 @@ impl ChatTui {
                         }
                         continue;
                     }
+                    if key.code == KeyCode::F(3)
+                        || (key.code == KeyCode::Char('m')
+                            && key.modifiers.contains(KeyModifiers::ALT))
+                    {
+                        return Ok(Some(InteractiveInput {
+                            text: "/models".to_string(),
+                            pasted_image: None,
+                            switch_mode: false,
+                        }));
+                    }
                     if key.code == KeyCode::F(6) {
                         let _ = super::stop_cli_voice_recording();
                         let text = state.composer_text();
+                        let pasted_image = pasted_images.collect_for_text(&text);
                         return Ok(Some(InteractiveInput {
                             text,
                             pasted_image,
@@ -928,16 +947,10 @@ impl ChatTui {
                         }
                         KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                             if let Ok(Some(uri)) = crate::image::read_clipboard_image() {
-                                if let Some(current) = pasted_image.as_mut() {
-                                    current.push(' ');
-                                    current.push_str(&uri);
-                                } else {
-                                    pasted_image = Some(uri);
-                                }
                                 let mut image_draft = state.composer.clone();
                                 let cursor = state.cursor;
                                 let mut end = cursor;
-                                super::insert_image_placeholder(&mut image_draft, &mut end);
+                                pasted_images.insert(&mut image_draft, &mut end, uri);
                                 state.replace_composer(
                                     cursor..cursor,
                                     &image_draft[cursor..end].iter().collect::<String>(),
@@ -1021,6 +1034,7 @@ impl ChatTui {
                                     let workspace = state.current_dir.clone();
                                     state.reload_transcript_with(&memory, &chat_id, &workspace);
                                 }
+                                let pasted_image = pasted_images.collect_for_text(&text);
                                 return Ok(Some(InteractiveInput {
                                     text,
                                     pasted_image,
@@ -1030,6 +1044,7 @@ impl ChatTui {
 
                             state.clear_notice();
                             if !text.trim().is_empty() {
+                                let pasted_image = pasted_images.collect_for_text(&text);
                                 return Ok(Some(InteractiveInput {
                                     text,
                                     pasted_image,
@@ -1055,9 +1070,11 @@ impl ChatTui {
                             }
                             if !state.composer.is_empty() {
                                 state.take_prompt();
+                                pasted_images.clear();
                                 state.slash_selected = 0;
                                 state.clear_notice();
                             } else {
+                                pasted_images.clear();
                                 state.set_notice("Press Ctrl+D twice to exit");
                             }
                         }
@@ -1158,6 +1175,17 @@ impl ChatTui {
     ) -> Result<DialogAnswer> {
         loop {
             if let Ok(mut state) = handle.state.lock() {
+                if let Some(dialog) = state.dialog.as_mut() {
+                    if let Some(usage) = dialog.usage_popup.as_mut() {
+                        usage.poll_refresh();
+                    }
+                    if let Some(auth) = dialog.auth_popup.as_mut() {
+                        auth.poll_action();
+                    }
+                    if let Some(models) = dialog.models_popup.as_mut() {
+                        models.poll_fetch();
+                    }
+                }
                 self.scroll_mouse_selection(&mut state);
                 self.draw_state(&state)?;
             }
@@ -1189,6 +1217,97 @@ impl ChatTui {
             state.dialog = Some(DialogState::new_theme_picker(current, reply));
         }
         self.wait_for_choice(handle, response)
+    }
+
+    pub fn show_usage_popup(
+        &mut self,
+        handle: &TuiHandle,
+        config: mint_core::MintConfig,
+        tab: UsagePopupTab,
+        days: u32,
+        force_refresh: bool,
+    ) -> Result<()> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_usage_popup(
+                config,
+                tab,
+                days,
+                force_refresh,
+                reply,
+            ));
+        }
+        let _ = self.wait_for_dialog_answer(handle, response)?;
+        Ok(())
+    }
+
+    pub fn show_auth_popup(
+        &mut self,
+        handle: &TuiHandle,
+        config: &mut mint_core::MintConfig,
+    ) -> Result<()> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_auth_popup(config.clone(), reply));
+        }
+        let _ = self.wait_for_dialog_answer(handle, response)?;
+        if let Ok(reloaded) = mint_core::load_config() {
+            *config = reloaded;
+        }
+        Ok(())
+    }
+
+    pub fn show_models_popup(
+        &mut self,
+        handle: &TuiHandle,
+        config: &mut mint_core::MintConfig,
+        initial_provider: Option<&str>,
+    ) -> Result<Option<String>> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_models_popup(
+                config.clone(),
+                initial_provider,
+                reply,
+            ));
+        }
+        let answer = self.wait_for_dialog_answer(handle, response)?;
+        if matches!(answer, DialogAnswer::Choice(_)) {
+            if let Ok(reloaded) = mint_core::load_config() {
+                *config = reloaded;
+            }
+            let display = format!(
+                "{} · {}",
+                mint_core::slash::models::provider_display_name(config, &config.ai_provider),
+                config.active_model()
+            );
+            Ok(Some(display))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn show_memory_popup(
+        &mut self,
+        handle: &TuiHandle,
+        config: &mut mint_core::MintConfig,
+        workspace_dir: &Path,
+        tab: MemoryPopupTab,
+    ) -> Result<()> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_memory_popup(
+                config.clone(),
+                workspace_dir.to_path_buf(),
+                tab,
+                reply,
+            ));
+        }
+        let _ = self.wait_for_dialog_answer(handle, response)?;
+        if let Ok(reloaded) = mint_core::load_config() {
+            *config = reloaded;
+        }
+        Ok(())
     }
 
     pub fn prompt_resume_picker(

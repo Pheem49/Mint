@@ -12,7 +12,7 @@
     box-shadow: none;
   }
 
-  .settings-header {
+  .settings-container .settings-header {
     display: flex;
     align-items: center;
     min-height: calc(56px + env(safe-area-inset-top));
@@ -304,10 +304,10 @@
   }
 
   .settings-container,
-  .settings-header,
+  .settings-container .settings-header,
   .settings-sidebar,
   .settings-content,
-  .settings-footer {
+  .settings-container .settings-footer {
     background: var(--bg-overlay);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

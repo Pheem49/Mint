@@ -134,3 +134,104 @@ pub async fn handle_setup() -> Result<()> {
     }
     Ok(())
 }
+
+#[derive(Debug, clap::Subcommand)]
+pub enum AuthCommand {
+    /// Show OAuth subscription and CLI bridge status for all providers.
+    Status,
+    /// Sign in to a provider subscription via browser OAuth (openai, gemini).
+    Login {
+        provider: String,
+        /// Print the authorization URL instead of opening a local browser (for SSH/headless).
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Complete a manual/headless OAuth login using a pasted callback URL or authorization code.
+    Complete {
+        session_id: String,
+        callback_url_or_code: String,
+    },
+    /// Force-refresh the stored OAuth token for a provider.
+    Refresh { provider: String },
+    /// Import an existing local CLI OAuth session (~/.codex/auth.json).
+    Import { provider: String },
+    /// Switch a provider's auth method (api_key | oauth | cli).
+    Mode { provider: String, method: String },
+    /// Disconnect (and best-effort revoke) a stored Mint OAuth session for a provider.
+    Logout { provider: String },
+    /// Test the active authentication method for a provider.
+    Test { provider: String },
+}
+
+pub async fn handle_auth(command: Option<AuthCommand>) -> Result<()> {
+    let mut config = load_config()?;
+    let input = match command.unwrap_or(AuthCommand::Status) {
+        AuthCommand::Status => "/auth status".to_string(),
+        AuthCommand::Login {
+            provider,
+            no_browser,
+        } => {
+            if no_browser {
+                format!("/auth login {provider} --no-browser")
+            } else {
+                format!("/auth login {provider}")
+            }
+        }
+        AuthCommand::Complete {
+            session_id,
+            callback_url_or_code,
+        } => format!("/auth complete {session_id} {callback_url_or_code}"),
+        AuthCommand::Refresh { provider } => format!("/auth refresh {provider}"),
+        AuthCommand::Import { provider } => format!("/auth import {provider}"),
+        AuthCommand::Mode { provider, method } => format!("/auth mode {provider} {method}"),
+        AuthCommand::Logout { provider } => format!("/auth logout {provider}"),
+        AuthCommand::Test { provider } => format!("/auth test {provider}"),
+    };
+    let req = mint_core::slash::SlashRequest {
+        input,
+        chat_id: None,
+        cwd: None,
+        surface: Some("cli".into()),
+    };
+    let resp = mint_core::slash::execute_async(&req, &mut config).await;
+    match resp {
+        mint_core::slash::SlashResponse::Message { markdown } => println!("{markdown}"),
+        mint_core::slash::SlashResponse::Applied { markdown, effects } => {
+            if effects
+                .iter()
+                .any(|e| matches!(e, mint_core::slash::SlashEffect::ConfigChanged))
+            {
+                mint_core::save_config(&config)?;
+            }
+            if !markdown.is_empty() {
+                println!("{markdown}");
+            }
+        }
+        mint_core::slash::SlashResponse::NeedsChoice { title, options, .. } => {
+            println!("{title}");
+            for opt in options {
+                println!("  - {} ({})", opt.label, opt.value);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub async fn handle_usage(refresh: bool, stats: bool, days: u32) -> Result<()> {
+    if stats {
+        let report = mint_core::provider_usage::get_usage_analytics(days, None);
+        println!(
+            "{}",
+            mint_core::provider_usage::format_analytics_markdown(&report)
+        );
+        return Ok(());
+    }
+    let config = load_config()?;
+    let report = mint_core::provider_usage::fetch_provider_usage(&config, refresh).await;
+    println!(
+        "{}",
+        mint_core::provider_usage::format_usage_markdown(&report)
+    );
+    Ok(())
+}

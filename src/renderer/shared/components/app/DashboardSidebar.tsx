@@ -3,6 +3,7 @@ import { Check, ChevronDown, Folder, FolderInput, FolderMinus, Pencil, Plus, Tra
 import { renderSkillsSvgIcon, renderMcpHubSvgIcon, renderPluginsSvgIcon, renderScheduledTasksSvgIcon, renderLinkedFoldersSvgIcon } from '../../constants/plugins'
 import { useAuthUser } from './AuthGate'
 import { runtimePlatform } from '../../platform'
+import { getProjectInfo, promoteProjectToTop, sortProjectGroups } from '../../utils/sidebarProjects'
 
 export type DashboardView = 'chat' | 'pictures' | 'workspace' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'plugins' | 'cron' | 'link' | 'code'
 
@@ -259,17 +260,32 @@ function DashboardSidebar({
     setDropPosition(null)
   }
 
+  // Promote the project currently being chatted in to the top of the Projects list.
+  const isCliConversation = activeConversationId === 'cli' || activeConversationId.startsWith('cli')
+  const activeSession = conversationSessions.find((s) => s.id === activeConversationId)
+  const activeProjectPath = isCliConversation
+    ? null
+    : activeSession
+      ? activeSession.workspacePath
+      : activeWorkspacePath
+  const activeProjectId = getProjectInfo(activeProjectPath)?.id ?? null
+
+  useEffect(() => {
+    if (!sending || view !== 'chat' || !activeProjectId || removedProjectIds.includes(activeProjectId)) return
+    setProjectOrder((prev) => {
+      const next = promoteProjectToTop(prev, activeProjectId)
+      if (next === prev) return prev
+      try {
+        localStorage.setItem('mint_project_order', JSON.stringify(next))
+      } catch (err) {
+        console.error('Failed to save project order', err)
+      }
+      return next
+    })
+  }, [sending, view, activeProjectId, removedProjectIds])
+
   // Group conversations by Workspace Project
   const { projectGroups, recentSessions } = useMemo(() => {
-    const getProjectInfo = (workspacePath?: string | null): { id: string; name: string } | null => {
-      if (!workspacePath) return null
-      const clean = workspacePath.replace(/[\\/]+$/, '').trim()
-      if (!clean) return null
-      const parts = clean.split(/[\\/]/)
-      const name = parts[parts.length - 1] || clean
-      return { id: clean, name }
-    }
-
     const groupsMap = new Map<string, { id: string; name: string; sessions: ChatSessionItem[] }>()
     const recents: ChatSessionItem[] = []
 
@@ -296,29 +312,12 @@ function DashboardSidebar({
       }
     }
 
-    // Sort groups stably according to user custom projectOrder, fallback to name
-    const sortedGroups = Array.from(groupsMap.values()).sort((a, b) => {
-      const idxA = projectOrder.indexOf(a.id)
-      const idxB = projectOrder.indexOf(b.id)
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB
-      if (idxA !== -1) return -1
-      if (idxB !== -1) return 1
-      return a.name.localeCompare(b.name)
-    })
+    const sortedGroups = sortProjectGroups(Array.from(groupsMap.values()), projectOrder)
 
     return { projectGroups: sortedGroups, recentSessions: recents }
   }, [conversationSessions, activeWorkspacePath, activeConversationId, projectOrder, removedProjectIds])
 
   const availableProjects = useMemo(() => {
-    const getProjectInfo = (workspacePath?: string | null): { id: string; name: string } | null => {
-      if (!workspacePath) return null
-      const clean = workspacePath.replace(/[\\/]+$/, '').trim()
-      if (!clean) return null
-      const parts = clean.split(/[\\/]/)
-      const name = parts[parts.length - 1] || clean
-      return { id: clean, name }
-    }
-
     const map = new Map<string, string>()
     if (activeWorkspacePath && !removedProjectIds.includes(activeWorkspacePath.replace(/[\\/]+$/, '').trim())) {
       const info = getProjectInfo(activeWorkspacePath)

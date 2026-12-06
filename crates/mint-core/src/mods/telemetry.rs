@@ -225,6 +225,8 @@ mod tests {
             total_tokens: input.zip(output).map(|(i, o)| i + o),
             input_tokens: input,
             output_tokens: output,
+            cached_tokens: None,
+            thinking_tokens: None,
             thought: None,
             thinking_blocks: None,
         }

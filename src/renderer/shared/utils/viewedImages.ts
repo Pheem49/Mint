@@ -7,6 +7,13 @@ export function viewedImageDataUri(result: string): string | null {
     ? firstLine : null
 }
 
+/** Returns true for temporary CLI-bridge mirror files of user-attached images (already shown on the user bubble). */
+export function isUserAttachmentMirrorPath(path: string | undefined): boolean {
+  if (!path) return false
+  const name = path.replaceAll('\\', '/').split('/').at(-1) || ''
+  return /^mint-cli-img-\d+-\d+\.[a-z0-9]+$/i.test(name)
+}
+
 export interface ViewedImageItem {
   id: string
   src?: string

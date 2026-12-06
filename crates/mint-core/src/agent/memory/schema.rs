@@ -231,6 +231,24 @@ pub(super) fn initialize(
          END;",
     )?;
     crate::library::initialize(connection)?;
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS usage_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at INTEGER NOT NULL,
+            date_key TEXT NOT NULL,
+            chat_id TEXT,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            auth_method TEXT NOT NULL,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cached_tokens INTEGER NOT NULL DEFAULT 0,
+            thinking_tokens INTEGER NOT NULL DEFAULT 0,
+            estimated_cost_usd REAL NOT NULL DEFAULT 0.0
+         );
+         CREATE INDEX IF NOT EXISTS idx_usage_events_created_at ON usage_events(created_at);
+         CREATE INDEX IF NOT EXISTS idx_usage_events_date_provider ON usage_events(date_key, provider);",
+    )?;
     ensure_column(
         connection,
         "interaction_memories",
