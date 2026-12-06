@@ -52,11 +52,16 @@ Browser automation is headless-only. Agents run headless Chrome through `run_she
 
 Mint supports three provider authentication methods — **API Key**, **OAuth**, and **CLI Bridge** — configurable via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal:
 
-| Provider | API Key | OAuth | CLI Bridge |
-| --- | --- | --- | --- |
-| **OpenAI** | `OPENAI_API_KEY` | ChatGPT Subscription (Codex OAuth PKCE / `~/.codex/auth.json`) | `codex` CLI (`codex exec --json`) |
-| **Google Gemini** | `GEMINI_API_KEY` | BYO Google Cloud OAuth (`GEMINI_OAUTH_CLIENT_ID`) targeting `generativelanguage.googleapis.com` | `agy` (Antigravity CLI) or `gemini` CLI (`--output-format stream-json`) |
-| **Anthropic Claude** | `ANTHROPIC_API_KEY` | Not offered (per Anthropic policy) | `claude` CLI (`claude -p --output-format stream-json`) |
+| Provider | Auth Mode | Chat / Streaming | Auth Controls & Quota | Live Model Discovery |
+| --- | --- | --- | --- | --- |
+| **Google Gemini** | API Key | `generativelanguage.googleapis.com` (`x-goog-api-key`) | Test Connection | Live via `/v1beta/models?key=...` |
+| **Google Gemini** | Google Account (OAuth) | `generativelanguage.googleapis.com` (`Bearer` + 401 auto-refresh) | BYO `GEMINI_OAUTH_CLIENT_ID` PKCE, manual fallback, refresh, remote revoke | Live via `/v1beta/models` (`Bearer` + 401 auto-refresh) |
+| **Google Gemini** | `agy` / Gemini CLI | `agy` or `gemini` CLI (`--output-format stream-json`, live tools, inline diffs, thoughts, images) | Binary detection + live quota via `agy usage --json` | Live via `agy models` (`gemini` CLI uses presets) |
+| **OpenAI** | API Key | `api.openai.com/v1` | Test Connection | Live via `api.openai.com/v1/models` |
+| **OpenAI** | ChatGPT Subscription (OAuth) | `chatgpt.com/backend-api/codex/responses` (`Bearer` + 401 auto-refresh) | PKCE, manual fallback, `~/.codex/auth.json` import, refresh, logout + live quota (`wham/usage`) | Live via `chatgpt.com/backend-api/codex/models` (filtered by account plan) |
+| **OpenAI** | Codex CLI | `codex exec --json` (live tools, diffs, reasoning) | Binary detection + live quota (`wham/usage` when signed in) | Live via `codex/models` (when signed in) + fallback presets |
+| **Anthropic Claude** | API Key | `api.anthropic.com/v1/messages` | Test Connection | Live via `api.anthropic.com/v1/models` |
+| **Anthropic Claude** | Claude Code CLI | `claude -p --output-format stream-json` (live tools, diffs, thinking) | Binary detection (never reads `~/.claude/` credentials) | Live via official `stream-json` `initialize` (0 tokens) + fallback presets |
 
 ### Token storage & revocation
 
