@@ -162,7 +162,10 @@ impl UsagePopupState {
         let status_span = if self.loading {
             let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let ch = frames[self.spinner_tick % frames.len()];
-            Span::styled(format!("  {ch} Fetching live usage..."), Style::default().fg(BLUE))
+            Span::styled(
+                format!("  {ch} Fetching live usage..."),
+                Style::default().fg(BLUE),
+            )
         } else {
             Span::styled("  Ready", Style::default().fg(MUTED))
         };
@@ -308,7 +311,8 @@ impl UsagePopupState {
                             Style::default().fg(bar_color).add_modifier(Modifier::BOLD),
                         ),
                     ];
-                    if let Some(reset) = bucket.reset_in_label.as_deref().filter(|s| !s.is_empty()) {
+                    if let Some(reset) = bucket.reset_in_label.as_deref().filter(|s| !s.is_empty())
+                    {
                         let label = if reset.to_ascii_lowercase().starts_with("resets") {
                             format!("  · {reset}")
                         } else {

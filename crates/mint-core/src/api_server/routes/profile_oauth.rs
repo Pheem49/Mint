@@ -272,7 +272,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;
@@ -290,7 +291,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                         config.gemini_auth_method = "oauth".into();
                     }
                     let cfg_clone = config.clone();
-                    let _ = tokio::task::spawn_blocking(move || crate::save_config(&cfg_clone)).await;
+                    let _ =
+                        tokio::task::spawn_blocking(move || crate::save_config(&cfg_clone)).await;
                     let status = crate::provider_auth::provider_auth_status(&config, &req.provider);
                     send_json_response(
                         socket,
@@ -323,7 +325,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;
@@ -433,7 +436,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;
@@ -486,7 +490,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;
@@ -529,7 +534,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;
@@ -587,7 +593,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "error": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "error": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;
@@ -639,8 +646,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default();
-            let report =
-                crate::provider_usage::fetch_provider_usage(&config, force_refresh).await;
+            let report = crate::provider_usage::fetch_provider_usage(&config, force_refresh).await;
             send_json_response(
                 socket,
                 "200 OK",
@@ -655,8 +661,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
             let days = query_param(query, "days")
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(30);
-            let provider = query_param(query, "provider")
-                .filter(|s| !s.trim().is_empty());
+            let provider = query_param(query, "provider").filter(|s| !s.trim().is_empty());
             let report = tokio::task::spawn_blocking(move || {
                 crate::provider_usage::get_usage_analytics(days, provider.as_deref())
             })
@@ -683,7 +688,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 send_json_response(
                     socket,
                     "400 Bad Request",
-                    &serde_json::json!({ "ok": false, "detail": "Invalid request body" }).to_string(),
+                    &serde_json::json!({ "ok": false, "detail": "Invalid request body" })
+                        .to_string(),
                 )
                 .await;
                 return;

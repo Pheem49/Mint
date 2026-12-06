@@ -41,10 +41,8 @@ impl TempCliImages {
             _ => "png",
         };
         let seq = TEMP_IMAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "mint-cli-img-{}-{seq}.{ext}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("mint-cli-img-{}-{seq}.{ext}", std::process::id()));
         std::fs::write(&path, bytes).ok()?;
         self.paths.push(path.clone());
         Some(path)
@@ -130,7 +128,10 @@ pub(crate) fn format_cli_prompt(request: &ChatRequest) -> (String, TempCliImages
             for uri in raw_uris.split_whitespace() {
                 if let Some(path) = temp_images.materialize_data_uri(uri) {
                     image_idx += 1;
-                    notes.push(format!("[Attached Image #{image_idx}: @{}]", path.display()));
+                    notes.push(format!(
+                        "[Attached Image #{image_idx}: @{}]",
+                        path.display()
+                    ));
                 }
             }
             if !notes.is_empty() {
@@ -332,9 +333,8 @@ impl CliToolTracker {
         explicit_elapsed_ms: Option<u64>,
     ) -> CliStreamChunk {
         self.thought_seq += 1;
-        let elapsed_ms = explicit_elapsed_ms.or_else(|| {
-            Some(self.step_started_at.elapsed().as_millis() as u64)
-        });
+        let elapsed_ms =
+            explicit_elapsed_ms.or_else(|| Some(self.step_started_at.elapsed().as_millis() as u64));
         self.step_started_at = Instant::now();
         CliStreamChunk::ThoughtStep {
             id: format!("{prefix}-thought-{}", self.thought_seq),
@@ -498,7 +498,8 @@ impl CliToolTracker {
         elapsed_ms: Option<u64>,
     ) -> Vec<CliStreamChunk> {
         let mut out = Vec::new();
-        let (action, mut input, before_content) = if let Some(prev) = self.pending.remove(&call_id) {
+        let (action, mut input, before_content) = if let Some(prev) = self.pending.remove(&call_id)
+        {
             (prev.action, prev.input, prev.before_content)
         } else {
             let action = fallback_action.unwrap_or_else(|| "cli_tool".to_string());
@@ -583,13 +584,14 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
         _ => Map::new(),
     };
 
-    let copy_first = |src: &Map<String, Value>, dst: &mut Map<String, Value>, dest: &str, keys: &[&str]| {
-        if !dst.contains_key(dest) {
-            if let Some(val) = first_string_field(src, keys) {
-                dst.insert(dest.to_string(), Value::String(val.to_string()));
+    let copy_first =
+        |src: &Map<String, Value>, dst: &mut Map<String, Value>, dest: &str, keys: &[&str]| {
+            if !dst.contains_key(dest) {
+                if let Some(val) = first_string_field(src, keys) {
+                    dst.insert(dest.to_string(), Value::String(val.to_string()));
+                }
             }
-        }
-    };
+        };
 
     let src_snapshot = normalized.clone();
     let action = match lower.as_str() {
@@ -598,7 +600,14 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 &src_snapshot,
                 &mut normalized,
                 "path",
-                &["path", "Path", "AbsolutePath", "file_path", "File", "target_file"],
+                &[
+                    "path",
+                    "Path",
+                    "AbsolutePath",
+                    "file_path",
+                    "File",
+                    "target_file",
+                ],
             );
             "view_image".to_string()
         }
@@ -607,7 +616,14 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 &src_snapshot,
                 &mut normalized,
                 "path",
-                &["path", "Path", "AbsolutePath", "file_path", "File", "target_file"],
+                &[
+                    "path",
+                    "Path",
+                    "AbsolutePath",
+                    "file_path",
+                    "File",
+                    "target_file",
+                ],
             );
             let has_line_range = [
                 "start_line",
@@ -636,7 +652,13 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 &src_snapshot,
                 &mut normalized,
                 "path",
-                &["path", "DirectoryPath", "directory", "dir", "SearchDirectory"],
+                &[
+                    "path",
+                    "DirectoryPath",
+                    "directory",
+                    "dir",
+                    "SearchDirectory",
+                ],
             );
             "list_dir".to_string()
         }
@@ -681,7 +703,14 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 &src_snapshot,
                 &mut normalized,
                 "path",
-                &["path", "TargetFile", "Path", "file_path", "target_file", "NotebookPath"],
+                &[
+                    "path",
+                    "TargetFile",
+                    "Path",
+                    "file_path",
+                    "target_file",
+                    "NotebookPath",
+                ],
             );
             // Normalize edit hunks so CLI TUI (`diff_text`) and Desktop/Web (`agentActivity.ts`)
             // can render colored inline diff previews and `+N -M` stats.
@@ -713,7 +742,14 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
             } else {
                 let old_text = first_string_field(
                     &src_snapshot,
-                    &["TargetContent", "Target", "target", "old_string", "oldText", "old_text"],
+                    &[
+                        "TargetContent",
+                        "Target",
+                        "target",
+                        "old_string",
+                        "oldText",
+                        "old_text",
+                    ],
                 )
                 .unwrap_or("");
                 let new_text = first_string_field(
@@ -768,7 +804,13 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 &src_snapshot,
                 &mut normalized,
                 "fileContent",
-                &["fileContent", "file_content", "CodeContent", "Content", "content"],
+                &[
+                    "fileContent",
+                    "file_content",
+                    "CodeContent",
+                    "Content",
+                    "content",
+                ],
             );
             "write_file".to_string()
         }
@@ -814,7 +856,12 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
     (action, Value::Object(normalized))
 }
 
-fn summarize_cli_tool_result(action: &str, input: &Value, raw_output: Option<&str>, success: bool) -> String {
+fn summarize_cli_tool_result(
+    action: &str,
+    input: &Value,
+    raw_output: Option<&str>,
+    success: bool,
+) -> String {
     if let Some(out) = raw_output.map(str::trim).filter(|s| !s.is_empty()) {
         return out.to_string();
     }
@@ -863,10 +910,8 @@ pub(crate) fn extract_cli_stream_events(
                 if let Some(step) = val.get("step_update") {
                     match step.get("step_type").and_then(Value::as_str) {
                         Some("tool") => {
-                            let step_idx = step
-                                .get("step_index")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0);
+                            let step_idx =
+                                step.get("step_index").and_then(Value::as_u64).unwrap_or(0);
                             let call_id = format!("agy-step-{step_idx}");
                             let raw_name = step
                                 .get("tool_name")
@@ -882,10 +927,7 @@ pub(crate) fn extract_cli_stream_events(
                                 .and_then(|ti| ti.get("parameters"))
                                 .unwrap_or(&Value::Null);
                             let (action, input) = normalize_cli_tool(raw_name, raw_params);
-                            let state = step
-                                .get("state")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
+                            let state = step.get("state").and_then(Value::as_str).unwrap_or("");
                             match state {
                                 "ACTIVE" | "RUNNING" | "PENDING" => {
                                     if let Some(ev) = tracker.start(call_id, action, input) {
@@ -899,10 +941,8 @@ pub(crate) fn extract_cli_stream_events(
                                         .get("duration_seconds")
                                         .and_then(Value::as_f64)
                                         .map(|s| (s.max(0.0) * 1000.0).round() as u64);
-                                    let raw_output = step
-                                        .get("error")
-                                        .and_then(Value::as_str)
-                                        .or_else(|| {
+                                    let raw_output =
+                                        step.get("error").and_then(Value::as_str).or_else(|| {
                                             step.get("tool_info")
                                                 .and_then(|ti| ti.get("output"))
                                                 .and_then(Value::as_str)
@@ -935,10 +975,8 @@ pub(crate) fn extract_cli_stream_events(
                                     .and_then(Value::as_u64)
                                     .unwrap_or(0);
                                 if thinking_tokens > 0 {
-                                    let step_idx = step
-                                        .get("step_index")
-                                        .and_then(Value::as_u64)
-                                        .unwrap_or(0);
+                                    let step_idx =
+                                        step.get("step_index").and_then(Value::as_u64).unwrap_or(0);
                                     let elapsed_ms = step
                                         .get("duration_seconds")
                                         .and_then(Value::as_f64)
@@ -985,9 +1023,7 @@ pub(crate) fn extract_cli_stream_events(
                     }
                     return events;
                 }
-                Some("message")
-                    if val.get("thought").and_then(Value::as_bool) == Some(true) =>
-                {
+                Some("message") if val.get("thought").and_then(Value::as_bool) == Some(true) => {
                     let text = val
                         .get("content")
                         .or_else(|| val.get("text"))
@@ -1035,7 +1071,9 @@ pub(crate) fn extract_cli_stream_events(
                     let success = val
                         .get("status")
                         .and_then(Value::as_str)
-                        .map(|s| !s.eq_ignore_ascii_case("error") && !s.eq_ignore_ascii_case("failed"))
+                        .map(|s| {
+                            !s.eq_ignore_ascii_case("error") && !s.eq_ignore_ascii_case("failed")
+                        })
                         .unwrap_or(true);
                     let raw_output = val.get("output").and_then(Value::as_str);
                     let result = raw_output
@@ -1093,8 +1131,7 @@ pub(crate) fn extract_cli_stream_events(
                                         .get("name")
                                         .and_then(Value::as_str)
                                         .unwrap_or("cli_tool");
-                                    let raw_input =
-                                        block.get("input").unwrap_or(&Value::Null);
+                                    let raw_input = block.get("input").unwrap_or(&Value::Null);
                                     let (action, input) = normalize_cli_tool(raw_name, raw_input);
                                     if let Some(ev) = tracker.start(call_id, action, input) {
                                         events.push(ev);
@@ -1103,7 +1140,8 @@ pub(crate) fn extract_cli_stream_events(
                                 Some("text") | None => {
                                     if let Some(text) = block.get("text").and_then(Value::as_str) {
                                         if !text.is_empty() {
-                                            events.push(CliStreamChunk::TextDelta(text.to_string()));
+                                            events
+                                                .push(CliStreamChunk::TextDelta(text.to_string()));
                                         }
                                     }
                                 }
@@ -1130,9 +1168,8 @@ pub(crate) fn extract_cli_stream_events(
                                     .get("is_error")
                                     .and_then(Value::as_bool)
                                     .unwrap_or(false);
-                                let raw_output: Option<String> = block
-                                    .get("content")
-                                    .and_then(|c| {
+                                let raw_output: Option<String> =
+                                    block.get("content").and_then(|c| {
                                         if let Some(s) = c.as_str() {
                                             Some(s.to_string())
                                         } else if let Some(arr) = c.as_array() {
@@ -1166,9 +1203,9 @@ pub(crate) fn extract_cli_stream_events(
                                             "error: tool failed".to_string()
                                         }
                                     });
-                                events.extend(tracker.finish(
-                                    call_id, None, None, result, success, None,
-                                ));
+                                events.extend(
+                                    tracker.finish(call_id, None, None, result, success, None),
+                                );
                             }
                         }
                     }
@@ -1313,8 +1350,7 @@ where
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
     let binary_for_task = binary.clone();
-    let runner = tokio::task::spawn_blocking(
-        move || -> Result<CliUsageTokens, String> {
+    let runner = tokio::task::spawn_blocking(move || -> Result<CliUsageTokens, String> {
         let mut cmd = Command::new(&binary_for_task);
         cmd.args(&args)
             .stdout(Stdio::piped())
@@ -1607,8 +1643,7 @@ fn build_cli_command(
                         &config.gemini_model,
                         thinking_enabled,
                         &effort,
-                    )
-                {
+                    ) {
                     args.push("--model".to_string());
                     args.push(agy_model.clone());
                     agy_model
@@ -1665,8 +1700,7 @@ mod tests {
 
     #[test]
     fn extracts_codex_and_gemini_ndjson_events() {
-        let codex_line =
-            r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Hello from Codex"}}"#;
+        let codex_line = r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Hello from Codex"}}"#;
         assert_eq!(
             extract_cli_json_delta("openai", codex_line).as_deref(),
             Some("Hello from Codex")
@@ -1679,8 +1713,7 @@ mod tests {
             Some("Hello from Gemini")
         );
 
-        let claude_line =
-            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hello from Claude"}]}}"#;
+        let claude_line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hello from Claude"}]}}"#;
         assert_eq!(
             extract_cli_json_delta("anthropic", claude_line).as_deref(),
             Some("Hello from Claude")
@@ -1837,10 +1870,8 @@ mod tests {
 
     #[test]
     fn snapshots_and_computes_inline_diff_for_agy_path_only_edit() {
-        let temp_file = std::env::temp_dir().join(format!(
-            "mint-cli-diff-test-{}.css",
-            std::process::id()
-        ));
+        let temp_file =
+            std::env::temp_dir().join(format!("mint-cli-diff-test-{}.css", std::process::id()));
         std::fs::write(&temp_file, ".card {\n  aspect-ratio: 1 / 1;\n}\n").unwrap();
 
         let mut tracker = CliToolTracker::default();
@@ -2033,11 +2064,13 @@ mod tests {
         assert_eq!(action, "view_image");
         assert_eq!(input["path"], "/tmp/mint-cli-img-322810-1.png");
 
-        let (action_webp, _) = normalize_cli_tool("view_file", &json!({ "file_path": "public/hero.WEBP" }));
+        let (action_webp, _) =
+            normalize_cli_tool("view_file", &json!({ "file_path": "public/hero.WEBP" }));
         assert_eq!(action_webp, "view_image");
 
         // SVG is editable XML text — must remain read_file
-        let (action_svg, _) = normalize_cli_tool("read_file", &json!({ "path": "assets/logo.svg" }));
+        let (action_svg, _) =
+            normalize_cli_tool("read_file", &json!({ "path": "assets/logo.svg" }));
         assert_eq!(action_svg, "read_file");
 
         // Explicit line ranges stay read_file
@@ -2048,10 +2081,8 @@ mod tests {
         assert_eq!(action_ranged, "read_file");
 
         // Direct view_image normalizes path key
-        let (action_direct, input_direct) = normalize_cli_tool(
-            "view_image",
-            &json!({ "AbsolutePath": "/tmp/shot.jpg" }),
-        );
+        let (action_direct, input_direct) =
+            normalize_cli_tool("view_image", &json!({ "AbsolutePath": "/tmp/shot.jpg" }));
         assert_eq!(action_direct, "view_image");
         assert_eq!(input_direct["path"], "/tmp/shot.jpg");
     }

@@ -71,9 +71,11 @@ pub(crate) async fn test_bridge_connection(channel: String) -> Result<serde_json
 pub(crate) async fn get_provider_auth_status()
 -> Result<Vec<mint_core::provider_auth::ProviderAuthStatus>, String> {
     let config = load_config().map_err(|error| error.to_string())?;
-    tokio::task::spawn_blocking(move || mint_core::provider_auth::list_provider_auth_statuses(&config))
-        .await
-        .map_err(|error| error.to_string())
+    tokio::task::spawn_blocking(move || {
+        mint_core::provider_auth::list_provider_auth_statuses(&config)
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -92,7 +94,9 @@ pub(crate) async fn start_provider_oauth(
     }
     save_config(&config).map_err(|error| error.to_string())?;
     let _ = app.emit("settings-changed", &config);
-    Ok(mint_core::provider_auth::provider_auth_status(&config, &provider))
+    Ok(mint_core::provider_auth::provider_auth_status(
+        &config, &provider,
+    ))
 }
 
 #[tauri::command]
@@ -101,7 +105,8 @@ pub(crate) async fn import_provider_cli_auth(
     provider: String,
 ) -> Result<mint_core::provider_auth::ProviderAuthStatus, String> {
     let mut config = load_config().map_err(|error| error.to_string())?;
-    mint_core::provider_auth::import_cli_credentials(&provider).map_err(|error| error.to_string())?;
+    mint_core::provider_auth::import_cli_credentials(&provider)
+        .map_err(|error| error.to_string())?;
     if provider == "openai" {
         config.openai_auth_method = "oauth".into();
     } else if provider == "gemini" {
@@ -109,7 +114,9 @@ pub(crate) async fn import_provider_cli_auth(
     }
     save_config(&config).map_err(|error| error.to_string())?;
     let _ = app.emit("settings-changed", &config);
-    Ok(mint_core::provider_auth::provider_auth_status(&config, &provider))
+    Ok(mint_core::provider_auth::provider_auth_status(
+        &config, &provider,
+    ))
 }
 
 #[tauri::command]
@@ -163,12 +170,10 @@ pub(crate) async fn complete_provider_oauth_manual(
     session_id: String,
     callback_input: String,
 ) -> Result<mint_core::provider_auth::ProviderAuthStatus, String> {
-    let record = mint_core::provider_auth::complete_provider_oauth_manual(
-        &session_id,
-        &callback_input,
-    )
-    .await
-    .map_err(|error| error.to_string())?;
+    let record =
+        mint_core::provider_auth::complete_provider_oauth_manual(&session_id, &callback_input)
+            .await
+            .map_err(|error| error.to_string())?;
     let mut config = load_config().map_err(|error| error.to_string())?;
     if record.provider == "openai" {
         config.openai_auth_method = "oauth".into();
@@ -177,7 +182,10 @@ pub(crate) async fn complete_provider_oauth_manual(
     }
     save_config(&config).map_err(|error| error.to_string())?;
     let _ = app.emit("settings-changed", &config);
-    Ok(mint_core::provider_auth::provider_auth_status(&config, &record.provider))
+    Ok(mint_core::provider_auth::provider_auth_status(
+        &config,
+        &record.provider,
+    ))
 }
 
 #[tauri::command]
@@ -189,7 +197,9 @@ pub(crate) async fn refresh_provider_oauth(
         .await
         .map_err(|error| error.to_string())?;
     let config = load_config().map_err(|error| error.to_string())?;
-    Ok(mint_core::provider_auth::provider_auth_status(&config, &provider))
+    Ok(mint_core::provider_auth::provider_auth_status(
+        &config, &provider,
+    ))
 }
 
 #[tauri::command]
@@ -220,11 +230,10 @@ pub(crate) async fn get_provider_usage(
     force_refresh: Option<bool>,
 ) -> Result<mint_core::provider_usage::ProviderUsageReport, String> {
     let config = load_config().map_err(|error| error.to_string())?;
-    Ok(mint_core::provider_usage::fetch_provider_usage(
-        &config,
-        force_refresh.unwrap_or(false),
+    Ok(
+        mint_core::provider_usage::fetch_provider_usage(&config, force_refresh.unwrap_or(false))
+            .await,
     )
-    .await)
 }
 
 #[tauri::command]

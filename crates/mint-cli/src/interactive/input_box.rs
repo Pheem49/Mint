@@ -1788,9 +1788,15 @@ mod tests {
         let end = start + "[Image #12]".chars().count();
 
         // Backspace on `]` (end - 1) or Delete on `[` (start) selects the whole token
-        assert_eq!(image_placeholder_range_at(&chars, end - 1), Some(start..end));
+        assert_eq!(
+            image_placeholder_range_at(&chars, end - 1),
+            Some(start..end)
+        );
         assert_eq!(image_placeholder_range_at(&chars, start), Some(start..end));
-        assert_eq!(image_placeholder_range_at(&chars, start + 5), Some(start..end));
+        assert_eq!(
+            image_placeholder_range_at(&chars, start + 5),
+            Some(start..end)
+        );
 
         // Adjacent spaces outside the token return None
         assert_eq!(image_placeholder_range_at(&chars, start - 1), None);

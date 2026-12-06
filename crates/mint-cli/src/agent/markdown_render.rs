@@ -1017,7 +1017,8 @@ fn parse_markdown_link_at(text: &str, start: usize) -> Option<(&str, usize)> {
         .strip_prefix('<')
         .and_then(|s| s.strip_suffix('>'))
         .unwrap_or(raw_target);
-    if target.is_empty() || (!raw_target.starts_with('<') && target.chars().any(char::is_whitespace))
+    if target.is_empty()
+        || (!raw_target.starts_with('<') && target.chars().any(char::is_whitespace))
     {
         return None;
     }
@@ -1125,7 +1126,9 @@ mod tests {
         let output = format_markdown_bold(input);
 
         assert!(output.contains(&format!("{ANSI_ACCENT_UNDERLINE}index.css{RESET}")));
-        assert!(output.contains(&format!("{ANSI_ACCENT_UNDERLINE}index.css#L215-L228{RESET}")));
+        assert!(output.contains(&format!(
+            "{ANSI_ACCENT_UNDERLINE}index.css#L215-L228{RESET}"
+        )));
         assert!(output.contains(&format!("{ANSI_ACCENT_UNDERLINE}ClassName{RESET}")));
         assert!(!output.contains("file:///home/user"));
 

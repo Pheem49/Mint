@@ -638,8 +638,7 @@ impl ToolActivity {
         if matches!(
             self.action.as_str(),
             "apply_patch" | "write_file" | "edit_file"
-        )
-            && let Some(diff) = self.diff_text()
+        ) && let Some(diff) = self.diff_text()
         {
             let (additions, deletions) = crate::agent::diff_render::diff_stats(&diff);
             let mut header_spans = vec![Span::styled("Diff", Style::default().fg(tokens.blue))];

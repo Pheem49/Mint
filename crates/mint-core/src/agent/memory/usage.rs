@@ -245,15 +245,15 @@ impl MemoryStore {
         };
 
         // 1. Totals + distinct sessions
-        let (total_turns, total_sessions, sum_in, sum_out, sum_cached, sum_thinking, total_cost_usd): (
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            f64,
-        ) = if let Some(pf) = normalized_filter {
+        let (
+            total_turns,
+            total_sessions,
+            sum_in,
+            sum_out,
+            sum_cached,
+            sum_thinking,
+            total_cost_usd,
+        ): (i64, i64, i64, i64, i64, i64, f64) = if let Some(pf) = normalized_filter {
             conn.query_row(
                 "SELECT
                     COUNT(*),
@@ -266,7 +266,17 @@ impl MemoryStore {
                  FROM usage_events
                  WHERE created_at >= ?1 AND provider = ?2",
                 params![cutoff_ts, pf],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
             )?
         } else {
             conn.query_row(
@@ -281,7 +291,17 @@ impl MemoryStore {
                  FROM usage_events
                  WHERE created_at >= ?1",
                 params![cutoff_ts],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
             )?
         };
 
@@ -416,14 +436,15 @@ impl MemoryStore {
 
             for (date_key, prov, turns, tokens, cost) in rows {
                 let tokens_u = tokens.max(0) as u64;
-                let bucket = daily_map
-                    .entry(date_key.clone())
-                    .or_insert_with(|| DailyUsageBucket {
-                        date_key,
-                        total_cost_usd: 0.0,
-                        total_tokens: 0,
-                        by_provider: BTreeMap::new(),
-                    });
+                let bucket =
+                    daily_map
+                        .entry(date_key.clone())
+                        .or_insert_with(|| DailyUsageBucket {
+                            date_key,
+                            total_cost_usd: 0.0,
+                            total_tokens: 0,
+                            by_provider: BTreeMap::new(),
+                        });
                 bucket.total_cost_usd += cost;
                 bucket.total_tokens = bucket.total_tokens.saturating_add(tokens_u);
                 bucket.by_provider.insert(

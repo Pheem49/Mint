@@ -7,9 +7,9 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use mint_core::MintConfig;
 use mint_core::memory::{Fact, MemoryStore};
 use mint_core::skill_inventory::{AvailableSkill, SkillLocation, list_available_skills};
-use mint_core::MintConfig;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -409,7 +409,10 @@ impl MemoryPopupState {
                         } else {
                             lines.push(Line::from(vec![
                                 Span::raw("   "),
-                                Span::styled(format!("#{:<4} ", fact.id), Style::default().fg(MUTED)),
+                                Span::styled(
+                                    format!("#{:<4} ", fact.id),
+                                    Style::default().fg(MUTED),
+                                ),
                                 Span::styled(format!("[{scope_tag}] "), Style::default().fg(BLUE)),
                                 Span::styled(body, Style::default().fg(TEXT)),
                             ]));
@@ -442,7 +445,10 @@ impl MemoryPopupState {
                             SkillLocation::Global => "Global",
                             SkillLocation::Workspace => "Workspace",
                         };
-                        let src = truncate_one_line(&entry.skill.source_path, max_body.saturating_sub(18).max(16));
+                        let src = truncate_one_line(
+                            &entry.skill.source_path,
+                            max_body.saturating_sub(18).max(16),
+                        );
                         if is_sel {
                             let st = Style::default()
                                 .fg(SELECTION_TEXT)
@@ -458,7 +464,10 @@ impl MemoryPopupState {
                             lines.push(Line::from(vec![
                                 Span::raw("   "),
                                 Span::styled(format!("[{loc:<9}] "), Style::default().fg(BLUE)),
-                                Span::styled(format!("{:<24} ", entry.skill.name), Style::default().fg(TEXT)),
+                                Span::styled(
+                                    format!("{:<24} ", entry.skill.name),
+                                    Style::default().fg(TEXT),
+                                ),
                                 Span::styled(src, Style::default().fg(MUTED)),
                             ]));
                         }
@@ -534,9 +543,7 @@ impl MemoryPopupState {
             MemoryPopupTab::Skills => {
                 " Tab view · ↑/↓ navigate · Ctrl+R reload · Type to search · Esc close"
             }
-            MemoryPopupTab::Settings => {
-                " Tab view · ↑/↓ navigate · Space/Enter toggle · Esc close"
-            }
+            MemoryPopupTab::Settings => " Tab view · ↑/↓ navigate · Space/Enter toggle · Esc close",
         };
         lines.push(Line::styled(hint, Style::default().fg(MUTED)));
 

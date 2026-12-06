@@ -899,8 +899,9 @@ impl ChatViewState {
                     });
             }
             KeyCode::Backspace if self.cursor > 0 => {
-                let range = super::super::image_placeholder_range_at(&self.composer, self.cursor - 1)
-                    .unwrap_or(self.cursor - 1..self.cursor);
+                let range =
+                    super::super::image_placeholder_range_at(&self.composer, self.cursor - 1)
+                        .unwrap_or(self.cursor - 1..self.cursor);
                 self.replace_composer(range, "");
             }
             KeyCode::Delete if self.cursor < self.composer.len() => {

@@ -10,9 +10,9 @@ mod interactions;
 mod schema;
 mod sessions;
 mod sources;
-mod usage;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 pub use background_tasks::{BackgroundTaskRecord, BackgroundTaskStatus};
 

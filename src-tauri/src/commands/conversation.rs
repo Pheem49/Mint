@@ -221,6 +221,8 @@ pub(crate) async fn send_chat_message(
         total_tokens: None,
         input_tokens: None,
         output_tokens: None,
+        cached_tokens: None,
+        thinking_tokens: None,
         thought: None,
         thinking_blocks: None,
     })
@@ -444,6 +446,8 @@ pub(crate) async fn stream_chat_message(
         total_tokens: None,
         input_tokens: None,
         output_tokens: None,
+        cached_tokens: None,
+        thinking_tokens: None,
         thought: None,
         thinking_blocks: None,
     })
@@ -691,8 +695,14 @@ pub(crate) async fn run_slash_command(
             .as_deref()
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        let markdown =
-            mint_core::system::mint_web::command(&cwd, rest, owner, &config).unwrap_or_else(|e| e);
+        let markdown = mint_core::system::mint_web::command(
+            &cwd,
+            rest,
+            request.chat_id.as_deref(),
+            owner,
+            &config,
+        )
+        .unwrap_or_else(|e| e);
         SlashResponse::Message { markdown }
     } else if token == "/preview" {
         let owner = background_owner(owner_token)?;

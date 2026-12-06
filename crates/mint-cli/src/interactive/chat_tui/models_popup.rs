@@ -178,7 +178,8 @@ impl ModelsPopupState {
         if !current.is_empty() && !presets.iter().any(|m| m == &current) {
             presets.insert(0, current);
         }
-        self.models_by_provider.insert(provider.to_string(), presets);
+        self.models_by_provider
+            .insert(provider.to_string(), presets);
     }
 
     fn spawn_provider_fetch(&mut self, provider: &str, force_refresh: bool) {
@@ -279,7 +280,8 @@ impl ModelsPopupState {
             return rows
                 .into_iter()
                 .filter(|r| {
-                    let p_name = provider_display_name(&self.config, &r.provider).to_ascii_lowercase();
+                    let p_name =
+                        provider_display_name(&self.config, &r.provider).to_ascii_lowercase();
                     r.model.to_ascii_lowercase().contains(&needle)
                         || r.provider.to_ascii_lowercase().contains(&needle)
                         || p_name.contains(&needle)
@@ -594,10 +596,17 @@ impl ModelsPopupState {
         let right_span = if self.loading_count > 0 {
             let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let ch = frames[self.spinner_tick % frames.len()];
-            Span::styled(format!("  {ch} Fetching models..."), Style::default().fg(BLUE))
+            Span::styled(
+                format!("  {ch} Fetching models..."),
+                Style::default().fg(BLUE),
+            )
         } else {
             Span::styled(
-                format!("  ({}/{})", if total == 0 { 0 } else { selected + 1 }, total),
+                format!(
+                    "  ({}/{})",
+                    if total == 0 { 0 } else { selected + 1 },
+                    total
+                ),
                 Style::default().fg(MUTED),
             )
         };
@@ -644,9 +653,15 @@ impl ModelsPopupState {
             eff_spans.push(Span::styled("  ·  Tier: ", Style::default().fg(MUTED)));
             eff_spans.push(pill("All", self.openrouter_filter == OpenRouterFilter::All));
             eff_spans.push(Span::raw(" "));
-            eff_spans.push(pill("Free", self.openrouter_filter == OpenRouterFilter::Free));
+            eff_spans.push(pill(
+                "Free",
+                self.openrouter_filter == OpenRouterFilter::Free,
+            ));
             eff_spans.push(Span::raw(" "));
-            eff_spans.push(pill("Paid", self.openrouter_filter == OpenRouterFilter::Paid));
+            eff_spans.push(pill(
+                "Paid",
+                self.openrouter_filter == OpenRouterFilter::Paid,
+            ));
         }
         lines.push(Line::from(eff_spans));
 
@@ -837,7 +852,10 @@ mod tests {
 
         // Recent model should appear pinned when on All tab
         let rows = popup.filtered_rows();
-        assert!(rows.iter().any(|r| r.is_recent && r.model.contains("gemma-4")));
+        assert!(
+            rows.iter()
+                .any(|r| r.is_recent && r.model.contains("gemma-4"))
+        );
 
         // Typing filters across all providers
         for ch in "gemma-4".chars() {
@@ -845,7 +863,11 @@ mod tests {
         }
         let filtered = popup.filtered_rows();
         assert!(!filtered.is_empty());
-        assert!(filtered.iter().all(|r| r.model.to_ascii_lowercase().contains("gemma-4")));
+        assert!(
+            filtered
+                .iter()
+                .all(|r| r.model.to_ascii_lowercase().contains("gemma-4"))
+        );
 
         // Esc clears filter first, second Esc closes
         assert_eq!(
@@ -879,7 +901,12 @@ mod tests {
         popup.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         assert_eq!(popup.openrouter_filter, OpenRouterFilter::Free);
         assert_eq!(popup.filtered_rows().len(), 2);
-        assert!(popup.filtered_rows().iter().all(|r| is_free_model(&r.model)));
+        assert!(
+            popup
+                .filtered_rows()
+                .iter()
+                .all(|r| is_free_model(&r.model))
+        );
 
         // Ctrl+F -> Paid
         popup.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
@@ -914,7 +941,9 @@ mod tests {
         popup.apply_thinking_override_for("gemini-4-hydrogen");
 
         assert_eq!(
-            popup.config.resolved_thinking_effort_for_model("gemini-4-hydrogen"),
+            popup
+                .config
+                .resolved_thinking_effort_for_model("gemini-4-hydrogen"),
             "medium"
         );
         assert!(

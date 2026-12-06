@@ -270,7 +270,13 @@ mod tests {
 
         // Session with at least one message -> deep link into that session
         memory
-            .add_interaction_for_chat("chat-active-1", "hello", "hi there", "gemini", "gemini-2.5-flash")
+            .add_interaction_for_chat(
+                "chat-active-1",
+                "hello",
+                "hi there",
+                "gemini",
+                "gemini-2.5-flash",
+            )
             .unwrap();
         assert_eq!(
             resolve_target_url_in_store(&memory, &dir, Some("chat-active-1")),

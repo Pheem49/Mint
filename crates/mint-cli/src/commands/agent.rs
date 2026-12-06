@@ -472,12 +472,7 @@ async fn wait_for_web(urls: &[&str], timeout: std::time::Duration) -> Result<()>
     })
 }
 
-pub async fn handle_web(
-    dev: bool,
-    tailscale: bool,
-    open: bool,
-    url: Option<String>,
-) -> Result<()> {
+pub async fn handle_web(dev: bool, tailscale: bool, open: bool, url: Option<String>) -> Result<()> {
     if tailscale {
         return super::tailnet_web::run().await;
     }

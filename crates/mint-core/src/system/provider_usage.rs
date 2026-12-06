@@ -78,10 +78,7 @@ fn now_unix_secs() -> i64 {
 
 /// Fetches quota usage across connected OAuth / CLI providers, serving a cached
 /// snapshot for up to 60 seconds unless `force_refresh` is true.
-pub async fn fetch_provider_usage(
-    config: &MintConfig,
-    force_refresh: bool,
-) -> ProviderUsageReport {
+pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> ProviderUsageReport {
     if !force_refresh {
         if let Ok(guard) = USAGE_CACHE.lock() {
             if let Some((ts, ref cached)) = *guard {
@@ -98,7 +95,9 @@ pub async fn fetch_provider_usage(
     // 1. Google Antigravity (`agy usage --json`) — fetch when `agy` is installed
     //    (either active on gemini cli mode or available on PATH).
     if find_binary_on_path_pub("agy").is_some() {
-        let method = auth_method_for_provider(config, "gemini").as_str().to_string();
+        let method = auth_method_for_provider(config, "gemini")
+            .as_str()
+            .to_string();
         let card = tokio::task::spawn_blocking(move || fetch_agy_usage_card(&method, now))
             .await
             .unwrap_or_else(|e| ProviderQuotaCard {
@@ -114,7 +113,9 @@ pub async fn fetch_provider_usage(
 
     // 2. OpenAI (ChatGPT Subscription / Codex OAuth) — fetch when an OAuth session exists.
     if load_stored_token("openai").is_some() || read_codex_cli_credentials().is_some() {
-        let method = auth_method_for_provider(config, "openai").as_str().to_string();
+        let method = auth_method_for_provider(config, "openai")
+            .as_str()
+            .to_string();
         let card = fetch_openai_wham_usage_card(&method, now).await;
         providers.push(card);
     }
@@ -196,10 +197,7 @@ pub(crate) fn parse_agy_usage_json(
 
     let mut groups = Vec::new();
     for g in groups_arr {
-        let raw_name = g
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("Models");
+        let raw_name = g.get("name").and_then(Value::as_str).unwrap_or("Models");
         // Scope `agy` quota groups explicitly under Antigravity so `Claude and GPT models`
         // (partner models routed through agy) never collides with direct Anthropic Claude
         // or OpenAI ChatGPT subscriptions.
@@ -432,10 +430,7 @@ fn parse_wham_window(
     let (reset_time, reset_in_label) = match reset_secs {
         Some(secs) if secs > 0 => {
             let target = now + chrono::Duration::seconds(secs);
-            (
-                Some(target.to_rfc3339()),
-                Some(format_countdown_secs(secs)),
-            )
+            (Some(target.to_rfc3339()), Some(format_countdown_secs(secs)))
         }
         _ => (None, None),
     };

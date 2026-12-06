@@ -693,7 +693,11 @@ where
             .header("Accept", "text/event-stream")
             .json(&payload);
 
-        if let Some(account_id) = record.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(account_id) = record
+            .account_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             req_builder = req_builder.header("chatgpt-account-id", account_id);
         }
         req_builder
@@ -900,7 +904,10 @@ fn codex_responses_payload(config: &MintConfig, model: &str, request: &ChatReque
                         match block {
                             ContentBlock::Text { text: t } => text.push_str(t),
                             ContentBlock::ToolUse {
-                                id, name, input: args, ..
+                                id,
+                                name,
+                                input: args,
+                                ..
                             } => {
                                 input.push(json!({
                                     "type": "function_call",

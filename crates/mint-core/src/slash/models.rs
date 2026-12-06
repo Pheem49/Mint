@@ -43,11 +43,8 @@ pub const OPENAI_CODEX_OAUTH_MODELS: &[&str] = &[
 ];
 
 /// Models supported by Anthropic's Claude Code CLI (`claude -p --model ...`).
-pub const CLAUDE_CLI_MODELS: &[&str] = &[
-    "claude-sonnet-4-6",
-    "claude-opus-4-6",
-    "claude-haiku-4-5",
-];
+pub const CLAUDE_CLI_MODELS: &[&str] =
+    &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"];
 
 pub const OPENROUTER_MODEL_PRESETS: &[&str] = &[
     "openai/gpt-5.6-terra",
@@ -225,10 +222,7 @@ pub async fn model_options_for_provider_with_auth_async(
 
     match (provider, method) {
         ("gemini", ProviderAuthMethod::Cli) => {
-            if resolve_installed_cli_binary("gemini")
-                .map(|(bin, _)| bin)
-                == Some("agy")
-            {
+            if resolve_installed_cli_binary("gemini").map(|(bin, _)| bin) == Some("agy") {
                 let agy_models = fetch_agy_models_cached().await;
                 if !agy_models.is_empty() {
                     return agy_models;
@@ -296,7 +290,10 @@ pub async fn fetch_agy_models_cached() -> Vec<String> {
     }
 
     let fetched = tokio::task::spawn_blocking(|| {
-        let output = std::process::Command::new("agy").arg("models").output().ok()?;
+        let output = std::process::Command::new("agy")
+            .arg("models")
+            .output()
+            .ok()?;
         if !output.status.success() {
             return None;
         }
@@ -509,25 +506,15 @@ mod tests {
     #[tokio::test]
     async fn test_auth_method_aware_models_for_oauth_and_cli() {
         let cfg = MintConfig::default();
-        let openai_oauth = model_options_for_provider_with_auth_async(
-            &cfg,
-            "openai",
-            "",
-            None,
-            Some("oauth"),
-        )
-        .await;
+        let openai_oauth =
+            model_options_for_provider_with_auth_async(&cfg, "openai", "", None, Some("oauth"))
+                .await;
         assert!(openai_oauth.contains(&"gpt-5.3-codex".to_string()));
         assert!(!openai_oauth.contains(&"gpt-5.6-luna".to_string()));
 
-        let claude_cli = model_options_for_provider_with_auth_async(
-            &cfg,
-            "anthropic",
-            "",
-            None,
-            Some("cli"),
-        )
-        .await;
+        let claude_cli =
+            model_options_for_provider_with_auth_async(&cfg, "anthropic", "", None, Some("cli"))
+                .await;
         assert!(claude_cli.contains(&"claude-sonnet-4-6".to_string()));
     }
 }
