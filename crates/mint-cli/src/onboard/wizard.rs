@@ -351,12 +351,14 @@ impl OnboardWizard {
             config.api_key.clone()
         };
 
-        let gemini_auth_method = mint_core::provider_auth::auth_method_for_provider(&config, "gemini")
-            .as_str()
-            .to_string();
-        let openai_auth_method = mint_core::provider_auth::auth_method_for_provider(&config, "openai")
-            .as_str()
-            .to_string();
+        let gemini_auth_method =
+            mint_core::provider_auth::auth_method_for_provider(&config, "gemini")
+                .as_str()
+                .to_string();
+        let openai_auth_method =
+            mint_core::provider_auth::auth_method_for_provider(&config, "openai")
+                .as_str()
+                .to_string();
         let anthropic_auth_method =
             mint_core::provider_auth::auth_method_for_provider(&config, "anthropic")
                 .as_str()
@@ -1558,16 +1560,9 @@ impl OnboardWizard {
                     .as_deref()
                     .or(rec.account_id.as_deref())
                     .unwrap_or("imported session");
-                match provider {
-                    "gemini" => {
-                        self.gemini_auth_method = "oauth".to_string();
-                        self.config.gemini_auth_method = "oauth".to_string();
-                    }
-                    "openai" => {
-                        self.openai_auth_method = "oauth".to_string();
-                        self.config.openai_auth_method = "oauth".to_string();
-                    }
-                    _ => {}
+                if provider == "openai" {
+                    self.openai_auth_method = "oauth".to_string();
+                    self.config.openai_auth_method = "oauth".to_string();
                 }
                 self.oauth_feedback = Some((true, format!("Imported {who} ({})", rec.source)));
             }
@@ -1621,7 +1616,12 @@ impl OnboardWizard {
         Line::from(spans)
     }
 
-    fn render_non_apikey_box(&self, provider: &str, method: &str, is_focused: bool) -> Paragraph<'static> {
+    fn render_non_apikey_box(
+        &self,
+        provider: &str,
+        method: &str,
+        is_focused: bool,
+    ) -> Paragraph<'static> {
         let status = mint_core::provider_auth::provider_auth_status(&self.config, provider);
         let border_color = if is_focused { TEXT } else { SUBTLE };
         let title_label = match (provider, method) {
@@ -1643,10 +1643,7 @@ impl OnboardWizard {
                     Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
                 ));
             } else if status.oauth_connected {
-                let who = status
-                    .account_label
-                    .as_deref()
-                    .unwrap_or("active session");
+                let who = status.account_label.as_deref().unwrap_or("active session");
                 line_spans.push(Span::styled(
                     format!("✔ Connected ({who})  "),
                     Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
@@ -1703,7 +1700,9 @@ impl OnboardWizard {
             .border_style(Style::default().fg(border_color))
             .title(Span::styled(
                 title_label,
-                Style::default().fg(if is_focused { TEXT } else { MUTED }).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(if is_focused { TEXT } else { MUTED })
+                    .add_modifier(Modifier::BOLD),
             ));
         Paragraph::new(Line::from(line_spans)).block(block)
     }
@@ -1992,8 +1991,10 @@ impl OnboardWizard {
                     }
                     KeyCode::Enter => {
                         if self.gemini_auth_method == "oauth" {
-                            let st =
-                                mint_core::provider_auth::provider_auth_status(&self.config, "gemini");
+                            let st = mint_core::provider_auth::provider_auth_status(
+                                &self.config,
+                                "gemini",
+                            );
                             if st.oauth_connected {
                                 self.gemini_focus = 1;
                             } else {
@@ -2263,8 +2264,8 @@ impl OnboardWizard {
             }
         } else {
             // Text field (or OAuth/CLI status box when provider auth != api_key)
-            let non_api_key_mode =
-                matches!(svc_key, "openai" | "anthropic") && self.auth_method_for(svc_key) != "api_key";
+            let non_api_key_mode = matches!(svc_key, "openai" | "anthropic")
+                && self.auth_method_for(svc_key) != "api_key";
             if non_api_key_mode && focused_field_rel == 0 {
                 match key.code {
                     KeyCode::Left => self.cycle_auth_method(svc_key, -1),
@@ -2277,8 +2278,10 @@ impl OnboardWizard {
                     }
                     KeyCode::Enter => {
                         if svc_key == "openai" && self.openai_auth_method == "oauth" {
-                            let st =
-                                mint_core::provider_auth::provider_auth_status(&self.config, "openai");
+                            let st = mint_core::provider_auth::provider_auth_status(
+                                &self.config,
+                                "openai",
+                            );
                             if !st.oauth_connected {
                                 self.trigger_provider_oauth("openai");
                                 return None;
@@ -2520,10 +2523,10 @@ impl OnboardWizard {
             .margin(1)
             .constraints([
                 Constraint::Length(1),                                               // Subtitle
-                Constraint::Length(1),                                               // Auth method bar
-                Constraint::Length(3),                                               // Key input / OAuth box
-                Constraint::Length(1),                                               // Tip line
-                Constraint::Min(8), // Vertical Model List
+                Constraint::Length(1), // Auth method bar
+                Constraint::Length(3), // Key input / OAuth box
+                Constraint::Length(1), // Tip line
+                Constraint::Min(8),    // Vertical Model List
                 Constraint::Length(if self.is_custom_gemini_model { 3 } else { 0 }), // Custom input
                 Constraint::Length(2), // Bottom Action Hint
             ])
@@ -2534,7 +2537,10 @@ impl OnboardWizard {
             "Gemini is the primary engine powering Mint CLI. Choose API Key, Google OAuth, or CLI Bridge."
         ).style(Style::default().fg(MUTED));
         frame.render_widget(subtitle, chunks[0]);
-        frame.render_widget(Paragraph::new(self.render_auth_method_bar("gemini")), chunks[1]);
+        frame.render_widget(
+            Paragraph::new(self.render_auth_method_bar("gemini")),
+            chunks[1],
+        );
 
         // Key Input Box (or OAuth / CLI box)
         let is_key_focused = self.gemini_focus == 0;
@@ -2612,9 +2618,15 @@ impl OnboardWizard {
         // Tip line
         let tip_text = if is_key_focused {
             match self.gemini_auth_method.as_str() {
-                "oauth" => "Press [Ctrl+O] to sign in with Google, [Ctrl+I] to import CLI session, or [Tab] for models.",
-                "cli" => "Uses local `agy` or `gemini` CLI. Press [Tab]/[Enter] for models, or [Ctrl+A] to switch auth.",
-                _ => "Paste with Ctrl+V. Press [Enter] or [Tab] to switch to model list, or [Ctrl+A] for OAuth/CLI.",
+                "oauth" => {
+                    "Press [Ctrl+O] to sign in with Google, [Ctrl+I] to import CLI session, or [Tab] for models."
+                }
+                "cli" => {
+                    "Uses local `agy` or `gemini` CLI. Press [Tab]/[Enter] for models, or [Ctrl+A] to switch auth."
+                }
+                _ => {
+                    "Paste with Ctrl+V. Press [Enter] or [Tab] to switch to model list, or [Ctrl+A] for OAuth/CLI."
+                }
             }
         } else {
             "Use [↑/↓] to select a model. Press [Enter] to continue, or [Tab] to edit credentials."

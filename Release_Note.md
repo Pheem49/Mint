@@ -23,5 +23,11 @@
 - **Enable Tool Panel File Drop on Web UI (`MintDashboard.tsx`)**: Enabled `onDropWorkspaceFile` on `ToolSurfacePage` for Web UI (matching Desktop UI) so workspace files can be dragged directly into the side Tool Panel.
 - **Fix Dragging `ViewedImages` Thumbnails (`ViewedImages.tsx`, `ChatMessageItem.tsx`, `ChatPanel.tsx`, `AgentActivityTable.tsx`)**: Passed `workspacePath` (`root`) and normalized paths via `resolveWorkspaceRelativePath` in `handleDragStart`, resolving `"This file is outside its source workspace."` when dragging image thumbnails into the Tool Panel.
 
+## Provider Auth ToS Compliance & Hardening (CLI, Desktop & Web)
+- **Removed Gemini CLI Credential Harvesting (`provider_auth.rs`, `commands_auth.rs`, `auth_popup.rs`, `wizard.rs`, `config.rs`, `ProviderAuthSelector.tsx`)**:
+  - Removed reading and automatic fallback of `~/.gemini/oauth_creds.json` (`read_gemini_cli_credentials`, `parse_gemini_oauth_file`) to comply with Google Terms of Service.
+  - Disabled `gemini` in `import_cli_credentials`, `/auth import`, `mint auth import`, TUI `/auth` popup (`i` shortcut), onboarding wizard, and Desktop/Web Settings (`ProviderAuthSelector`), keeping CLI session import scoped to OpenAI (`~/.codex/auth.json`).
+  - Clarified **Google Account (OAuth)** mode as BYO Google Cloud OAuth (`GEMINI_OAUTH_CLIENT_ID`) targeting the public Gemini API, while preserving full support for official CLI Bridges (`agy`, `gemini`, `claude`, `codex`) and OpenAI Codex OAuth.
+
 ## Version Bump to `v1.18.2` (Workspace-Wide)
 - Updated all workspace and app manifests from `1.18.1` to `1.18.2` across `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `apps/mint-companion/package.json`, `apps/mint-companion/src-tauri/tauri.conf.json`, `BUILD_AND_RELEASE.md`, and CLI TUI labels (`crates/mint-cli/src/onboard/wizard.rs`, `crates/mint-cli/src/setup.rs`).

@@ -153,7 +153,7 @@ pub enum AuthCommand {
     },
     /// Force-refresh the stored OAuth token for a provider.
     Refresh { provider: String },
-    /// Import an existing local CLI OAuth session (~/.codex/auth.json or ~/.gemini/oauth_creds.json).
+    /// Import an existing local CLI OAuth session (~/.codex/auth.json).
     Import { provider: String },
     /// Switch a provider's auth method (api_key | oauth | cli).
     Mode { provider: String, method: String },
@@ -229,6 +229,9 @@ pub async fn handle_usage(refresh: bool, stats: bool, days: u32) -> Result<()> {
     }
     let config = load_config()?;
     let report = mint_core::provider_usage::fetch_provider_usage(&config, refresh).await;
-    println!("{}", mint_core::provider_usage::format_usage_markdown(&report));
+    println!(
+        "{}",
+        mint_core::provider_usage::format_usage_markdown(&report)
+    );
     Ok(())
 }

@@ -70,7 +70,7 @@ const LABELS: Record<SupportedAuthProvider, {
   },
   gemini: {
     oauthTitle: 'Google Account (OAuth)',
-    oauthSubtitle: 'Use your Google / Gemini CLI OAuth session — no API key required',
+    oauthSubtitle: 'Use your own Google Cloud OAuth Client ID (GEMINI_OAUTH_CLIENT_ID) — no API key required',
     signInLabel: 'Sign in with Google',
     cliName: 'agy / Gemini CLI',
     cliHint: 'Uses locally installed `agy` (Antigravity CLI) or `gemini` CLI session',
@@ -436,16 +436,18 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
                 <ShieldCheck size={13} />
                 {busyAction === 'login' ? 'Starting sign-in...' : meta.signInLabel}
               </button>
-              <button
-                type="button"
-                className="btn-secondary btn-small"
-                disabled={busyAction !== null}
-                onClick={handleImportCli}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-              >
-                <Download size={13} />
-                {busyAction === 'import' ? 'Importing...' : `Import ${meta.cliName} Session`}
-              </button>
+              {provider === 'openai' && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-small"
+                  disabled={busyAction !== null}
+                  onClick={handleImportCli}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <Download size={13} />
+                  {busyAction === 'import' ? 'Importing...' : `Import ${meta.cliName} Session`}
+                </button>
+              )}
             </div>
           )}
           {pendingSession && (

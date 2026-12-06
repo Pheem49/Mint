@@ -102,7 +102,7 @@ pub struct ProviderTokenRecord {
     pub account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// Where this credential came from: `"mint_oauth"`, `"codex_cli"`, `"gemini_cli"`.
+    /// Where this credential came from: `"mint_oauth"`, `"codex_cli"`.
     #[serde(default = "default_source")]
     pub source: String,
     /// Optional OAuth client ID used to mint/refresh this token (for Google custom client IDs).
@@ -254,10 +254,7 @@ fn save_store_to(path: &Path, store: &ProviderAuthStoreFile) -> Result<(), Provi
 
 pub fn load_stored_token(provider: &str) -> Option<ProviderTokenRecord> {
     let path = provider_auth_store_path().ok()?;
-    load_store_from(&path)
-        .ok()?
-        .providers
-        .remove(provider)
+    load_store_from(&path).ok()?.providers.remove(provider)
 }
 
 pub fn save_stored_token(record: ProviderTokenRecord) -> Result<(), ProviderAuthError> {
@@ -373,9 +370,7 @@ pub fn provider_is_configured(config: &MintConfig, provider: &str) -> bool {
                     .map(|v| !v.trim().is_empty())
                     .unwrap_or(false)
         }
-        ("gemini", ProviderAuthMethod::OAuth) => {
-            load_stored_token("gemini").is_some() || read_gemini_cli_credentials().is_some()
-        }
+        ("gemini", ProviderAuthMethod::OAuth) => load_stored_token("gemini").is_some(),
         ("gemini", ProviderAuthMethod::Cli) => is_cli_binary_installed("gemini"),
         ("anthropic", ProviderAuthMethod::ApiKey) => {
             !config.anthropic_api_key.trim().is_empty()
@@ -440,7 +435,9 @@ fn find_binary_on_path(binary: &str) -> Option<PathBuf> {
 
 /// Maps a Mint provider ID to its primary CLI binary name.
 pub fn cli_binary_name_for_provider(provider: &str) -> Option<&'static str> {
-    cli_binary_candidates_for_provider(provider).first().copied()
+    cli_binary_candidates_for_provider(provider)
+        .first()
+        .copied()
 }
 
 /// Detects whether any supported CLI binary for `provider` is installed on `PATH`,
@@ -500,16 +497,6 @@ fn codex_auth_file_path() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".codex").join("auth.json"))
 }
 
-fn gemini_oauth_file_path() -> Option<PathBuf> {
-    if let Ok(gemini_home) = std::env::var("GEMINI_CLI_HOME") {
-        let trimmed = gemini_home.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed).join(".gemini").join("oauth_creds.json"));
-        }
-    }
-    dirs::home_dir().map(|h| h.join(".gemini").join("oauth_creds.json"))
-}
-
 /// Reads an existing Codex CLI session from `~/.codex/auth.json`.
 pub fn read_codex_cli_credentials() -> Option<ProviderTokenRecord> {
     let path = codex_auth_file_path()?;
@@ -534,9 +521,8 @@ pub(crate) fn parse_codex_auth_file(path: &Path) -> Option<ProviderTokenRecord> 
         .map(str::to_string);
     let id_token = tokens.get("id_token").and_then(Value::as_str);
 
-    let (jwt_email, jwt_account_id, jwt_exp) = extract_openai_jwt_claims(
-        id_token.unwrap_or(&access_token),
-    );
+    let (jwt_email, jwt_account_id, jwt_exp) =
+        extract_openai_jwt_claims(id_token.unwrap_or(&access_token));
     let account_id = tokens
         .get("account_id")
         .and_then(Value::as_str)
@@ -560,58 +546,12 @@ pub(crate) fn parse_codex_auth_file(path: &Path) -> Option<ProviderTokenRecord> 
     })
 }
 
-/// Reads an existing Gemini CLI OAuth session from `~/.gemini/oauth_creds.json`.
-pub fn read_gemini_cli_credentials() -> Option<ProviderTokenRecord> {
-    let path = gemini_oauth_file_path()?;
-    parse_gemini_oauth_file(&path)
-}
-
-pub(crate) fn parse_gemini_oauth_file(path: &Path) -> Option<ProviderTokenRecord> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let json: Value = serde_json::from_str(&raw).ok()?;
-    let access_token = json
-        .get("access_token")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?
-        .to_string();
-    let refresh_token = json
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    // Gemini CLI stores `expiry_date` in milliseconds since epoch.
-    let expires_at = json
-        .get("expiry_date")
-        .and_then(Value::as_i64)
-        .map(|ms| if ms > 10_000_000_000 { ms / 1000 } else { ms });
-    let id_token = json.get("id_token").and_then(Value::as_str);
-    let email = id_token.and_then(|tok| decode_jwt_payload(tok).and_then(|v| {
-        v.get("email").and_then(Value::as_str).map(str::to_string)
-    }));
-
-    Some(ProviderTokenRecord {
-        provider: "gemini".to_string(),
-        access_token,
-        refresh_token,
-        expires_at,
-        account_id: None,
-        email,
-        source: "gemini_cli".to_string(),
-        client_id: json
-            .get("client_id")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        client_secret: json
-            .get("client_secret")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    })
-}
-
-/// Explicitly imports credentials from `~/.codex/auth.json` or `~/.gemini/oauth_creds.json`
-/// into Mint's own `provider-auth.json` store.
+/// Explicitly imports credentials from `~/.codex/auth.json` into Mint's own
+/// `provider-auth.json` store.
+///
+/// Note: Importing `~/.gemini/oauth_creds.json` from Gemini CLI is intentionally
+/// disabled to comply with Google Terms of Service (use Gemini CLI Bridge via
+/// `agy`/`gemini`, an API key, or your own `GEMINI_OAUTH_CLIENT_ID` instead).
 pub fn import_cli_credentials(provider: &str) -> Result<ProviderTokenRecord, ProviderAuthError> {
     let record = match provider {
         "openai" => read_codex_cli_credentials().ok_or_else(|| {
@@ -620,12 +560,11 @@ pub fn import_cli_credentials(provider: &str) -> Result<ProviderTokenRecord, Pro
                 "No Codex CLI session found at ~/.codex/auth.json — run `codex login` or use Sign in with ChatGPT.".into(),
             )
         })?,
-        "gemini" => read_gemini_cli_credentials().ok_or_else(|| {
-            ProviderAuthError::NotConnected(
-                "gemini".into(),
-                "No Gemini CLI session found at ~/.gemini/oauth_creds.json — run `gemini` to sign in with Google first.".into(),
-            )
-        })?,
+        "gemini" => {
+            return Err(ProviderAuthError::OAuthFailed(
+                "Importing ~/.gemini/oauth_creds.json is disabled to comply with Google Terms of Service. Use Gemini CLI Bridge (`agy` / `gemini`), an API key, or your own GEMINI_OAUTH_CLIENT_ID.".into(),
+            ));
+        }
         other => return Err(ProviderAuthError::UnsupportedProvider(other.into())),
     };
     save_stored_token(record.clone())?;
@@ -662,7 +601,6 @@ fn load_effective_token_from(
     if allow_cli_fallback {
         match provider {
             "openai" => read_codex_cli_credentials(),
-            "gemini" => read_gemini_cli_credentials(),
             _ => None,
         }
     } else {
@@ -1190,7 +1128,7 @@ async fn begin_provider_oauth_session_internal(
             let (client_id, client_secret) = resolve_google_oauth_client(config);
             let Some(cid) = client_id else {
                 return Err(ProviderAuthError::OAuthFailed(
-                    "No Google OAuth Client ID configured (set GEMINI_OAUTH_CLIENT_ID) — run `gemini` CLI once to sign in and use Import CLI Session, or configure a Google OAuth Client ID.".into(),
+                    "No Google OAuth Client ID configured (set GEMINI_OAUTH_CLIENT_ID). Configure your own Google Cloud OAuth Client ID, or switch Gemini auth mode to CLI Bridge (`agy` / `gemini`) or API Key.".into(),
                 ));
             };
             let listener_opt = TcpListener::bind(("127.0.0.1", 0)).await.ok();
@@ -1204,7 +1142,9 @@ async fn begin_provider_oauth_session_internal(
                 "{GOOGLE_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
                 url_encode(&cid),
                 url_encode(&redirect_uri),
-                url_encode("openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"),
+                url_encode(
+                    "openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"
+                ),
                 url_encode(&challenge),
                 url_encode(&state),
             );
@@ -1442,13 +1382,8 @@ async fn start_gemini_google_oauth(
         });
 
     let Some(client_id) = client_id else {
-        // If Gemini CLI credentials already exist on disk, import them seamlessly!
-        if let Some(imported) = read_gemini_cli_credentials() {
-            save_stored_token(imported.clone())?;
-            return Ok(imported);
-        }
         return Err(ProviderAuthError::OAuthFailed(
-            "No Google OAuth Client ID configured (set GEMINI_OAUTH_CLIENT_ID) and no Gemini CLI session found at ~/.gemini/oauth_creds.json. Run `gemini` CLI once to sign in, then click Import CLI Session, or set GEMINI_OAUTH_CLIENT_ID.".into(),
+            "No Google OAuth Client ID configured (set GEMINI_OAUTH_CLIENT_ID). Configure your own Google Cloud OAuth Client ID, or switch Gemini auth mode to CLI Bridge (`agy` / `gemini`) or API Key.".into(),
         ));
     };
 
@@ -1482,7 +1417,9 @@ async fn start_gemini_google_oauth(
         "{GOOGLE_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
         url_encode(&client_id),
         url_encode(&redirect_uri),
-        url_encode("openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"),
+        url_encode(
+            "openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"
+        ),
         url_encode(&challenge),
         url_encode(&state),
     );
@@ -1503,7 +1440,11 @@ async fn start_gemini_google_oauth(
     }
 
     let client = crate::HTTP_CLIENT.clone();
-    let resp = client.post(GOOGLE_OAUTH_TOKEN_URL).form(&form).send().await?;
+    let resp = client
+        .post(GOOGLE_OAUTH_TOKEN_URL)
+        .form(&form)
+        .send()
+        .await?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -1583,7 +1524,9 @@ async fn wait_for_oauth_callback(
                     "<h2>OAuth state mismatch</h2><p>Please try signing in again from Mint Agent.</p>",
                 )
                 .await;
-                return Err(ProviderAuthError::OAuthFailed("OAuth state mismatch".into()));
+                return Err(ProviderAuthError::OAuthFailed(
+                    "OAuth state mismatch".into(),
+                ));
             }
 
             let _ = write_html_response(
@@ -1648,7 +1591,6 @@ pub fn provider_auth_status(config: &MintConfig, provider: &str) -> ProviderAuth
     let stored = load_stored_token(provider);
     let detected_cli_creds = match provider {
         "openai" => read_codex_cli_credentials(),
-        "gemini" => read_gemini_cli_credentials(),
         _ => None,
     };
     let effective_oauth = stored.as_ref().or(detected_cli_creds.as_ref());
@@ -1729,7 +1671,7 @@ pub fn provider_auth_status(config: &MintConfig, provider: &str) -> ProviderAuth
                     .and_then(|r| r.email.as_deref().or(r.account_id.as_deref()))
                     .unwrap_or("session");
                 format!(
-                    "OAuth token expired ({who}) — re-authenticate via CLI or set GEMINI_OAUTH_CLIENT_ID"
+                    "OAuth token expired ({who}) — re-authenticate via Google OAuth (GEMINI_OAUTH_CLIENT_ID) or switch to CLI Bridge / API Key"
                 )
             } else if let Some(rec) = effective_oauth {
                 let who = rec
@@ -2038,7 +1980,9 @@ pub(crate) fn decode_jwt_payload(jwt: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub(crate) fn extract_openai_jwt_claims(jwt: &str) -> (Option<String>, Option<String>, Option<i64>) {
+pub(crate) fn extract_openai_jwt_claims(
+    jwt: &str,
+) -> (Option<String>, Option<String>, Option<i64>) {
     let Some(payload) = decode_jwt_payload(jwt) else {
         return (None, None, None);
     };
@@ -2074,8 +2018,9 @@ fn token_record_from_openai_response(
     let expires_in = payload.get("expires_in").and_then(Value::as_i64);
     let id_token = payload.get("id_token").and_then(Value::as_str);
 
-    let (id_email, id_acct, id_exp) =
-        id_token.map(extract_openai_jwt_claims).unwrap_or((None, None, None));
+    let (id_email, id_acct, id_exp) = id_token
+        .map(extract_openai_jwt_claims)
+        .unwrap_or((None, None, None));
     let (acc_email, acc_acct, acc_exp) = extract_openai_jwt_claims(&access_token);
 
     let expires_at = expires_in
@@ -2165,10 +2110,7 @@ fn url_decode(input: &str) -> String {
             b'%' if i + 2 < bytes.len() => {
                 if let (Ok(hex), Ok(val)) = (
                     std::str::from_utf8(&bytes[i + 1..i + 3]),
-                    u8::from_str_radix(
-                        std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
-                        16,
-                    ),
+                    u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16),
                 ) {
                     let _ = hex;
                     out.push(val);
@@ -2227,7 +2169,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_codex_and_gemini_cli_credential_files() {
+    fn parses_codex_cli_credential_file_and_rejects_gemini_cli_import() {
         let dir = std::env::temp_dir().join(format!("mint_pauth_{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2244,17 +2186,12 @@ mod tests {
         assert_eq!(codex.account_id.as_deref(), Some("acct_codex"));
         assert_eq!(codex.source, "codex_cli");
 
-        let gemini_file = dir.join("gemini_oauth.json");
-        std::fs::write(
-            &gemini_file,
-            r#"{"access_token":"gem_tok","refresh_token":"gem_ref","expiry_date":1900000000000}"#,
-        )
-        .unwrap();
-        let gemini = parse_gemini_oauth_file(&gemini_file).expect("should parse gemini oauth");
-        assert_eq!(gemini.provider, "gemini");
-        assert_eq!(gemini.access_token, "gem_tok");
-        assert_eq!(gemini.expires_at, Some(1900000000));
-        assert_eq!(gemini.source, "gemini_cli");
+        let gemini_err = import_cli_credentials("gemini")
+            .expect_err("importing Gemini CLI oauth_creds.json must be disabled");
+        assert!(
+            gemini_err.to_string().contains("Google Terms of Service"),
+            "unexpected error: {gemini_err}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2280,15 +2217,27 @@ mod tests {
         );
         save_store_to(&store_path, &store).unwrap();
         let loaded = load_store_from(&store_path).unwrap();
-        assert_eq!(loaded.providers.get("openai").unwrap().access_token, "secret_tok");
+        assert_eq!(
+            loaded.providers.get("openai").unwrap().access_token,
+            "secret_tok"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn auth_method_parsing_handles_aliases() {
-        assert_eq!(ProviderAuthMethod::parse("api_key"), ProviderAuthMethod::ApiKey);
-        assert_eq!(ProviderAuthMethod::parse("oauth"), ProviderAuthMethod::OAuth);
-        assert_eq!(ProviderAuthMethod::parse("chatgpt"), ProviderAuthMethod::OAuth);
+        assert_eq!(
+            ProviderAuthMethod::parse("api_key"),
+            ProviderAuthMethod::ApiKey
+        );
+        assert_eq!(
+            ProviderAuthMethod::parse("oauth"),
+            ProviderAuthMethod::OAuth
+        );
+        assert_eq!(
+            ProviderAuthMethod::parse("chatgpt"),
+            ProviderAuthMethod::OAuth
+        );
         assert_eq!(ProviderAuthMethod::parse("cli"), ProviderAuthMethod::Cli);
         assert_eq!(ProviderAuthMethod::parse("codex"), ProviderAuthMethod::Cli);
         assert_eq!(ProviderAuthMethod::parse(""), ProviderAuthMethod::ApiKey);
@@ -2416,8 +2365,7 @@ mod tests {
 
         let refresh_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let api_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let base_url =
-            spawn_mock_oauth_server(refresh_hits.clone(), api_hits.clone(), false).await;
+        let base_url = spawn_mock_oauth_server(refresh_hits.clone(), api_hits.clone(), false).await;
         let token_url = format!("{base_url}/token");
         let probe_url = format!("{base_url}/probe");
 
@@ -2460,8 +2408,7 @@ mod tests {
 
         let refresh_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let api_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let base_url =
-            spawn_mock_oauth_server(refresh_hits.clone(), api_hits.clone(), true).await;
+        let base_url = spawn_mock_oauth_server(refresh_hits.clone(), api_hits.clone(), true).await;
         let token_url = format!("{base_url}/token");
         let probe_url = format!("{base_url}/probe");
 
@@ -2547,10 +2494,7 @@ mod tests {
             OAuthSessionPollResult::Pending { .. }
         ));
 
-        let pasted = format!(
-            "{}?code=manual_code_99&state={state}",
-            start.redirect_uri
-        );
+        let pasted = format!("{}?code=manual_code_99&state={state}", start.redirect_uri);
         let rec = complete_provider_oauth_manual(&start.session_id, &pasted)
             .await
             .unwrap();
@@ -2605,7 +2549,9 @@ mod tests {
                     hits_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
                 let _ = socket
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
                     .await;
             }
         });

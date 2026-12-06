@@ -100,15 +100,20 @@ Use `/help` to explore commands. See the [usage guide](docs/USAGE.md) for more.
 
 See [features and integrations](docs/FEATURES.md) for details.
 
-### OAuth-based Provider Authentication (Demo)
+### OAuth & CLI-Bridge Provider Authentication (Preview)
 
-Mint includes an experimental **OAuth & CLI-bridge authentication** mode that lets you connect existing AI subscriptions without needing separate metered API keys, along with a live **View Usage** quota panel (`/usage`, `mint usage`, and Model Selector).
+Mint includes **OAuth & CLI-bridge authentication** modes alongside standard API keys, plus a live **View Usage** quota panel (`/usage`, `mint usage`, and Model Selector):
 
-> **Note:** This feature is currently in **Demo / Preview** and officially supports **2 providers** in Phase 1:
-> - **OpenAI** — ChatGPT Subscription (OAuth PKCE) or local `codex` CLI
-> - **Google Gemini** — Google Account (OAuth) or local `agy` (Antigravity CLI) / `gemini` CLI
+> **Supported Providers & Auth Modes:**
+> - **OpenAI** — API Key, ChatGPT Subscription (Codex OAuth PKCE / `~/.codex/auth.json`), or local `codex` CLI bridge
+> - **Google Gemini** — API Key, Google Account OAuth (BYO Google Cloud `GEMINI_OAUTH_CLIENT_ID`), or local `agy` (Antigravity CLI) / `gemini` CLI bridge
+> - **Anthropic Claude** — API Key or local `claude` (Claude Code CLI) bridge
 >
-> Configure it via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal. Additional providers are planned for future releases.
+> **Terms of Service & Safety Notes:**
+> - **CLI Bridges** invoke official, unmodified local CLI binaries (`agy`, `gemini`, `codex`, `claude`) using their documented headless JSON modes — intended for personal local use with your own authenticated session (do not pool, proxy, or resell consumer subscriptions across multiple users).
+> - **No Gemini/Claude CLI Token Harvesting:** To comply with Google and Anthropic Terms of Service, Mint does **not** read or import `~/.gemini/oauth_creds.json` or `~/.claude/` credentials. For direct API integrations or multi-user/commercial deployments, use standard provider API keys (or your own Google Cloud OAuth Client ID for Gemini).
+>
+> Configure authentication via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal.
 
 ### Headless Browser & Future Vision
 

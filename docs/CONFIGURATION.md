@@ -48,6 +48,28 @@ http://127.0.0.1:3212/context
 
 Browser automation is headless-only. Agents run headless Chrome through `run_shell`, and `mint browser run` starts a managed headless browser on a dynamic loopback port with a temporary profile. Set `browserExecutable` to choose a specific Chromium-based binary. See [Headless Browser](HEADLESS_BROWSER.md).
 
+## Provider Authentication & Terms of Service
+
+Mint supports three provider authentication methods — **API Key**, **OAuth**, and **CLI Bridge** — configurable via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal:
+
+| Provider | API Key | OAuth | CLI Bridge |
+| --- | --- | --- | --- |
+| **OpenAI** | `OPENAI_API_KEY` | ChatGPT Subscription (Codex OAuth PKCE / `~/.codex/auth.json`) | `codex` CLI (`codex exec --json`) |
+| **Google Gemini** | `GEMINI_API_KEY` | BYO Google Cloud OAuth (`GEMINI_OAUTH_CLIENT_ID`) targeting `generativelanguage.googleapis.com` | `agy` (Antigravity CLI) or `gemini` CLI (`--output-format stream-json`) |
+| **Anthropic Claude** | `ANTHROPIC_API_KEY` | Not offered (per Anthropic policy) | `claude` CLI (`claude -p --output-format stream-json`) |
+
+### Token storage & revocation
+
+- OAuth tokens minted or imported by Mint are stored locally in `provider-auth.json` inside the Mint config directory (e.g. `~/.config/mint/provider-auth.json`), created with `0600` permissions on Unix.
+- Use `/auth logout <provider>` or `mint auth logout <provider>` (or **Disconnect** in Settings) to remove stored sessions. For Google OAuth, Mint also calls Google's revocation endpoint (`oauth2.googleapis.com/revoke`) on a best-effort basis.
+- To use **Google Account (OAuth)** for Gemini, create a **Desktop app** OAuth 2.0 Client ID in your own Google Cloud project with the **Generative Language API** enabled, then configure `GEMINI_OAUTH_CLIENT_ID` (and `GEMINI_OAUTH_CLIENT_SECRET` if required) via environment variables or **Settings → General**.
+
+### Terms of Service & acceptable use
+
+- **No Gemini or Claude CLI credential harvesting:** To comply with Google and Anthropic Terms of Service, Mint does **not** read, import, or fall back to `~/.gemini/oauth_creds.json` or `~/.claude/` credentials.
+- **Official CLI Bridges:** `agy`, `gemini`, `codex`, and `claude` CLI modes execute your locally installed, unmodified official binaries using their documented headless JSON flags. They are intended for personal local use under your own authenticated session.
+- **Personal vs. multi-user / commercial deployments:** Do not pool, share, proxy, or resell consumer subscription plans (ChatGPT Plus/Pro, Claude Pro/Max, or Antigravity/Gemini consumer tiers) across multiple end users. For hosted, multi-user, or commercial workflows, use standard pay-as-you-go **API keys** (or require each user to authenticate with their own credentials).
+
 ## Webhook Integrations
 
 LINE and WhatsApp webhook listeners bind to localhost by default. Read

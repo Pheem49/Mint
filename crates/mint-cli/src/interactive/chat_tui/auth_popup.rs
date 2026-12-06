@@ -131,7 +131,11 @@ impl AuthPopupState {
         if status.supported_methods.len() <= 1 {
             self.feedback = Some((
                 false,
-                format!("{} only supports `{}` mode.", provider_title(&status.provider), status.auth_method),
+                format!(
+                    "{} only supports `{}` mode.",
+                    provider_title(&status.provider),
+                    status.auth_method
+                ),
             ));
             return;
         }
@@ -175,7 +179,11 @@ impl AuthPopupState {
         let provider = status.provider.clone();
         let (tx, rx) = mpsc::channel();
         self.action_rx = Some(rx);
-        self.busy_label = Some(format!("Testing {} ({})...", provider_title(&provider), status.auth_method));
+        self.busy_label = Some(format!(
+            "Testing {} ({})...",
+            provider_title(&provider),
+            status.auth_method
+        ));
         self.feedback = None;
 
         std::thread::spawn(move || {
@@ -205,7 +213,10 @@ impl AuthPopupState {
         if !status.supported_methods.iter().any(|m| m == "oauth") {
             self.feedback = Some((
                 false,
-                format!("OAuth sign-in is not supported for {}.", provider_title(&status.provider)),
+                format!(
+                    "OAuth sign-in is not supported for {}.",
+                    provider_title(&status.provider)
+                ),
             ));
             return;
         }
@@ -213,7 +224,10 @@ impl AuthPopupState {
         let provider = status.provider.clone();
         let (tx, rx) = mpsc::channel();
         self.action_rx = Some(rx);
-        self.busy_label = Some(format!("Waiting for browser sign-in ({})...", provider_title(&provider)));
+        self.busy_label = Some(format!(
+            "Waiting for browser sign-in ({})...",
+            provider_title(&provider)
+        ));
         self.feedback = None;
 
         std::thread::spawn(move || {
@@ -233,7 +247,11 @@ impl AuthPopupState {
                             .unwrap_or("active session");
                         AuthActionOutcome {
                             ok: true,
-                            message: format!("Signed in to {} ({who}, via {}).", provider_title(&provider), rec.source),
+                            message: format!(
+                                "Signed in to {} ({who}, via {}).",
+                                provider_title(&provider),
+                                rec.source
+                            ),
                             updated_config: Some(cfg),
                         }
                     }
@@ -257,10 +275,17 @@ impl AuthPopupState {
         let Some(status) = self.selected_status().cloned() else {
             return;
         };
-        if !status.supported_methods.iter().any(|m| m == "oauth") {
+        if status.provider != "openai" {
             self.feedback = Some((
                 false,
-                format!("CLI OAuth import is not supported for {}.", provider_title(&status.provider)),
+                if status.provider == "gemini" {
+                    "Gemini CLI token import is disabled to comply with Google ToS. Use CLI Bridge (`agy`/`gemini`), API Key, or your own GEMINI_OAUTH_CLIENT_ID.".into()
+                } else {
+                    format!(
+                        "CLI OAuth import is not supported for {}.",
+                        provider_title(&status.provider)
+                    )
+                },
             ));
             return;
         }
@@ -268,8 +293,6 @@ impl AuthPopupState {
             Ok(rec) => {
                 if status.provider == "openai" {
                     self.config.openai_auth_method = "oauth".into();
-                } else if status.provider == "gemini" {
-                    self.config.gemini_auth_method = "oauth".into();
                 }
                 let _ = mint_core::save_config(&self.config);
                 self.reload_statuses();
@@ -280,7 +303,11 @@ impl AuthPopupState {
                     .unwrap_or("imported session");
                 self.feedback = Some((
                     true,
-                    format!("Imported {} session ({who}, via {}).", provider_title(&status.provider), rec.source),
+                    format!(
+                        "Imported {} session ({who}, via {}).",
+                        provider_title(&status.provider),
+                        rec.source
+                    ),
                 ));
             }
             Err(e) => {
@@ -318,7 +345,10 @@ impl AuthPopupState {
                                 .unwrap_or_default();
                             AuthActionOutcome {
                                 ok: true,
-                                message: format!("Refreshed {} OAuth token{exp}.", provider_title(&provider)),
+                                message: format!(
+                                    "Refreshed {} OAuth token{exp}.",
+                                    provider_title(&provider)
+                                ),
                                 updated_config: None,
                             }
                         }
@@ -346,7 +376,10 @@ impl AuthPopupState {
         if !status.supported_methods.iter().any(|m| m == "oauth") {
             self.feedback = Some((
                 false,
-                format!("No OAuth session to disconnect for {}.", provider_title(&status.provider)),
+                format!(
+                    "No OAuth session to disconnect for {}.",
+                    provider_title(&status.provider)
+                ),
             ));
             return;
         }
@@ -413,7 +446,11 @@ impl AuthPopupState {
             Span::styled(format!("  {ch} {label}"), Style::default().fg(BLUE))
         } else {
             Span::styled(
-                format!("  ({}/{})", (self.selected + 1).min(self.statuses.len().max(1)), self.statuses.len()),
+                format!(
+                    "  ({}/{})",
+                    (self.selected + 1).min(self.statuses.len().max(1)),
+                    self.statuses.len()
+                ),
                 Style::default().fg(MUTED),
             )
         };
@@ -491,7 +528,10 @@ impl AuthPopupState {
                 lines.push(Line::from(vec![
                     Span::raw(prefix),
                     Span::styled(format!("{badge_char} "), Style::default().fg(badge_color)),
-                    Span::styled(format!("{:<18}", provider_title(&s.provider)), Style::default().fg(TEXT)),
+                    Span::styled(
+                        format!("{:<18}", provider_title(&s.provider)),
+                        Style::default().fg(TEXT),
+                    ),
                     Span::styled(
                         format!("[{:<7}]  ", mode_label(&s.auth_method)),
                         Style::default().fg(BLUE),
@@ -526,11 +566,14 @@ impl AuthPopupState {
             " ↑/↓ select · ←/→ or m switch mode · t test connection · Esc close",
             Style::default().fg(MUTED),
         ));
+        let selected_provider = self.selected_status().map(|s| s.provider.as_str());
         if has_oauth {
-            lines.push(Line::styled(
-                " l sign in (OAuth) · i import CLI session · r refresh token · x logout",
-                Style::default().fg(MUTED),
-            ));
+            let oauth_hint = if selected_provider == Some("openai") {
+                " l sign in (OAuth) · i import CLI session · r refresh token · x logout"
+            } else {
+                " l sign in (OAuth) · r refresh token · x logout"
+            };
+            lines.push(Line::styled(oauth_hint, Style::default().fg(MUTED)));
         } else {
             lines.push(Line::styled(
                 " OAuth sign-in not available for this provider (use API Key or CLI Bridge)",

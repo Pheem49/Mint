@@ -32,8 +32,8 @@ pub(super) async fn cmd_usage_async(rest: &str, config: &MintConfig) -> SlashRes
             .unwrap_or_else(|_| get_usage_analytics(days, None));
         return message(format_analytics_markdown(&report));
     }
-    let force_refresh = trimmed.eq_ignore_ascii_case("refresh")
-        || trimmed.eq_ignore_ascii_case("--refresh");
+    let force_refresh =
+        trimmed.eq_ignore_ascii_case("refresh") || trimmed.eq_ignore_ascii_case("--refresh");
     let report = fetch_provider_usage(config, force_refresh).await;
     message(format_usage_markdown(&report))
 }
@@ -71,9 +71,9 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                     ],
                 };
             };
-            let manual_flag = rest_after_arg2
-                .split_whitespace()
-                .any(|f| f.eq_ignore_ascii_case("--manual") || f.eq_ignore_ascii_case("--no-browser"));
+            let manual_flag = rest_after_arg2.split_whitespace().any(|f| {
+                f.eq_ignore_ascii_case("--manual") || f.eq_ignore_ascii_case("--no-browser")
+            });
             let is_ssh = std::env::var_os("SSH_CONNECTION").is_some()
                 || std::env::var_os("SSH_TTY").is_some();
 
@@ -168,16 +168,10 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                 return SlashResponse::NeedsChoice {
                     command: "/auth import".into(),
                     title: "Import existing CLI OAuth session".into(),
-                    options: vec![
-                        SlashChoice {
-                            label: "OpenAI (~/.codex/auth.json)".into(),
-                            value: "openai".into(),
-                        },
-                        SlashChoice {
-                            label: "Google Gemini (~/.gemini/oauth_creds.json)".into(),
-                            value: "gemini".into(),
-                        },
-                    ],
+                    options: vec![SlashChoice {
+                        label: "OpenAI (~/.codex/auth.json)".into(),
+                        value: "openai".into(),
+                    }],
                 };
             };
             match import_cli_credentials(&p) {
@@ -328,7 +322,11 @@ fn render_auth_status(config: &MintConfig) -> SlashResponse {
         "| --- | --- | --- | --- |".to_string(),
     ];
     for s in statuses {
-        let ready_badge = if s.ready { "✅ Ready" } else { "⚠️ Not ready" };
+        let ready_badge = if s.ready {
+            "✅ Ready"
+        } else {
+            "⚠️ Not ready"
+        };
         let expiry_suffix = s
             .expires_at
             .map(|e| format!(" · {}", format_expiry_badge(e)))
@@ -389,7 +387,8 @@ mod tests {
         for (cmd, check) in [
             (
                 "/auth mode openai cli",
-                Box::new(|c: &MintConfig| c.openai_auth_method == "cli") as Box<dyn Fn(&MintConfig) -> bool>,
+                Box::new(|c: &MintConfig| c.openai_auth_method == "cli")
+                    as Box<dyn Fn(&MintConfig) -> bool>,
             ),
             (
                 "/auth mode gemini oauth",
@@ -409,7 +408,11 @@ mod tests {
             let resp = execute_async(&req, &mut config).await;
             match resp {
                 SlashResponse::Applied { effects, .. } => {
-                    assert!(effects.iter().any(|e| matches!(e, SlashEffect::ConfigChanged)));
+                    assert!(
+                        effects
+                            .iter()
+                            .any(|e| matches!(e, SlashEffect::ConfigChanged))
+                    );
                     assert!(check(&config), "config check failed for `{cmd}`");
                 }
                 _ => panic!("expected Applied for `{cmd}`"),
