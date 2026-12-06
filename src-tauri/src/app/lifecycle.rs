@@ -70,6 +70,71 @@ fn allow_media_permission_requests(window: &tauri::WebviewWindow) {
 )))]
 fn allow_media_permission_requests(_window: &tauri::WebviewWindow) {}
 
+/// On Linux X11 (especially GNOME/Mutter), undecorated GTK3 + WebKit2GTK windows
+/// (`decorations: false`) can receive pointer clicks inside the webview without
+/// being raised above overlapping windows due to missing WM frame grabs and
+/// focus-stealing prevention. Explicitly present the window with the real X11
+/// `ButtonPress` timestamp and raise its GDK window on pointer press / focus-in.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+fn raise_on_pointer_press(window: &tauri::WebviewWindow) {
+    use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+
+    fn present_and_raise(win: &gtk::Window, ts: u32) {
+        if !win.is_active() {
+            if ts != 0 {
+                win.present_with_time(ts);
+            } else {
+                win.present();
+            }
+        }
+        if let Some(gdk_win) = win.window() {
+            gdk_win.raise();
+        }
+    }
+
+    let _ = window.with_webview(|platform_webview| {
+        let webview = platform_webview.inner();
+        webview.connect_button_press_event(|webview, event| {
+            if let Some(toplevel) = webview
+                .toplevel()
+                .and_then(|w| w.downcast::<gtk::Window>().ok())
+            {
+                present_and_raise(&toplevel, event.time());
+            }
+            webkit2gtk::glib::Propagation::Proceed
+        });
+    });
+
+    if let Ok(gtk_window) = window.gtk_window() {
+        gtk_window.connect_button_press_event(|win, event| {
+            present_and_raise(win.upcast_ref::<gtk::Window>(), event.time());
+            webkit2gtk::glib::Propagation::Proceed
+        });
+
+        gtk_window.connect_focus_in_event(|win, _| {
+            if let Some(gdk_win) = win.window() {
+                gdk_win.raise();
+            }
+            webkit2gtk::glib::Propagation::Proceed
+        });
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+)))]
+fn raise_on_pointer_press(_window: &tauri::WebviewWindow) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if std::env::args().nth(1).as_deref() == Some("--mint-mod-host") {
@@ -102,6 +167,7 @@ pub fn run() {
             }));
             if let Some(main_window) = app.get_webview_window("main") {
                 allow_media_permission_requests(&main_window);
+                raise_on_pointer_press(&main_window);
             }
             std::thread::spawn(|| {
                 if let Err(error) = mint_core::library::LibraryStore::open_default() {

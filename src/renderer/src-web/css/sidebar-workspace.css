@@ -52,8 +52,6 @@
   min-width: 0;
   padding: 20px 10px 12px 14px;
   background: var(--chrome-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border-right: 1px solid var(--border);
   color: var(--text-muted);
   overflow: visible;

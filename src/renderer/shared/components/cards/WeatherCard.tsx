@@ -160,7 +160,6 @@ export default function WeatherCard({ data }: { data: WeatherData }) {
                 flexDirection: 'column',
                 alignItems: 'center',
                 background: 'rgba(255, 255, 255, 0.12)',
-                backdropFilter: 'blur(4px)',
                 borderRadius: 'var(--radius-sm, 8px)',
                 padding: '8px 4px',
               }}
@@ -186,7 +185,6 @@ export default function WeatherCard({ data }: { data: WeatherData }) {
         <div
           style={{
             background: 'rgba(255, 255, 255, 0.12)',
-            backdropFilter: 'blur(4px)',
             borderRadius: 'var(--radius-sm, 8px)',
             padding: '8px 10px',
           }}
@@ -198,7 +196,6 @@ export default function WeatherCard({ data }: { data: WeatherData }) {
         <div
           style={{
             background: 'rgba(255, 255, 255, 0.12)',
-            backdropFilter: 'blur(4px)',
             borderRadius: 'var(--radius-sm, 8px)',
             padding: '8px 10px',
           }}
@@ -210,7 +207,6 @@ export default function WeatherCard({ data }: { data: WeatherData }) {
         <div
           style={{
             background: 'rgba(255, 255, 255, 0.12)',
-            backdropFilter: 'blur(4px)',
             borderRadius: 'var(--radius-sm, 8px)',
             padding: '8px 10px',
           }}

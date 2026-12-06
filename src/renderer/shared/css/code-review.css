@@ -352,13 +352,10 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  backdrop-filter: blur(8px);
 }
 
 [data-surface="opaque"] .code-review-file-bar {
   background: var(--bg-surface, #141518);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .code-review-file-bar-status {

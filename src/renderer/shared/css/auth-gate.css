@@ -54,8 +54,6 @@
   max-width: 400px;
   box-sizing: border-box;
   background: var(--panel-bg, #1e1e20);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border-light, rgba(255, 255, 255, 0.11));
   border-radius: var(--radius-3xl, 24px);
   padding: 36px 32px 32px;

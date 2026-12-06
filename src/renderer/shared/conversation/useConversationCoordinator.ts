@@ -38,16 +38,16 @@ export function useConversationCoordinator(
     const next = actions.getSnapshot()
     const prev = dashboardSnapshotRef.current
     if (prev && prev !== next) {
-      let onlyMessageChanged = prev.message !== next.message
-      if (onlyMessageChanged) {
+      let onlyHighFreqChanged = prev.message !== next.message || prev.streamedReply !== next.streamedReply
+      if (onlyHighFreqChanged) {
         for (const key of Object.keys(next) as Array<keyof typeof next>) {
-          if (key !== 'message' && prev[key] !== next[key]) {
-            onlyMessageChanged = false
+          if (key !== 'message' && key !== 'streamedReply' && prev[key] !== next[key]) {
+            onlyHighFreqChanged = false
             break
           }
         }
       }
-      if (onlyMessageChanged) {
+      if (onlyHighFreqChanged) {
         return prev
       }
     }
@@ -62,8 +62,14 @@ export function useConversationCoordinator(
 
   useEffect(() => {
     let timer: number | undefined
+    const initialSnap = actions.getSnapshot()
+    let lastDraft = initialSnap.message
+    let lastDraftChatId = initialSnap.conversationId
     const unsubscribe = actions.subscribe(() => {
       const snap = actions.getSnapshot()
+      if (snap.message === lastDraft && snap.conversationId === lastDraftChatId) return
+      lastDraft = snap.message
+      lastDraftChatId = snap.conversationId
       if (timer !== undefined) window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         try {

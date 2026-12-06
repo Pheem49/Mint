@@ -773,7 +773,6 @@
   transition: all 0.2s ease;
   position: relative;
   overflow: hidden;
-  backdrop-filter: var(--glass-blur, blur(12px));
 }
 
 .management-card::before {
@@ -1270,7 +1269,6 @@
      tint unrelated to Mint's neutral gray theme; plain black keeps the
      blurred backdrop from reading as "blue" behind the modal. */
   background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: var(--glass-blur, blur(8px));
   display: flex;
   align-items: center;
   justify-content: center;

@@ -271,6 +271,9 @@ where
                 crate::companion::chunk(&chat, id, &delta);
                 on_chunk(delta);
             }
+            ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
+                on_progress(AgentProgress::Thought { thought: text });
+            }
             _ => {}
         })
     }

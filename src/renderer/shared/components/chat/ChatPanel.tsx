@@ -200,6 +200,7 @@ interface ChatPanelContract {
   onDismissSlashChoice?: () => void
   subscribeMessage?: (notify: () => void) => () => void
   getMessage?: () => string
+  getStreamedReply?: () => string
   onRemoveQueuedPrompt?: (id: string) => void
   onEditQueuedPrompt?: (id: string) => void
   onClearQueuedPrompts?: () => void
@@ -225,6 +226,7 @@ export type ConversationViewModel = Pick<ChatPanelContract,
 export type ConversationActions = Omit<ChatPanelContract, keyof ConversationViewModel> & {
   subscribeMessage?: (notify: () => void) => () => void
   getMessage?: () => string
+  getStreamedReply?: () => string
 }
 
 const NOOP_SUBSCRIBE = () => () => {}
@@ -273,7 +275,7 @@ export default function ChatPanel({
   sendingImages,
   sendingVideoCount,
   sessionSources,
-  streamedReply,
+  streamedReply: initialStreamedReply,
   streamedResponse,
   agentProgress,
   agentActivitySnapshots,
@@ -340,6 +342,7 @@ export default function ChatPanel({
   onReceiveApproval,
   } = { ...conversation, ...actions }
   const message = useComposerDraft(initialMessage, actions.subscribeMessage, actions.getMessage)
+  const streamedReply = useComposerDraft(initialStreamedReply, actions.subscribeMessage, actions.getStreamedReply)
   const onThinkingExpandedChange = useLatestCallback(handleThinkingExpandedChange)
   // The initiating surface already renders a live prompt/reply pair below.
   // Hide its matching persisted turn until the local stream settles, while
@@ -1613,7 +1616,6 @@ export default function ChatPanel({
               right: 0,
               bottom: 0,
               background: 'var(--bg-backdrop)',
-              backdropFilter: 'blur(8px)',
               border: '2px dashed var(--accent)',
               borderRadius: 'var(--radius-xl, 18px)',
               margin: '12px',

@@ -4,9 +4,9 @@
 //! without requiring separate metered API keys, streaming stdout JSON/NDJSON events
 //! back through Mint's standard [`ChatStreamEvent`] + [`ProviderReply`] seam.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -297,15 +297,49 @@ struct PendingCliTool {
 }
 
 const MAX_DIFF_SNAPSHOT_BYTES: u64 = 512 * 1024;
+const MAX_CACHED_SNAPSHOTS: usize = 32;
+const MAX_CACHED_SNAPSHOT_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug)]
+enum RaceBaseline {
+    Created,
+    Modified(String),
+    NoOp,
+}
+
+fn normalize_cache_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            return canon_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn read_text_file_bounded(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_DIFF_SNAPSHOT_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
 
 /// Tracks in-flight CLI subprocess tool calls so repeated `ACTIVE` heartbeats are
 /// deduplicated, `ToolEnd` always carries the matching normalized action/input,
-/// file edits (`agy`, etc.) that omit diff payloads still surface inline diffs,
+/// file edits (`agy`, etc.) that omit diff payloads still surface inline diffs
+/// (even when `ACTIVE` arrives after the file is already written on disk),
 /// and per-step reasoning intervals are timed cleanly between tool calls.
 #[derive(Debug)]
 pub(crate) struct CliToolTracker {
     pending: HashMap<String, PendingCliTool>,
     workspace: Option<PathBuf>,
+    git_root: Option<PathBuf>,
+    initially_dirty_paths: HashSet<PathBuf>,
+    last_known_content: HashMap<PathBuf, String>,
+    last_known_bytes: usize,
     step_started_at: Instant,
     thought_seq: u64,
 }
@@ -318,11 +352,161 @@ impl Default for CliToolTracker {
 
 impl CliToolTracker {
     fn with_workspace(workspace: Option<PathBuf>) -> Self {
-        Self {
+        let mut tracker = Self {
             pending: HashMap::new(),
-            workspace,
+            workspace: workspace.clone(),
+            git_root: None,
+            initially_dirty_paths: HashSet::new(),
+            last_known_content: HashMap::new(),
+            last_known_bytes: 0,
             step_started_at: Instant::now(),
             thought_seq: 0,
+        };
+        if let Some(ws) = workspace.as_deref() {
+            tracker.seed_git_baseline(ws);
+        }
+        tracker
+    }
+
+    /// Detects the workspace's git root once per turn and snapshots any files
+    /// that already have uncommitted changes so `HEAD` fallback never conflates
+    /// pre-existing user edits with agent edits.
+    fn seed_git_baseline(&mut self, workspace: &Path) {
+        let top_out = match Command::new("git")
+            .arg("-C")
+            .arg(workspace)
+            .args(["rev-parse", "--show-toplevel"])
+            .output()
+        {
+            Ok(out) if out.status.success() => out,
+            _ => return,
+        };
+        let top_str = String::from_utf8_lossy(&top_out.stdout).trim().to_string();
+        if top_str.is_empty() {
+            return;
+        }
+        let git_root = normalize_cache_path(Path::new(&top_str));
+        self.git_root = Some(git_root.clone());
+
+        let status_out = match Command::new("git")
+            .arg("-C")
+            .arg(&git_root)
+            .args(["status", "--porcelain", "-z"])
+            .output()
+        {
+            Ok(out) if out.status.success() => out,
+            _ => return,
+        };
+
+        let mut entries = status_out.stdout.split(|&b| b == 0).peekable();
+        while let Some(raw) = entries.next() {
+            if raw.len() < 4 {
+                continue;
+            }
+            let x = raw[0];
+            let y = raw[1];
+            let rel_bytes = &raw[3..];
+            if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+                // Rename/copy emits a second NUL-terminated path for the original name.
+                let _ = entries.next();
+            }
+            let Ok(rel) = std::str::from_utf8(rel_bytes) else {
+                continue;
+            };
+            let full = normalize_cache_path(&git_root.join(rel));
+            self.initially_dirty_paths.insert(full.clone());
+            if let Some(content) = read_text_file_bounded(&full) {
+                self.remember_snapshot(full, content);
+            }
+        }
+    }
+
+    fn remember_snapshot(&mut self, path: PathBuf, content: String) {
+        let new_len = content.len();
+        if new_len as u64 > MAX_DIFF_SNAPSHOT_BYTES {
+            return;
+        }
+        if let Some(prev) = self.last_known_content.get(&path) {
+            let projected = self.last_known_bytes.saturating_sub(prev.len()) + new_len;
+            if projected > MAX_CACHED_SNAPSHOT_TOTAL_BYTES {
+                return;
+            }
+            self.last_known_bytes = projected;
+            self.last_known_content.insert(path, content);
+            return;
+        }
+        if self.last_known_content.len() >= MAX_CACHED_SNAPSHOTS
+            || self.last_known_bytes + new_len > MAX_CACHED_SNAPSHOT_TOTAL_BYTES
+        {
+            return;
+        }
+        self.last_known_bytes += new_len;
+        self.last_known_content.insert(path, content);
+    }
+
+    fn git_head_content(&self, norm_path: &Path) -> Option<String> {
+        let git_root = self.git_root.as_deref()?;
+        let rel = norm_path.strip_prefix(git_root).ok()?;
+        let rel_posix = rel
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        if rel_posix.is_empty() {
+            return None;
+        }
+        let spec = format!("HEAD:{rel_posix}");
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(git_root)
+            .args(["show", &spec])
+            .output()
+            .ok()?;
+        if !out.status.success() || out.stdout.len() as u64 > MAX_DIFF_SNAPSHOT_BYTES {
+            return None;
+        }
+        String::from_utf8(out.stdout).ok()
+    }
+
+    /// Resolves a baseline when `ACTIVE` arrived after the file was already written
+    /// on disk (`before == after`) or when `ACTIVE` was omitted.
+    fn resolve_race_baseline(
+        &self,
+        action: &str,
+        norm_path: Option<&Path>,
+        after: &str,
+    ) -> RaceBaseline {
+        let Some(norm_path) = norm_path else {
+            return RaceBaseline::NoOp;
+        };
+        if let Some(cached) = self.last_known_content.get(norm_path) {
+            return if cached != after {
+                RaceBaseline::Modified(cached.clone())
+            } else {
+                RaceBaseline::NoOp
+            };
+        }
+        let Some(git_root) = self.git_root.as_deref() else {
+            return RaceBaseline::NoOp;
+        };
+        if !norm_path.starts_with(git_root) {
+            return RaceBaseline::NoOp;
+        }
+        if self.initially_dirty_paths.contains(norm_path) {
+            // Dirty before the turn and evicted/skipped from cache: do not fall back to HEAD.
+            return RaceBaseline::NoOp;
+        }
+        if let Some(head) = self.git_head_content(norm_path) {
+            return if head != after {
+                RaceBaseline::Modified(head)
+            } else {
+                RaceBaseline::NoOp
+            };
+        }
+        if action == "write_file" {
+            RaceBaseline::Created
+        } else {
+            RaceBaseline::NoOp
         }
     }
 
@@ -360,15 +544,11 @@ impl CliToolTracker {
 
     fn read_snapshot(&self, input: &Value) -> Option<String> {
         let path = self.resolve_tool_path(input)?;
-        let meta = std::fs::metadata(&path).ok()?;
-        if !meta.is_file() || meta.len() > MAX_DIFF_SNAPSHOT_BYTES {
-            return None;
-        }
-        std::fs::read_to_string(&path).ok()
+        read_text_file_bounded(&path)
     }
 
     fn enrich_edit_diff(
-        &self,
+        &mut self,
         action: &str,
         input: &mut Value,
         before_content: Option<String>,
@@ -382,9 +562,19 @@ impl CliToolTracker {
             || input.get("target").is_some()
             || input.get("replacement").is_some();
         if already_has_diff {
+            if let Some(path) = self.resolve_tool_path(input) {
+                let norm = normalize_cache_path(&path);
+                if let Some(after) = read_text_file_bounded(&norm) {
+                    self.remember_snapshot(norm, after);
+                }
+            }
             return;
         }
-        let Some(after) = self.read_snapshot(input) else {
+        let Some(path) = self.resolve_tool_path(input) else {
+            return;
+        };
+        let norm_path = normalize_cache_path(&path);
+        let Some(after) = read_text_file_bounded(&norm_path) else {
             return;
         };
         let path_label = input
@@ -393,25 +583,31 @@ impl CliToolTracker {
             .unwrap_or("file")
             .to_string();
 
-        if action == "write_file" && before_content.is_none() {
-            if let Some(obj) = input.as_object_mut() {
-                obj.insert("fileContent".to_string(), Value::String(after.clone()));
-            }
-            let diff_str: String = after.lines().map(|l| format!("+{l}\n")).collect();
-            if !diff_str.trim().is_empty() {
-                *result = diff_str.trim_end().to_string();
-            }
-            return;
-        }
-
-        let Some(before) = before_content else {
-            // Without a pre-edit snapshot (e.g. Codex `file_change` emitted only on completion),
-            // do not fabricate a 100%-added diff against an empty string.
-            return;
+        let effective = match before_content {
+            None if action == "write_file" => RaceBaseline::Created,
+            None => self.resolve_race_baseline(action, Some(&norm_path), &after),
+            Some(before) if before != after => RaceBaseline::Modified(before),
+            Some(_) => self.resolve_race_baseline(action, Some(&norm_path), &after),
         };
-        if before == after {
-            return;
-        }
+
+        // Always update the in-turn cache with the post-tool content so subsequent
+        // edits to the same file diff incrementally against this step.
+        self.remember_snapshot(norm_path, after.clone());
+
+        let before = match effective {
+            RaceBaseline::Created => {
+                if let Some(obj) = input.as_object_mut() {
+                    obj.insert("fileContent".to_string(), Value::String(after.clone()));
+                }
+                let diff_str: String = after.lines().map(|l| format!("+{l}\n")).collect();
+                if !diff_str.trim().is_empty() {
+                    *result = diff_str.trim_end().to_string();
+                }
+                return;
+            }
+            RaceBaseline::NoOp => return,
+            RaceBaseline::Modified(before) => before,
+        };
 
         let diff = similar::TextDiff::from_lines(&before, &after);
         let mut hunks = Vec::new();
@@ -471,6 +667,16 @@ impl CliToolTracker {
         let before_content = if matches!(action.as_str(), "edit_file" | "write_file") {
             self.read_snapshot(&input)
         } else {
+            if action == "read_file" {
+                if let Some(path) = self.resolve_tool_path(&input) {
+                    let norm = normalize_cache_path(&path);
+                    if !self.last_known_content.contains_key(&norm) {
+                        if let Some(content) = read_text_file_bounded(&norm) {
+                            self.remember_snapshot(norm, content);
+                        }
+                    }
+                }
+            }
             None
         };
         self.pending.insert(
@@ -1329,6 +1535,62 @@ pub(crate) fn extract_cli_stream_events(
     events
 }
 
+/// Buffers per-step text emitted by an external CLI subprocess so intermediate
+/// narrations before tool calls (or between multi-step reasoning turns) are
+/// flushed live as [`ChatStreamEvent::ExternalStatusNote`] in the activity
+/// timeline rather than concatenated onto the final reply at the end of the run.
+#[derive(Debug, Default)]
+struct CliTextBuffer {
+    pending: String,
+    last_flushed: String,
+    step_sealed: bool,
+}
+
+impl CliTextBuffer {
+    fn push_delta(&mut self, delta: &str) -> Option<String> {
+        let flushed = if self.step_sealed && !self.pending.trim().is_empty() {
+            self.flush_as_note()
+        } else {
+            None
+        };
+        self.step_sealed = false;
+        self.pending.push_str(delta);
+        flushed
+    }
+
+    fn flush_before_tool(&mut self) -> Option<String> {
+        self.step_sealed = false;
+        self.flush_as_note()
+    }
+
+    fn mark_step_boundary(&mut self) {
+        if !self.pending.trim().is_empty() {
+            self.step_sealed = true;
+        }
+    }
+
+    fn flush_as_note(&mut self) -> Option<String> {
+        let trimmed = self.pending.trim();
+        if trimmed.is_empty() {
+            self.pending.clear();
+            return None;
+        }
+        let note = trimmed.to_string();
+        self.last_flushed = note.clone();
+        self.pending.clear();
+        Some(note)
+    }
+
+    fn finish(self) -> String {
+        let trimmed = self.pending.trim_end();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            self.last_flushed
+        }
+    }
+}
+
 /// Executes a provider CLI subprocess and streams output deltas via `on_event`.
 pub(super) async fn stream_cli_reply<F>(
     provider: &str,
@@ -1418,19 +1680,23 @@ where
         Ok(usage_tokens)
     });
 
-    let mut accumulated = String::new();
+    let mut text_buffer = CliTextBuffer::default();
     let mut emitted_step_thought = false;
     while let Some(chunk) = rx.recv().await {
         match chunk {
             CliStreamChunk::TextDelta(delta) => {
-                accumulated.push_str(&delta);
-                on_event(ChatStreamEvent::TextDelta { delta });
+                if let Some(note) = text_buffer.push_delta(&delta) {
+                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                }
             }
             CliStreamChunk::ToolStart {
                 call_id,
                 action,
                 input,
             } => {
+                if let Some(note) = text_buffer.flush_before_tool() {
+                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                }
                 on_event(ChatStreamEvent::ExternalToolStart {
                     call_id,
                     action,
@@ -1445,6 +1711,9 @@ where
                 success,
                 elapsed_ms,
             } => {
+                if let Some(note) = text_buffer.flush_before_tool() {
+                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                }
                 on_event(ChatStreamEvent::ExternalToolEnd {
                     call_id,
                     action,
@@ -1459,6 +1728,7 @@ where
                 thought,
                 elapsed_ms,
             } => {
+                text_buffer.mark_step_boundary();
                 emitted_step_thought = true;
                 let formatted = if thought.starts_with("Internal reasoning:") {
                     format!("{thought} ({model})")
@@ -1481,9 +1751,13 @@ where
     };
     drop(temp_images);
 
-    if accumulated.trim().is_empty() {
+    let final_text = text_buffer.finish();
+    if final_text.trim().is_empty() {
         return Err(ChatError::MissingResponseText);
     }
+    on_event(ChatStreamEvent::TextDelta {
+        delta: final_text.clone(),
+    });
 
     let thought = if emitted_step_thought {
         None
@@ -1499,7 +1773,7 @@ where
 
     Ok(ProviderReply {
         model,
-        text: accumulated.trim_end().to_string(),
+        text: final_text,
         thought,
         thinking_blocks: None,
         tool_calls: None,
@@ -2162,5 +2436,217 @@ mod tests {
         assert_eq!(gemini.output_tokens, Some(300));
         assert_eq!(gemini.cached_tokens, Some(5_000));
         assert_eq!(gemini.thinking_tokens, Some(95));
+    }
+
+    #[test]
+    fn recovers_diff_when_agy_active_arrives_after_disk_write_in_git_repo() {
+        let dir = std::env::temp_dir().join(format!(
+            "mint-cli-race-test-{}-{}",
+            std::process::id(),
+            TEMP_IMAGE_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .expect("git must be installed for test");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+
+        let tracked = dir.join("tracked.rs");
+        let dirty = dir.join("dirty.rs");
+        std::fs::write(&tracked, "fn a() {}\nfn b() {}\n").unwrap();
+        std::fs::write(&dirty, "let x = 1;\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        // Simulate user's pre-existing uncommitted edit BEFORE the turn starts
+        std::fs::write(&dirty, "let x = 1;\n// user pre-turn edit\n").unwrap();
+
+        let mut tracker = CliToolTracker::with_workspace(Some(dir.clone()));
+
+        let make_agy_step = |step_idx: u64, state: &str, tool: &str, path: &Path| {
+            json!({
+                "event": "step_update",
+                "step_update": {
+                    "step_index": step_idx,
+                    "state": state,
+                    "step_type": "tool",
+                    "tool_name": tool,
+                    "tool_info": {
+                        "name": tool,
+                        "parameters": { "Path": path.to_string_lossy() }
+                    }
+                }
+            })
+            .to_string()
+        };
+
+        // 1) New file created via write_file where disk write completes BEFORE ACTIVE arrives
+        let new_file = dir.join("Cargo.toml");
+        std::fs::write(
+            &new_file,
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let _ = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(1, "ACTIVE", "write_file", &new_file),
+            &mut tracker,
+        );
+        let evs = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(1, "DONE", "write_file", &new_file),
+            &mut tracker,
+        );
+        match &evs[0] {
+            CliStreamChunk::ToolEnd { input, result, .. } => {
+                assert_eq!(
+                    input.get("fileContent").and_then(Value::as_str),
+                    Some("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n")
+                );
+                assert!(result.contains("+[package]"));
+            }
+            other => panic!("expected ToolEnd for new write_file, got {other:?}"),
+        }
+
+        // 2) Clean tracked file edited BEFORE ACTIVE arrives -> falls back to HEAD
+        std::fs::write(&tracked, "fn a() {}\nfn b() { println!(\"hi\"); }\n").unwrap();
+        let _ = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(2, "ACTIVE", "edit_file", &tracked),
+            &mut tracker,
+        );
+        let evs = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(2, "DONE", "edit_file", &tracked),
+            &mut tracker,
+        );
+        match &evs[0] {
+            CliStreamChunk::ToolEnd { input, .. } => {
+                let hunks = input.get("hunks").and_then(Value::as_array).expect("hunks");
+                assert_eq!(hunks.len(), 1);
+                assert_eq!(hunks[0]["oldText"], "fn b() {}");
+                assert_eq!(hunks[0]["newText"], "fn b() { println!(\"hi\"); }");
+            }
+            other => panic!("expected ToolEnd for tracked edit_file, got {other:?}"),
+        }
+
+        // 3) Second sequential edit to the same tracked file also loses race ->
+        //    must diff incrementally against step 2 (not repeat diff from HEAD)
+        std::fs::write(
+            &tracked,
+            "fn a() {}\nfn b() { println!(\"hi\"); }\nfn c() {}\n",
+        )
+        .unwrap();
+        let _ = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(3, "ACTIVE", "edit_file", &tracked),
+            &mut tracker,
+        );
+        let evs = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(3, "DONE", "edit_file", &tracked),
+            &mut tracker,
+        );
+        match &evs[0] {
+            CliStreamChunk::ToolEnd { input, .. } => {
+                let hunks = input.get("hunks").and_then(Value::as_array).expect("hunks");
+                assert_eq!(hunks.len(), 1);
+                assert_eq!(hunks[0]["oldText"], "");
+                assert_eq!(hunks[0]["newText"], "fn c() {}");
+            }
+            other => panic!("expected ToolEnd for 2nd tracked edit_file, got {other:?}"),
+        }
+
+        // 4) Pre-existing dirty file edited BEFORE ACTIVE arrives ->
+        //    must diff against pre-turn snapshot, NOT include user's pre-turn edit
+        std::fs::write(&dirty, "let x = 1;\n// user pre-turn edit\nlet y = 2;\n").unwrap();
+        let _ = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(4, "ACTIVE", "edit_file", &dirty),
+            &mut tracker,
+        );
+        let evs = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(4, "DONE", "edit_file", &dirty),
+            &mut tracker,
+        );
+        match &evs[0] {
+            CliStreamChunk::ToolEnd { input, .. } => {
+                let hunks = input.get("hunks").and_then(Value::as_array).expect("hunks");
+                assert_eq!(hunks.len(), 1);
+                assert_eq!(hunks[0]["oldText"], "");
+                assert_eq!(hunks[0]["newText"], "let y = 2;");
+            }
+            other => panic!("expected ToolEnd for dirty edit_file, got {other:?}"),
+        }
+
+        // 5) Real no-op edit on tracked file (content unchanged) -> must NOT fabricate diff
+        let _ = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(5, "ACTIVE", "edit_file", &tracked),
+            &mut tracker,
+        );
+        let evs = extract_cli_stream_events(
+            "gemini",
+            &make_agy_step(5, "DONE", "edit_file", &tracked),
+            &mut tracker,
+        );
+        match &evs[0] {
+            CliStreamChunk::ToolEnd { input, .. } => {
+                assert!(input.get("hunks").is_none());
+            }
+            other => panic!("expected ToolEnd for no-op edit_file, got {other:?}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_text_buffer_flushes_intermediate_notes_and_keeps_final_reply_clean() {
+        // 1) Pre-tool narration + multi-step ThoughtStep + clean final answer
+        let mut buf = CliTextBuffer::default();
+        assert_eq!(buf.push_delta("Checking Cargo.toml..."), None);
+        assert_eq!(
+            buf.flush_before_tool().as_deref(),
+            Some("Checking Cargo.toml...")
+        );
+        assert_eq!(buf.push_delta("tsc passed, "), None);
+        assert_eq!(buf.push_delta("waiting for cargo test..."), None);
+        buf.mark_step_boundary();
+        assert_eq!(
+            buf.push_delta("All done! Summary here.").as_deref(),
+            Some("tsc passed, waiting for cargo test...")
+        );
+        buf.mark_step_boundary();
+        assert_eq!(buf.finish(), "All done! Summary here.");
+
+        // 2) Simple no-tool reply with trailing ThoughtStep must not flush as note
+        let mut simple = CliTextBuffer::default();
+        assert_eq!(simple.push_delta("Hello world"), None);
+        simple.mark_step_boundary();
+        assert_eq!(simple.finish(), "Hello world");
+
+        // 3) Turn ending right after a tool falls back to last_flushed text
+        let mut tool_last = CliTextBuffer::default();
+        assert_eq!(tool_last.push_delta("Running final cleanup"), None);
+        assert_eq!(
+            tool_last.flush_before_tool().as_deref(),
+            Some("Running final cleanup")
+        );
+        assert_eq!(tool_last.finish(), "Running final cleanup");
     }
 }

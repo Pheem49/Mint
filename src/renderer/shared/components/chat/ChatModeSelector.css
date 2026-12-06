@@ -93,8 +93,6 @@
   background: var(--panel-bg, #18181b);
   border: 1px solid var(--border);
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   animation: chat-mode-popover-in 0.15s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

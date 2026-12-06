@@ -19,11 +19,13 @@ pub(crate) fn install_shortcuts(app: &AppHandle) -> tauri::Result<()> {
                 }
                 if shortcut == &main_handler {
                     if let Some(window) = app.get_webview_window("main") {
-                        let _ = if window.is_visible().unwrap_or(false) {
-                            window.hide()
+                        if window.is_visible().unwrap_or(false) {
+                            let _ = window.hide();
                         } else {
-                            window.show()
-                        };
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
                     }
                 } else if shortcut == &spotlight_handler {
                     let _ = open_desktop_window(app, "spotlight");

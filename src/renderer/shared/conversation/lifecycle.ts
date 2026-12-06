@@ -107,6 +107,8 @@ export function createConversationLifecycle(
     if (run.streamTimer !== undefined) clearTimeout(run.streamTimer)
     run.streamTimer = undefined
   }
+  const STREAM_PACE_MS = 40
+
   const stepStreamPacer = (run: Run) => {
     clearStreamTimer(run)
     if (!currentRun(run)) return
@@ -114,7 +116,7 @@ export function createConversationLifecycle(
     if (revealed !== null) {
       update({ streamedReply: revealed })
       if (!run.pacer.isDone()) {
-        run.streamTimer = setTimeout(() => stepStreamPacer(run), 18)
+        run.streamTimer = setTimeout(() => stepStreamPacer(run), STREAM_PACE_MS)
       }
     }
   }
@@ -340,7 +342,7 @@ export function createConversationLifecycle(
           if (latest !== null) {
             update({ streamedReply: latest })
             if (run.streamTimer === undefined) {
-              run.streamTimer = setTimeout(() => stepStreamPacer(run), 18)
+              run.streamTimer = setTimeout(() => stepStreamPacer(run), STREAM_PACE_MS)
             }
           }
         },
@@ -379,7 +381,7 @@ export function createConversationLifecycle(
               run.streamTimer = setTimeout(() => {
                 run.streamTimer = undefined
                 resolve()
-              }, 18)
+              }, STREAM_PACE_MS)
             })
             if (runs.get(origin.chatId) !== run || !currentRun(run)) break
             const next = run.pacer.step()

@@ -20,7 +20,7 @@
         "minWidth": 960,
         "minHeight": 640,
         "resizable": true,
-        "transparent": true,
+        "transparent": false,
         "decorations": false
       }
     ],

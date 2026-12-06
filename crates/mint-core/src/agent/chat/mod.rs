@@ -65,6 +65,12 @@ pub enum ChatStreamEvent {
         thought: String,
         elapsed_ms: Option<u64>,
     },
+    /// An intermediate status/progress message emitted by an external CLI agent
+    /// between tool calls (e.g. `agy` narrating what it is about to do next),
+    /// surfaced inline in the activity timeline instead of glued onto the final reply.
+    ExternalStatusNote {
+        text: String,
+    },
 }
 
 /// `available_providers()`'s configured-providers list, reordered so

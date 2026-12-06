@@ -227,7 +227,6 @@ body.is-tool-resizing .assistant-workspace {
   border-radius: var(--radius-md, 10px);
   background: var(--bg-overlay);
   box-shadow: var(--shadow-lg);
-  backdrop-filter: var(--glass-blur, none);
   animation: toolMenuEnter 120ms ease-out both;
 }
 
@@ -382,7 +381,6 @@ body.is-tool-resizing .assistant-workspace {
   border-radius: var(--radius-md, 10px);
   background: var(--bg-overlay);
   box-shadow: var(--shadow-lg);
-  backdrop-filter: var(--glass-blur, none);
   animation: toolMenuEnter 120ms ease-out both;
 }
 

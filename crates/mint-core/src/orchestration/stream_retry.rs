@@ -125,6 +125,9 @@ pub(super) async fn stream_chat_with_network_retry(
                     elapsed_ms,
                 });
             }
+            ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
+                progress(AgentProgress::Thought { thought: text });
+            }
             _ => {}
         })
         .await;

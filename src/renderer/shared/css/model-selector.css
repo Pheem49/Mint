@@ -128,8 +128,6 @@
   height: 410px;
   max-height: 440px;
   background: var(--panel-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-2xl, 22px);
   box-shadow: var(--shadow-lg);
@@ -843,8 +841,6 @@
   flex-direction: row;
   border-radius: var(--radius-2xl, 22px);
   background: var(--panel-bg);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   animation: none;
   font-family: var(--font-sans, Inter, system-ui, sans-serif);
 }

@@ -365,7 +365,6 @@ export function CommandPalette({
         right: 0,
         bottom: 0,
         background: 'var(--bg-backdrop)',
-        backdropFilter: 'blur(8px)',
         zIndex: 9999,
         display: 'flex',
         alignItems: 'flex-start',

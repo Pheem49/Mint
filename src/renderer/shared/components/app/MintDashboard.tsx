@@ -1791,6 +1791,10 @@ export default function MintDashboard() {
     onSetMessage: conversationActions.compose,
     subscribeMessage: conversationActions.subscribe,
     getMessage: () => conversationActions.getSnapshot().message,
+    getStreamedReply: () => {
+      const snap = conversationActions.getSnapshot()
+      return snap.streamingConversationId === snap.conversationId ? snap.streamedReply : ''
+    },
     onSendVoiceMessage: sendVoiceMessage,
     onRemoveImage: conversationActions.removeImage,
     onRemoveVideo: conversationActions.removeVideo,
@@ -1932,7 +1936,6 @@ export default function MintDashboard() {
               right: 0,
               bottom: 0,
               background: 'rgba(0, 0, 0, 0.5)',
-              backdropFilter: 'blur(4px)',
               zIndex: 9998,
             }}
           />
