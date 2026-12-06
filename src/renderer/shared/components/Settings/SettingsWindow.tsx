@@ -631,11 +631,17 @@ export default function SettingsWindow() {
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
             <input
-              type="text"
+              type="search"
+              name="mint-settings-nav-filter"
               placeholder="Search"
               value={navSearch}
               onChange={(e) => setNavSearch(e.target.value)}
               aria-label="Search settings"
+              autoComplete="off"
+              spellCheck={false}
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
             />
             {navSearch && (
               <button

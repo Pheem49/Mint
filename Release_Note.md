@@ -1,33 +1,41 @@
-# Release Notes - Mint Agent v1.18.2
+# Release Notes - Mint Agent v1.18.3
 
-## CLI Bridge Live Tools, Inline Diffs, Interleaved Thoughts & Image Attachments (CLI, Desktop & Web)
-- **Live Tool Cards & Telemetry for CLI Bridges (`cli_bridge.rs`, `stream_retry.rs`, `agent_loop.rs`, `tool_activity.rs`, `agentProgress.ts`, `agentActivity.ts`)**:
-  - Bridged NDJSON tool lifecycle events from `agy`, `claude`, `codex`, and `gemini` CLI subprocesses into Mint's unified `AgentProgress::ToolStart` / `ToolEnd` and `RunTelemetrySummary` pipeline, displaying live tool activity cards (`Analyzed`, `Edited`, `Created`, `Ran`) and accurate `X tools · Y files changed` counts across CLI TUI, Desktop UI, and Web UI.
-  - Added before/after file snapshotting with `similar::TextDiff` in `CliToolTracker` so CLI bridges that omit diff payloads (such as `agy`'s path-only `edit_file`) still render colored inline diffs (`+N -M`, `-old`/`+new`) and unified diff details (`Ctrl+O`).
-  - Added per-step interleaved `Thought · Xs` extraction for `agy` (`agent_response` `thinking_tokens` + `duration_seconds`), Claude Code CLI (`thinking` blocks), Codex CLI (`reasoning` items), and Gemini CLI (`thought` events).
-  - Passed active workspace `root` via `ChatRequest::workspace_path` so Desktop/Web CLI bridges execute in the right project directory.
-- **Image Attachment Materialization for CLI Bridges (`cli_bridge.rs`)**:
-  - Materialized attached `ContentBlock::Image` and `image_data_uri` payloads into temporary local files referenced as `@<path>` for CLI backends (e.g. `agy`), with automatic RAII cleanup after each turn.
-- **Per-Model Thinking Effort Sync in TUI `/models` Popup (`models_popup.rs`)**:
-  - Initialized and synced Thinking effort from `config.resolved_thinking()` (respecting `model_thinking_configs`) and persisted per-model overrides via `set_model_thinking(...)` on `Ctrl+E` + `Enter`, matching `/thinking` and Desktop/Web UI.
+Dynamic account-aware model discovery across OpenAI Codex OAuth/CLI, Anthropic Claude Code CLI, and Google Gemini OAuth — synced across CLI TUI, Desktop UI, and Web UI.
 
-## Sidebar Projects Auto-Ordering (Web & Desktop)
-- **Move Active Chatted Project to Top (`src/renderer/shared/utils/sidebarProjects.ts`, `DashboardSidebar.tsx`)**:
-  - Automatically promotes a project to the top of the **Projects** list in the sidebar when you start chatting (sending a message) in either a new or existing session within that project, and persists the order in `localStorage` (`mint_project_order`).
-  - Clicking/browsing sessions without sending a message no longer shifts project positions unexpectedly, and manual drag-to-reorder remains supported.
-  - Added fallback sorting by most recent session timestamp (`updatedAt` / `createdAt`) before alphabetical name ordering.
+---
 
-## Image Preview & Tool Panel Drag-and-Drop (Web & Desktop)
-- **Preview Workspace Images Without Preloaded URL (`ArtifactPreviewPanel.tsx`)**: Fixed `"No image preview URL is available"` when clicking image filenames in `Viewed` or `Explored` activity items by loading the image via `runtimePlatform.readWorkspaceImage(filePath, sourceWorkspace)`.
-- **Relative Path Resolution for Activity & Directory Items (`workspaceDrag.ts`, `AgentActivityTable.tsx`)**: Extracted `resolveWorkspaceRelativePath` to convert both `~/`-prefixed and full absolute paths inside the active workspace into relative paths, fixing `"workspace path must be relative"` when opening images from `Explored` directory listings.
-- **Enable Tool Panel File Drop on Web UI (`MintDashboard.tsx`)**: Enabled `onDropWorkspaceFile` on `ToolSurfacePage` for Web UI (matching Desktop UI) so workspace files can be dragged directly into the side Tool Panel.
-- **Fix Dragging `ViewedImages` Thumbnails (`ViewedImages.tsx`, `ChatMessageItem.tsx`, `ChatPanel.tsx`, `AgentActivityTable.tsx`)**: Passed `workspacePath` (`root`) and normalized paths via `resolveWorkspaceRelativePath` in `handleDragStart`, resolving `"This file is outside its source workspace."` when dragging image thumbnails into the Tool Panel.
+## Dynamic Provider Model Discovery (CLI, Desktop & Web)
+- **Live OpenAI ChatGPT / Codex Model Discovery (`models.rs`, `openai.rs`, `config.rs`, `models.ts`)**:
+  - Added `fetch_openai_codex_models_cached()` querying `chatgpt.com/backend-api/codex/models?client_version=99.0.0` (10-minute per-account cache + static fallback) and filtering `visibility == "list"` ordered by `priority`, so Free, Plus, and Pro accounts only see models they can actually invoke (e.g. `gpt-6-luna`, `gpt-5.6-luna`).
+  - Added `gpt-6` family support (`272K` context window, native reasoning effort, and updated default Codex OAuth fallback to `gpt-6-luna`).
+- **Live Claude Code CLI Model Discovery (`models.rs`, `config.rs`, `models.ts`)**:
+  - Added `fetch_claude_cli_models_cached()` using the official `claude -p --input-format stream-json --output-format stream-json --verbose` `initialize` control request (zero tokens consumed, no `~/.claude/` credential access, 10-minute cache + fallback) to discover the latest models installed in Claude Code CLI (e.g. `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-4-5-20251001`).
+  - Added native thinking support for `fable-5` models across Rust core and Desktop/Web UI.
+- **Live Google Gemini OAuth Model Discovery (`model_fetcher.rs`, `models.rs`)**:
+  - Added `fetch_gemini_models_oauth()` to query `generativelanguage.googleapis.com/v1beta/models?pageSize=100` with the active Google OAuth `Bearer` token (including automatic 401 refresh and per-account caching), bringing full live model discovery parity to all three Gemini auth modes (API Key, Google Account OAuth, and `agy` / Gemini CLI).
+- **Prevent Browser Password-Manager Autofill in Settings (`SettingsWindow.tsx`, `ApiKeyInput.tsx`, `ProviderAuthSelector.tsx`)**:
+  - Added `type="search"` + `autoComplete="off"` on the Settings navigation search box and `autoComplete="new-password"` + password-manager ignore attributes on API Key and OAuth Client Secret inputs so browsers no longer autofill saved email/passwords into Settings fields.
 
-## Provider Auth ToS Compliance & Hardening (CLI, Desktop & Web)
-- **Removed Gemini CLI Credential Harvesting (`provider_auth.rs`, `commands_auth.rs`, `auth_popup.rs`, `wizard.rs`, `config.rs`, `ProviderAuthSelector.tsx`)**:
-  - Removed reading and automatic fallback of `~/.gemini/oauth_creds.json` (`read_gemini_cli_credentials`, `parse_gemini_oauth_file`) to comply with Google Terms of Service.
-  - Disabled `gemini` in `import_cli_credentials`, `/auth import`, `mint auth import`, TUI `/auth` popup (`i` shortcut), onboarding wizard, and Desktop/Web Settings (`ProviderAuthSelector`), keeping CLI session import scoped to OpenAI (`~/.codex/auth.json`).
-  - Clarified **Google Account (OAuth)** mode as BYO Google Cloud OAuth (`GEMINI_OAUTH_CLIENT_ID`) targeting the public Gemini API, while preserving full support for official CLI Bridges (`agy`, `gemini`, `claude`, `codex`) and OpenAI Codex OAuth.
+## Version Bump to `v1.18.3` (Workspace-Wide)
+- Updated all workspace and app manifests from `1.18.2` to `1.18.3` across `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `apps/mint-companion/package.json`, `apps/mint-companion/src-tauri/tauri.conf.json`, `BUILD_AND_RELEASE.md`, `PRODUCT.md`, and CLI TUI labels (`wizard.rs`, `setup.rs`).
 
-## Version Bump to `v1.18.2` (Workspace-Wide)
-- Updated all workspace and app manifests from `1.18.1` to `1.18.2` across `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `apps/mint-companion/package.json`, `apps/mint-companion/src-tauri/tauri.conf.json`, `BUILD_AND_RELEASE.md`, and CLI TUI labels (`crates/mint-cli/src/onboard/wizard.rs`, `crates/mint-cli/src/setup.rs`).
+---
+
+## 🔓 First Run — Unsigned Build Warnings
+
+The desktop installers (`mint-agent_windows_x64.exe`, `mint-agent_macos_arm64.dmg`)
+and the standalone `mint-cli_*` binaries are **not yet code-signed**, so the OS
+warns you the first time you open them. This is expected. Installing via
+`install.sh` / `install.ps1` downloads the matching release binary and verifies
+its checksum. Installing via `npm` remains the source-build path.
+
+**macOS** — clear the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Mint.app     # desktop app
+xattr -d com.apple.quarantine ./mint-cli_macos_arm64      # CLI binary
+```
+
+Or right-click the app → **Open** → **Open**.
+
+**Windows** — on the SmartScreen prompt: **More info** → **Run anyway**.

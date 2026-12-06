@@ -538,18 +538,30 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
                 <label style={{ fontSize: '12px' }}>OAuth Client ID</label>
                 <input
                   type="text"
+                  name="mint-gemini-oauth-client-id"
                   value={oauthClientId || ''}
                   onChange={(e) => onChangeOAuthClientId(e.target.value)}
                   placeholder="xxxx.apps.googleusercontent.com"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
                 />
               </div>
               <div className="setting-row" style={{ margin: 0 }}>
                 <label style={{ fontSize: '12px' }}>OAuth Client Secret</label>
                 <input
                   type="password"
+                  name="mint-gemini-oauth-client-secret"
                   value={oauthClientSecret || ''}
                   onChange={(e) => onChangeOAuthClientSecret(e.target.value)}
                   placeholder="GOCSPX-... (optional for PKCE)"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
                 />
               </div>
             </div>

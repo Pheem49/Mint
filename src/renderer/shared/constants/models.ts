@@ -269,6 +269,11 @@ export const MODEL_METADATA: Record<string, ModelMeta> = {
   },
 
   // OpenAI
+  'gpt-6-luna': {
+    description: 'Latest OpenAI GPT-6 Luna model for coding, reasoning, and agentic tool use.',
+    contextWindow: '272K Context',
+    supportsThinking: true,
+  },
   'gpt-5.6-terra': {
     description: 'Balanced frontier OpenAI model with robust multi-step reasoning capabilities.',
     contextWindow: '128K Context',
@@ -381,6 +386,7 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
       clean.startsWith('gemini-4') ||
       clean.includes('opus-5') ||
       clean.includes('sonnet-5') ||
+      clean.includes('fable-5') ||
       clean.includes('thinking')
     )
   }
@@ -395,6 +401,7 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
       clean.includes('claude-4') ||
       clean.includes('sonnet-5') ||
       clean.includes('opus-5') ||
+      clean.includes('fable-5') ||
       clean.includes('haiku-5') ||
       clean.includes('thinking')
     )
@@ -415,7 +422,8 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
     clean.startsWith('o1') ||
     clean.startsWith('o3') ||
     clean.startsWith('o4') ||
-    clean.startsWith('gpt-5')
+    clean.startsWith('gpt-5') ||
+    clean.startsWith('gpt-6')
   ) {
     return true
   }

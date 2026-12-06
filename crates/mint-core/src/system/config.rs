@@ -675,6 +675,8 @@ impl MintConfig {
                 let model = self.openai_model.to_ascii_lowercase();
                 if model.contains("gpt-4.1") {
                     1_000_000
+                } else if model.contains("gpt-6") {
+                    272_000
                 } else if model.contains("gpt-5") {
                     400_000
                 } else if model.contains("o1") || model.contains("o3") || model.contains("o4") {
@@ -870,7 +872,8 @@ impl MintConfig {
                 || m.contains("haiku-4")
                 || m.contains("claude-4")
                 || m.contains("sonnet-5")
-                || m.contains("opus-5");
+                || m.contains("opus-5")
+                || m.contains("fable-5");
         }
         if p == "openai" || p == "local_openai" {
             let slug = m.rsplit('/').next().unwrap_or(&m);
@@ -880,6 +883,7 @@ impl MintConfig {
                 || m.contains("thinking")
                 || m.contains("reason")
                 || m.contains("gpt-5")
+                || m.contains("gpt-6")
                 || m.contains("r1")
                 || m.contains("qwq");
         }
@@ -895,6 +899,7 @@ impl MintConfig {
                 || m.contains("o3")
                 || m.contains("o4")
                 || m.contains("gpt-5")
+                || m.contains("gpt-6")
                 || m.contains("thinking")
                 || m.contains("reason")
                 || m.contains("r1")
@@ -909,7 +914,8 @@ impl MintConfig {
                 || m.contains("sonnet-4")
                 || m.contains("opus-4")
                 || m.contains("sonnet-5")
-                || m.contains("opus-5");
+                || m.contains("opus-5")
+                || m.contains("fable-5");
         }
         if p == "ollama" {
             return m.contains("r1")

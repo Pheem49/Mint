@@ -677,7 +677,7 @@ where
     F: FnMut(ChatStreamEvent),
 {
     let model = if config.openai_model.trim().is_empty() {
-        "gpt-5.3-codex".to_string()
+        "gpt-6-luna".to_string()
     } else {
         config.openai_model.clone()
     };

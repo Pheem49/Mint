@@ -143,12 +143,8 @@ struct GeminiModel {
     supported_generation_methods: Option<Vec<String>>,
 }
 
-async fn fetch_gemini_models(api_key: &str) -> Result<Vec<String>, ()> {
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models?key={api_key}&pageSize=100"
-    );
-    let resp = reqwest_get(&url, None).await?;
-    let parsed: GeminiModelsResponse = serde_json::from_str(&resp).map_err(|_| ())?;
+fn parse_gemini_models_response(resp: &str) -> Result<Vec<String>, ()> {
+    let parsed: GeminiModelsResponse = serde_json::from_str(resp).map_err(|_| ())?;
 
     let models = parsed
         .models
@@ -183,6 +179,57 @@ async fn fetch_gemini_models(api_key: &str) -> Result<Vec<String>, ()> {
         .collect();
 
     Ok(models)
+}
+
+async fn fetch_gemini_models(api_key: &str) -> Result<Vec<String>, ()> {
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models?key={api_key}&pageSize=100"
+    );
+    let resp = reqwest_get(&url, None).await?;
+    parse_gemini_models_response(&resp)
+}
+
+/// Fetches the live list of Gemini text-chat models using a connected Google
+/// OAuth Bearer token (`generativelanguage.googleapis.com/v1beta/models`),
+/// with automatic 401 refresh and per-account caching.
+pub async fn fetch_gemini_models_oauth() -> Vec<String> {
+    let Some(token_preview) = crate::provider_auth::load_stored_token("gemini") else {
+        return Vec::new();
+    };
+    let account_key = token_preview
+        .email
+        .clone()
+        .or(token_preview.account_id.clone())
+        .unwrap_or_else(|| "default".to_string());
+    let cache_key = format!("gemini_oauth:{account_key}");
+    if let Some(cached) = cache_get(&cache_key) {
+        return cached;
+    }
+
+    let client = crate::HTTP_CLIENT.clone();
+    let url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100";
+    let Ok((resp, _)) = crate::provider_auth::send_with_oauth_retry(&client, "gemini", |record| {
+        client
+            .get(url)
+            .timeout(Duration::from_secs(6))
+            .bearer_auth(&record.access_token)
+    })
+    .await
+    else {
+        return Vec::new();
+    };
+
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(body) = resp.text().await else {
+        return Vec::new();
+    };
+    let models = parse_gemini_models_response(&body).unwrap_or_default();
+    if !models.is_empty() {
+        cache_set(&cache_key, models.clone());
+    }
+    models
 }
 
 // -- Gemini Live (BidiGenerateContent / native-audio) -----------------------
