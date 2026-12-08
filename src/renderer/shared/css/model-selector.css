@@ -23,31 +23,31 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 10px 0 8px;
-  background: var(--surface-strong);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-full, 9999px);
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
   color: var(--text-soft);
   font-family: inherit;
   font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
   outline: none;
-  transition: all 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease;
   white-space: nowrap;
   max-width: 290px;
   -webkit-app-region: no-drag;
 }
 
 .model-selector-trigger:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: var(--bg-surface-hover, rgba(255, 255, 255, 0.06));
+  border-color: transparent;
   color: var(--text-main);
 }
 
 .model-selector-trigger.active {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: var(--bg-surface-hover, rgba(255, 255, 255, 0.08));
+  border-color: transparent;
   color: var(--text-main);
 }
 

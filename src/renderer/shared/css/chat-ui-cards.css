@@ -487,5 +487,5 @@
 }
 
 [data-surface="opaque"] .chat-header {
-  background: var(--bg-surface);
+  background: transparent;
 }

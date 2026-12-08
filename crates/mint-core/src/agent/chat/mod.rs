@@ -6,6 +6,7 @@ use crate::MintConfig;
 
 mod anthropic;
 mod cli_bridge;
+mod cli_subagents;
 mod custom;
 mod gemini;
 mod ollama;
@@ -48,6 +49,7 @@ pub enum ChatStreamEvent {
         call_id: String,
         action: String,
         input: Value,
+        subagent: Option<String>,
     },
     /// A tool finished executing inside an external CLI agent subprocess.
     ExternalToolEnd {
@@ -57,6 +59,22 @@ pub enum ChatStreamEvent {
         result: String,
         success: bool,
         elapsed_ms: Option<u64>,
+        subagent: Option<String>,
+    },
+    /// A subagent was spawned by an external CLI agent subprocess (e.g. `agy`
+    /// `invoke_subagent` or `claude` `Agent`/`Task`).
+    ExternalSubagentStarted {
+        subagent: String,
+        profile: String,
+        task: String,
+    },
+    /// A subagent spawned by an external CLI agent subprocess finished.
+    ExternalSubagentFinished {
+        subagent: String,
+        status: String,
+        elapsed_ms: u64,
+        steps: u32,
+        summary_preview: String,
     },
     /// A per-step reasoning summary emitted by an external CLI agent subprocess
     /// so UIs interleave `Thought · Xs` between tool calls.

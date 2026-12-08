@@ -4,9 +4,23 @@ import { renderFormattedMessage } from '../../utils/markdown'
 import '../../css/management-views.css'
 import type { LearnedSkill } from '../../types'
 
+/** Strip leading YAML frontmatter (`---\n...\n---`) so detail previews don't duplicate metadata. */
+export function stripSkillFrontmatter(content: string): string {
+  const trimmed = content.replace(/^\uFEFF/, '').trimStart()
+  const lines = trimmed.split(/\r?\n/)
+  if (lines[0]?.trim() !== '---') return trimmed.trim()
+  const frontmatterEnd = lines.findIndex((line, index) => index > 0 && line.trim() === '---')
+  if (frontmatterEnd <= 0) return trimmed.trim()
+  return lines.slice(frontmatterEnd + 1).join('\n').replace(/^[\r\n]+/, '')
+}
+
+function unescapeYamlDoubleQuoted(value: string): string {
+  return value.replace(/\\(["\\])/g, '$1')
+}
+
 /** Prefer a skill's frontmatter summary; otherwise preview its first body line. */
-function skillPreview(skill: LearnedSkill): string {
-  if (skill.description?.trim()) return skill.description.trim()
+export function skillPreview(skill: LearnedSkill): string {
+  if (skill.description?.trim()) return unescapeYamlDoubleQuoted(skill.description.trim())
 
   const lines = skill.content.trimStart().split(/\r?\n/)
   if (lines[0]?.trim() === '---') {
@@ -18,7 +32,13 @@ function skillPreview(skill: LearnedSkill): string {
       if (descriptionLine) {
         const description = descriptionLine.replace(/^\s*description\s*:\s*/i, '').trim()
         if (description && description !== '>' && description !== '|') {
-          return description.replace(/^("([\s\S]*)"|'([\s\S]*)')$/, (_, _quoted, double, single) => double ?? single)
+          if (description.length >= 2 && description.startsWith('"') && description.endsWith('"')) {
+            return unescapeYamlDoubleQuoted(description.slice(1, -1))
+          }
+          if (description.length >= 2 && description.startsWith("'") && description.endsWith("'")) {
+            return description.slice(1, -1).replace(/''/g, "'")
+          }
+          return description
         }
       }
 
@@ -265,11 +285,11 @@ export const SkillsView: React.FC<SkillsViewProps> = React.memo(function SkillsV
 
               {detailSkill.description && (
                 <p style={{ color: 'var(--text-soft, #d1d1d4)', lineHeight: 1.55, margin: 0 }}>
-                  {detailSkill.description}
+                  {unescapeYamlDoubleQuoted(detailSkill.description)}
                 </p>
               )}
 
-              <div className="mgmt-prose">{renderFormattedMessage(detailSkill.content)}</div>
+              <div className="mgmt-prose">{renderFormattedMessage(stripSkillFrontmatter(detailSkill.content))}</div>
             </div>
 
             <div className="management-modal-footer">

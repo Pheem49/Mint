@@ -3,6 +3,8 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/rea
 
 export interface VirtualChatHistoryHandle {
   scrollToEnd: () => void
+  scrollToIndex: (index: number) => void
+  getTopPassedIndex: () => number | null
 }
 
 interface Props {
@@ -47,7 +49,39 @@ export const VirtualChatHistory = memo(forwardRef<VirtualChatHistoryHandle, Prop
     useAnimationFrameWithResizeObserver: true,
   })
 
-  useImperativeHandle(ref, () => ({ scrollToEnd: () => virtualizer.scrollToEnd() }), [virtualizer])
+  useImperativeHandle(ref, () => ({
+    scrollToEnd: () => virtualizer.scrollToEnd(),
+    scrollToIndex: (index: number) => {
+      const totalCount = items.length + (hasTail ? 1 : 0)
+      if (index >= 0 && index < totalCount) {
+        virtualizer.scrollToIndex(index, { align: 'start', behavior: 'smooth' })
+      }
+    },
+    getTopPassedIndex: () => {
+      const totalCount = items.length + (hasTail ? 1 : 0)
+      if (!scrollElement || totalCount === 0) return null
+      const top = scrollElement.scrollTop
+      if (top <= 24) return null
+      const virtualItems = virtualizer.getVirtualItems()
+      // Hide the sticky banner whenever any turn's user prompt is already sitting
+      // near the top of the viewport (for example right after jumping up to it)
+      // so the previous turn's docked card never covers the target prompt.
+      for (const row of virtualItems) {
+        if (row.index >= totalCount) continue
+        if (top >= row.start - 20 && top <= row.start + 88) {
+          return null
+        }
+      }
+      let passed: number | null = null
+      for (const row of virtualItems) {
+        if (row.index >= totalCount) continue
+        if (row.start + 88 < top) {
+          passed = row.index
+        }
+      }
+      return passed
+    },
+  }), [virtualizer, scrollElement, items.length, hasTail])
 
   useLayoutEffect(() => {
     const scroll = scrollElement

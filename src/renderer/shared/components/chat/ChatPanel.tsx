@@ -567,6 +567,7 @@ export default function ChatPanel({
   const chatContainerRef = useRef<HTMLDivElement | null>(null)
   const virtualHistoryRef = useRef<VirtualChatHistoryHandle | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const [stickyPromptIndex, setStickyPromptIndex] = useState<number | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const isNearBottomRef = useRef(true)
   const scrollFrameRef = useRef<number | null>(null)
@@ -578,6 +579,7 @@ export default function ChatPanel({
     const nearBottom = distanceFromBottom <= 240
     setShowScrollToBottom(!nearBottom)
     isNearBottomRef.current = nearBottom
+    setStickyPromptIndex(virtualHistoryRef.current?.getTopPassedIndex() ?? null)
   }, [])
 
   const scheduleScrollToLatest = useCallback(() => {
@@ -599,6 +601,7 @@ export default function ChatPanel({
   useEffect(() => {
     isNearBottomRef.current = true
     setShowScrollToBottom(false)
+    setStickyPromptIndex(null)
     scheduleScrollToLatest()
   }, [chatId, scheduleScrollToLatest])
 
@@ -1463,6 +1466,14 @@ export default function ChatPanel({
     ? [sendingMessage, sendingVideoMarkers].filter(Boolean).join(' ')
     : [sendingMessage, sendingImageMarkers, sendingVideoMarkers].filter(Boolean).join(' ')
 
+  const stickyPromptText = stickyPromptIndex === null
+    ? ''
+    : stickyPromptIndex < visibleInteractions.length
+      ? (visibleInteractions[stickyPromptIndex]?.userText ?? '').replace(/\s+/g, ' ').trim()
+      : stickyPromptIndex === visibleInteractions.length && sending
+        ? liveUserText.replace(/\s+/g, ' ').trim()
+        : ''
+
   const liveTurn = sending || pendingApproval ? (
     <>
       {sending && (
@@ -1737,7 +1748,25 @@ export default function ChatPanel({
             </button>
           </div>
         </div>
-      <div className="chat-container" ref={chatContainerRef} onScroll={handleChatScroll} style={{ overflowAnchor: 'none' }}>
+      <div className="chat-scroll-shell">
+        {stickyPromptIndex !== null && stickyPromptText && (
+          <div className="sticky-prompt-dock">
+            <button
+              type="button"
+              className="sticky-prompt-banner"
+              onClick={() => {
+                virtualHistoryRef.current?.scrollToIndex(stickyPromptIndex)
+              }}
+              title="Jump up to this prompt"
+              aria-label="Jump up to this prompt"
+            >
+              <span className="sticky-prompt-text">
+                {stickyPromptText}
+              </span>
+            </button>
+          </div>
+        )}
+        <div className="chat-container" ref={chatContainerRef} onScroll={handleChatScroll} style={{ overflowAnchor: 'none' }}>
         {hasOlder && onLoadOlder && (
           <button type="button" className="load-older-messages" disabled={loadingOlder}
             style={{ display: 'block', margin: '0 auto 20px', padding: '7px 14px', borderRadius: 'var(--radius-md, 10px)',
@@ -1819,6 +1848,7 @@ export default function ChatPanel({
           </button>
         )}
         <div ref={chatEnd} />
+        </div>
       </div>
 
       <div className="input-area">

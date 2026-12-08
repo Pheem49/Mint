@@ -129,6 +129,29 @@ pub trait CommandUi {
     ) -> Result<bool> {
         Ok(false)
     }
+    fn prompt_skill_activation(
+        &mut self,
+        skill: &mint_core::LearnedSkill,
+        location_label: &str,
+        task: Option<&str>,
+        workspace_dir: Option<&std::path::Path>,
+    ) -> Result<bool> {
+        let stripped = mint_core::skills::strip_skill_frontmatter(&skill.content);
+        let summary = super::chat_tui::resolve_skill_summary(skill, stripped);
+        let path = super::chat_tui::format_skill_display_path(&skill.source_path, workspace_dir);
+        let mut preview = format!("Skill: {} [{location_label}]", skill.name);
+        if !path.is_empty() {
+            preview.push_str(&format!(" ({path})"));
+        }
+        if !summary.is_empty() {
+            preview.push_str(&format!("\n{summary}"));
+        }
+        if let Some(t) = task.map(str::trim).filter(|t| !t.is_empty()) {
+            preview.push_str(&format!("\nTask: {t}"));
+        }
+        self.push_notice(preview);
+        self.prompt_confirm(&format!("Activate skill '{}'?", skill.name), true)
+    }
     fn report_error(&mut self, error: &anyhow::Error);
     fn clear_transcript(&mut self) {}
     fn reload_transcript(&mut self, _chat_id: &str, _workspace: &std::path::Path) {}
@@ -206,6 +229,21 @@ impl CommandUi for FullScreenCommandUi<'_> {
         self.terminal
             .show_memory_popup(self.handle, config, workspace_dir, tab)?;
         Ok(true)
+    }
+    fn prompt_skill_activation(
+        &mut self,
+        skill: &mint_core::LearnedSkill,
+        location_label: &str,
+        task: Option<&str>,
+        workspace_dir: Option<&std::path::Path>,
+    ) -> Result<bool> {
+        self.terminal.show_skill_popup(
+            self.handle,
+            skill.clone(),
+            location_label.to_string(),
+            task.map(str::to_owned),
+            workspace_dir,
+        )
     }
 
     fn set_theme(&mut self, theme: crate::terminal_theme::TuiTheme) {
@@ -298,12 +336,11 @@ impl CommandUi for FullScreenCommandUi<'_> {
         self.terminal.prompt_text(self.handle, title, body, initial)
     }
 
-    fn prompt_confirm(&mut self, question: &str, default: bool) -> Result<bool> {
+    fn prompt_confirm(&mut self, question: &str, _default: bool) -> Result<bool> {
         let options = vec![ChoiceItem::new("Yes", "yes"), ChoiceItem::new("No", "no")];
-        let default_idx = if default { 0 } else { 1 };
         match self.prompt_choice(question, "", &options)? {
             Some(idx) => Ok(idx == 0),
-            None => Ok(default_idx == 0),
+            None => Ok(false),
         }
     }
 

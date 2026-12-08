@@ -1,8 +1,26 @@
 # Release Notes - Mint Agent v1.18.3
 
-ToS-compliant provider authentication, official CLI bridge live discovery & quota (`codex app-server`, `claude`, `agy`), and dynamic Google Gemini OAuth model discovery — synced across Full-Screen TUI / CLI, Desktop UI, and Web UI.
+ToS-compliant provider authentication, official CLI bridge live discovery & quota (`codex app-server`, `claude`, `agy`), interactive `$skill` bottom-drawer previews, `agy / CLI` live Subagent/Swarm & `/plan` parity, and clickable sticky prompt jump-up navigation — synced across Full-Screen TUI / CLI, Desktop UI, and Web UI.
 
 ---
+
+## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Interactive Bottom-Drawer `$skill` Preview & Clean Frontmatter (`skill_popup.rs`, `command_ui.rs`, `interactive.rs`, `skills.rs`, `SkillsView.tsx`)**:
+  - Replaced raw `Command ›` `SKILL.md` transcript dumps on `$skill` invocation with a dismissible bottom-drawer modal matching `/models` and `/memory`: defaults to a compact **Summary** view (skill badge, shortened path, frontmatter-free description, task preview, and `Activate / Inspect / Cancel` actions) with a `Tab`-switchable, scrollable Markdown **Instructions** tab.
+  - Leaves a clean single-line `✦ Skill activated: <name> [Scope] · <path>` notice in the transcript after activation and fixes `Esc` in `FullScreenCommandUi::prompt_confirm` so cancelling always returns `false`.
+  - Added shared `strip_skill_frontmatter()` and YAML quote unescaping in `mint-core` and mirrored frontmatter stripping in Desktop/Web `SkillsView.tsx` detail modals.
+- **Live Subagent & Swarm Tracking for `agy / CLI` Bridge (`cli_subagents.rs`, `cli_bridge.rs`, `chat/mod.rs`, `stream_retry.rs`, `orchestration/mod.rs`)**:
+  - Added `ExternalSubagentWatcher` and `step_type: "subagent"` / `system_message` parsing for `agy --output-format stream-json`, incrementally tailing active subagent `transcript.jsonl` files (`log_uri`) to emit live subagent tool calls (`ExternalToolStart`/`ExternalToolEnd` with `subagent` scope, including `startLine`/`endLine` normalization) and `ExternalSubagentStarted` / `ExternalSubagentFinished` lifecycle events.
+  - Brings full Swarm Panel cards, live subagent activity, and Desktop/Web Subagent DAG & Status Strip parity to `agy / CLI` turns in both Agent Mode and Direct Chat Mode.
+- **Clickable Sticky Prompt Header & Jump-Up Navigation (`state.rs`, `render.rs`, `chat_tui/mod.rs`, `VirtualChatHistory.tsx`, `ChatPanel.tsx`, `src/css/chat.css`, `src-web/css/chat.css`)**:
+  - Added a pinned sticky prompt header at the top of the transcript whenever the active or historical turn's user prompt scrolls out of view; clicking jumps straight back up to that prompt without overlapping the target bubble.
+  - In Full-Screen TUI, single-clicking a visible `You ›` prompt bar walks cleanly upward to the previous conversation turn without interfering with drag-to-copy text selection.
+- **Full `/plan` Mode Parity for CLI Bridges & Upgraded 3-Way Plan Review (`agent_loop.rs`, `cli_bridge.rs`, `agent.rs`, `interactive.rs`, `ApprovalCard.tsx`, `MintDashboard.tsx`)**:
+  - Propagated `plan_mode` into `ChatRequest` and external CLI bridge invocations (`--mode plan` for `agy`, `--permission-mode plan` for `claude`, `--sandbox read-only` for `codex`) and suppressed premature raw text streaming while `plan_mode` is active.
+  - Automatically promotes plain-text plan replies produced in `plan_mode` into `exit_plan_mode` so CLI Bridge turns render the **Proposed Plan** card and **Review Plan** approval flow across CLI, Desktop, and Web, carrying the approved or revised plan text into the next CLI turn and ending cleanly when the user keeps the plan without implementing yet.
+  - Upgraded **Review Plan** to 3 actions across CLI, Desktop, and Web (**Approve & implement**, **Revise with feedback...**, **Keep plan (stay in plan mode)**) with live Plan/Agent mode synchronization.
+- **Borderless Surface & Reduced Capsule Fatigue (Desktop & Web UI)**:
+  - Removed nested capsule borders and opaque bands from `.chat-header`, breadcrumb/session/action/Tools controls, composer selectors (workspace, model, mode, tool/capture buttons), and sidebar action controls (`+ New chat`, account footer) across Desktop (`src/renderer/src/css/`) and Web (`src/renderer/src-web/css/`) so visual focus stays on the conversation.
 
 ## ToS-Compliant Provider Auth & Removal of External Credential Harvesting
 - **Removed OpenAI ChatGPT Subscription OAuth & External CLI Token Harvesting (`provider_auth.rs`, `openai.rs`, `provider_usage.rs`, `profile_oauth.rs`, `settings.rs`, `ProviderAuthSelector.tsx`, `auth_popup.rs`, `wizard.rs`)**:

@@ -3466,4 +3466,152 @@ mod swarm_panel_tests {
         assert!(details.contains("Review changes against AGENTS.md"));
         assert!(details.contains("0 Hard Violations found."));
     }
+
+    #[test]
+    fn skill_popup_renders_in_bottom_drawer_and_scrolls_via_mouse_wheel() {
+        let mut state = ChatViewState::default();
+        state.push_user("$code-review รีวิวโค้ดให้หน่อย".to_string());
+        let (tx, _rx) = mpsc::channel();
+        let skill = mint_core::LearnedSkill {
+            id: 0,
+            name: "code-review".into(),
+            source_path: "/tmp/proj/.agents/skills/code-review/SKILL.md".into(),
+            content: format!(
+                "---\nname: code-review\ndescription: \"Review changes cleanly.\"\n---\n\n# Steps\n\n{}",
+                (1..=35)
+                    .map(|i| format!("- Rule {i}: verify behavior {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+            created_at: String::new(),
+            description: Some("Review changes cleanly.".into()),
+            is_workspace: true,
+        };
+        state.dialog = Some(DialogState::new_skill_popup(
+            skill,
+            "Workspace".into(),
+            Some("รีวิวโค้ดให้หน่อย".into()),
+            Some(std::path::Path::new("/tmp/proj")),
+            tx,
+        ));
+
+        let backend = ratatui::backend::TestBackend::new(90, 28);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| {
+            let _ = state.render(f);
+        }).unwrap();
+        let summary_screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(summary_screen.contains("code-review"));
+        assert!(summary_screen.contains("[Workspace]"));
+        assert!(summary_screen.contains("Activate skill"));
+        assert!(!summary_screen.contains("Command ›"));
+
+        // Switch to Instructions tab via Tab and verify mouse wheel scrolling works
+        let dialog = state.dialog.as_mut().unwrap();
+        dialog.handle_key(event::KeyEvent::new(
+            event::KeyCode::Tab,
+            event::KeyModifiers::NONE,
+        ));
+        terminal.draw(|f| {
+            let _ = state.render(f);
+        }).unwrap();
+
+        route_mouse_wheel(&mut state, event::MouseEventKind::ScrollDown, None, None);
+        let scroll_after = state
+            .dialog
+            .as_ref()
+            .unwrap()
+            .skill_popup
+            .as_ref()
+            .unwrap()
+            .instructions_scroll;
+        assert!(scroll_after > 0, "mouse wheel should scroll skill instructions");
+    }
+
+    #[test]
+    fn sticky_and_visible_user_prompt_clicks_jump_up_through_turns() {
+        let mut state = ChatViewState::default();
+        state.push_user("Turn 1: check build".to_string());
+        state.push_assistant(
+            (1..=12)
+                .map(|i| format!("Turn 1 output line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        state.push_user("Turn 2: deploy now?".to_string());
+        state.push_assistant(
+            (1..=25)
+                .map(|i| format!("Turn 2 output line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+
+        let backend = ratatui::backend::TestBackend::new(80, 22);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // 1. At bottom of Turn 2: Turn 2 prompt scrolled past top -> sticky bar appears.
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let sticky = areas
+            .sticky_prompt
+            .expect("expected sticky prompt bar when Turn 2 prompt scrolled off top");
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("You › Turn 2: deploy now?"));
+        assert!(screen.contains("↑"));
+
+        // Click sticky bar -> jumps up so Turn 2 prompt is at top of viewport.
+        let click_sticky = ScreenPoint {
+            column: sticky.area.x + 2,
+            row: sticky.area.y,
+        };
+        assert!(activate_prompt_jump(
+            &mut state,
+            Some(sticky),
+            event::MouseEventKind::Down(event::MouseButton::Left),
+            click_sticky,
+        ));
+        assert!(state.scroll_from_bottom > 0);
+
+        // 2. Re-render at Turn 2's top: Turn 2 prompt is now visible and clickable to jump up to Turn 1.
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        assert!(
+            !areas.visible_prompt_jumps.is_empty(),
+            "visible Turn 2 prompt should provide a jump target to Turn 1"
+        );
+        let visible_target = areas.visible_prompt_jumps[0];
+        let prev_scroll_from_bottom = state.scroll_from_bottom;
+        let click_visible = ScreenPoint {
+            column: visible_target.area.x + 2,
+            row: visible_target.area.y,
+        };
+        assert!(activate_visible_prompt_jump(
+            &mut state,
+            &areas.visible_prompt_jumps,
+            click_visible,
+        ));
+        assert!(
+            state.scroll_from_bottom > prev_scroll_from_bottom,
+            "clicking visible Turn 2 prompt must scroll further up toward Turn 1"
+        );
+    }
 }

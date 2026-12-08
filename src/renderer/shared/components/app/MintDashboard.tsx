@@ -1023,7 +1023,21 @@ export default function MintDashboard() {
     }
   }
 
-  const handleApproval = conversationActions.resolveApproval
+  const handleApproval = async (approved: boolean, autoApproveSession?: boolean, answer?: string) => {
+    const snap = conversationActions.getSnapshot()
+    const current = snap.pendingApprovals[snap.conversationId]
+    await conversationActions.resolveApproval(approved, autoApproveSession, answer)
+    const after = conversationActions.getSnapshot()
+    const resolved = Boolean(current) && after.pendingApprovals[snap.conversationId]?.token !== current?.token
+    const hasFeedback = Boolean(answer && answer.trim().length > 0)
+    if (resolved && approved && !hasFeedback) {
+      if (current?.approval?.ExitPlanMode) {
+        updatePlanMode(false)
+      } else if (current?.approval?.EnterPlanMode) {
+        updatePlanMode(true)
+      }
+    }
+  }
   const handleCancelMessage = conversationActions.cancel
 
   async function sendPrompt(promptText: string, options: PromptOptions = {}) {

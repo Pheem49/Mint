@@ -404,9 +404,10 @@ where
                 }
             }
             // A finish can still be rejected after the provider finishes
-            // streaming when edited files have not been verified. Don't show
-            // that provisional summary to the user as if the run were done.
-            let allow_final_stream = reliability::completion("verified", "").is_ok();
+            // streaming when edited files have not been verified, and in
+            // plan_mode plain-text plan replies are promoted to `exit_plan_mode`
+            // (which renders the Proposed Plan card instead of raw Mint text).
+            let allow_final_stream = !plan_mode && reliability::completion("verified", "").is_ok();
 
             if tool_mode == ToolCallingMode::JsonPrompt
                 && active_config.ai_provider == "ollama"
@@ -482,7 +483,7 @@ where
                             document_attachment: None,
                             workspace_path: Some(root.to_string_lossy().into_owned()),
                             agent_id: None,
-                            plan_mode: false,
+                            plan_mode,
                             pinned_mcp_server: None,
                             messages: Some(native_messages.clone()),
                             tools: Some(tool_catalog(
@@ -543,7 +544,7 @@ where
                             document_attachment: None,
                             workspace_path: Some(root.to_string_lossy().into_owned()),
                             agent_id: None,
-                            plan_mode: false,
+                            plan_mode,
                             pinned_mcp_server: None,
                             messages: None,
                             tools: None,
@@ -708,7 +709,7 @@ where
                                 document_attachment: None,
                                 workspace_path: None,
                                 agent_id: None,
-                                plan_mode: false,
+                                plan_mode,
                                 pinned_mcp_server: None,
                                 messages: None,
                                 tools: None,
@@ -785,8 +786,9 @@ where
                 invalid_tool_calls.observe_completed(&completed);
                 step_tool_results.extend(completed);
             } else {
-                for (call_id, decision) in decisions {
+                for (call_id, mut decision) in decisions {
                     if run_control::cancelled() { turn.interrupt(); return Err(OrchestrationError::Agent("Agent turn canceled by user".into())); }
+                    let promoted_plan_exit = promote_plan_mode_finish_if_needed(plan_mode, &mut decision);
                     let d_thought = decision.thought.trim();
                     if !fast_mode && !d_thought.is_empty() {
                         let already_extended = extended_emitted
@@ -1097,32 +1099,102 @@ where
                     } else if decision.action == "exit_plan_mode" {
                         let plan_text = decision.input.plan.trim().to_owned();
                         match approve(&AgentApproval::ExitPlanMode {
-                    plan: plan_text.clone(),
-                }) {
-                    Ok(ApprovalOutcome::Approved) => {
-                        plan_mode = false;
-                        system_prompt = construct_system_prompt(
-                            config,
-                            &memory,
-                            chat_id,
-                            plan_mode,
-                            system_prompt_native,
-                            user_name,
-                            pinned_mcp_server,
-                        );
-                        "Plan approved by the user. Plan mode is now OFF — write_file, apply_patch, run_shell, and other previously blocked tools are now available. Proceed with implementing the plan.".to_string()
-                    }
-                    Ok(ApprovalOutcome::Denied) => {
-                        "The user rejected this plan. Plan mode is still ON. Continue investigating or revise the plan, then call exit_plan_mode again when ready.".to_string()
-                    }
-                    Ok(ApprovalOutcome::Intercepted(feedback)) => {
-                        format!(
-                            "The user did not approve the plan yet and left this feedback: {}\n\nPlan mode is still ON. Revise the plan accordingly and call exit_plan_mode again when ready.",
-                            feedback
-                        )
-                    }
-                    Err(error) => format!("Error requesting plan approval: {}", error),
-                }
+                            plan: plan_text.clone(),
+                        }) {
+                            Ok(ApprovalOutcome::Approved) => {
+                                plan_mode = false;
+                                system_prompt = construct_system_prompt(
+                                    config,
+                                    &memory,
+                                    chat_id,
+                                    plan_mode,
+                                    system_prompt_native,
+                                    user_name,
+                                    pinned_mcp_server,
+                                );
+                                if tool_mode == ToolCallingMode::Native {
+                                    "Plan approved by the user. Plan mode is now OFF — write_file, apply_patch, run_shell, and other previously blocked tools are now available. Proceed with implementing the plan.".to_string()
+                                } else {
+                                    format!(
+                                        "Plan approved by the user. Plan mode is now OFF — write_file, apply_patch, run_shell, and other previously blocked tools are now available. Implement the approved plan below now:\n\n{plan_text}"
+                                    )
+                                }
+                            }
+                            Ok(ApprovalOutcome::Denied) => {
+                                if promoted_plan_exit {
+                                    let kept_notice = "Plan kept for review. Plan mode remains active.";
+                                    progress(AgentProgress::ToolEnd {
+                                        elapsed_ms: None,
+                                        call_id: Some(activity_call_id),
+                                        status: Some(crate::integrations::mcp_result::ToolStatus::Success),
+                                        action: decision.action.clone(),
+                                        input: tool_progress_input(&root, &decision),
+                                        result: kept_notice.to_string(),
+                                        subagent: None,
+                                    });
+                                    let summary = "Plan presented above. Plan mode is still active — reply with edits or run `/plan off` when ready.".to_string();
+                                    on_chunk(summary.clone());
+                                    trajectory_run.finish(
+                                        "VERIFIED".to_string(),
+                                        turn_total_tokens,
+                                        started_at.elapsed().as_secs_f64(),
+                                        files_created.iter().cloned().collect(),
+                                        files_modified.iter().cloned().collect(),
+                                    );
+                                    let run_summary = RunTelemetrySummary {
+                                        run_id: run_id.clone(),
+                                        task: task.to_string(),
+                                        outcome: "VERIFIED".to_string(),
+                                        total_tokens: turn_total_tokens as usize,
+                                        tool_calls_count: executed_tools.len(),
+                                        files_changed: files_created
+                                            .iter()
+                                            .chain(files_modified.iter())
+                                            .cloned()
+                                            .collect(),
+                                        files_created: files_created.into_iter().collect(),
+                                        duration_secs: started_at.elapsed().as_secs_f64(),
+                                        tool_timeline: executed_tools.clone(),
+                                        retries_count: executed_tools.iter().filter(|t| t.retried).count(),
+                                        trajectory: Some(trajectory_run),
+                                    };
+                                    let _ = execute_mod_requests(&root, chat_id, config, plan_mode, &mut approve, &mut progress, None).await;
+                                    progress(AgentProgress::RunCompleted { summary: run_summary });
+                                    turn.complete_with_summary(
+                                        &summary,
+                                        &final_provider,
+                                        &final_model,
+                                        final_fallback.as_deref(),
+                                    )?;
+                                    return Ok(AgentResult {
+                                        provider: final_provider,
+                                        model: final_model,
+                                        summary,
+                                        verification: String::new(),
+                                        completion_status: "verified".to_string(),
+                                        fallback: final_fallback,
+                                        fallback_reason: final_fallback_reason,
+                                        total_tokens: turn_total_tokens,
+                                        input_tokens: last_input_tokens,
+                                        generated_tokens: turn_generated_tokens,
+                                    });
+                                }
+                                "The user rejected this plan. Plan mode is still ON. Continue investigating or revise the plan, then call exit_plan_mode again when ready.".to_string()
+                            }
+                            Ok(ApprovalOutcome::Intercepted(feedback)) => {
+                                if tool_mode == ToolCallingMode::Native {
+                                    format!(
+                                        "The user did not approve the plan yet and left this feedback: {}\n\nPlan mode is still ON. Revise the plan accordingly and call exit_plan_mode again when ready.",
+                                        feedback
+                                    )
+                                } else {
+                                    format!(
+                                        "Previous proposed plan:\n{plan_text}\n\nThe user did not approve the plan yet and left this feedback: {feedback}\n\nPlan mode is still ON. Revise the plan accordingly and present the updated plan."
+                                    )
+                                }
+                            }
+                            Err(error) => format!("Error requesting plan approval: {}", error),
+                        }
                     } else if plan_mode && !plan_mode_allows(&decision.action, &decision.input) {
                         format!(
                             "Blocked: '{}' is not available in plan mode (read-only investigation only). Call exit_plan_mode with your proposed plan once you are ready to implement it; the user will approve or reject it.",
@@ -1886,4 +1958,75 @@ pub(super) async fn dispatch_swarm(
 
     let outcomes = crate::swarm::run_batch(&ctx, tasks, runner, &mut on_event).await;
     Ok(crate::swarm::format_batch_result(&outcomes))
+}
+
+/// Promotes a plain-text `finish` reply produced while `plan_mode` is active
+/// (such as from CLI bridges like `agy`, `claude`, or `codex` that don't expose
+/// Mint's `exit_plan_mode` tool) into an `exit_plan_mode` decision so all UIs
+/// render the `Proposed Plan` card and the Approve / Feedback / Keep prompt.
+fn promote_plan_mode_finish_if_needed(plan_mode: bool, decision: &mut AgentDecision) -> bool {
+    if !plan_mode || decision.action != "finish" {
+        return false;
+    }
+    let (inline_thought, cleaned) =
+        crate::chat::extract_think_tag(decision.input.summary.trim());
+    let plan = cleaned.trim();
+    if plan.is_empty() {
+        return false;
+    }
+    if decision.thought.trim().is_empty()
+        && let Some(th) = inline_thought
+    {
+        decision.thought = th;
+    }
+    decision.action = "exit_plan_mode".to_string();
+    decision.input.plan = plan.to_string();
+    decision.input.summary.clear();
+    true
+}
+
+#[cfg(test)]
+mod plan_mode_promotion_tests {
+    use super::*;
+
+    #[test]
+    fn promotes_non_empty_finish_to_exit_plan_mode_only_when_plan_mode_active() {
+        let mut decision = AgentDecision {
+            thought: String::new(),
+            action: "finish".into(),
+            input: AgentInput {
+                summary: "## Plan\n1. Update SEO\n2. Verify build".into(),
+                ..AgentInput::default()
+            },
+        };
+        assert!(!promote_plan_mode_finish_if_needed(false, &mut decision));
+        assert_eq!(decision.action, "finish");
+
+        assert!(promote_plan_mode_finish_if_needed(true, &mut decision));
+        assert_eq!(decision.action, "exit_plan_mode");
+        assert_eq!(decision.input.plan, "## Plan\n1. Update SEO\n2. Verify build");
+        assert!(decision.input.summary.is_empty());
+    }
+
+    #[test]
+    fn does_not_promote_empty_finish_or_non_finish_actions() {
+        let mut empty_finish = AgentDecision {
+            thought: String::new(),
+            action: "finish".into(),
+            input: AgentInput::default(),
+        };
+        assert!(!promote_plan_mode_finish_if_needed(true, &mut empty_finish));
+        assert_eq!(empty_finish.action, "finish");
+
+        let mut read_action = AgentDecision {
+            thought: String::new(),
+            action: "read_file".into(),
+            input: AgentInput {
+                path: "Cargo.toml".into(),
+                ..AgentInput::default()
+            },
+        };
+        assert!(!promote_plan_mode_finish_if_needed(true, &mut read_action));
+        assert_eq!(read_action.action, "read_file");
+    }
 }

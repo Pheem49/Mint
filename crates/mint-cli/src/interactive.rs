@@ -156,6 +156,7 @@ async fn run_interactive_agent_turn(
         });
         let result = terminal.drive_agent(handle, task).await;
         if let Ok(mut state) = state.lock() {
+            session.plan_mode = state.plan_mode;
             state.advance_sync_cursor();
         }
         result?
@@ -734,13 +735,18 @@ pub async fn run_interactive_chat_with_session(
                 .unwrap_or((&query_str, ""));
 
             let skill_name = skill_word.trim_start_matches('$').to_lowercase();
-            let skills = load_all_available_skills(&session.current_dir);
-            let skill_opt = skills
-                .iter()
-                .find(|s| s.name.to_lowercase() == skill_name)
-                .cloned();
+            let skill_entries = load_available_skill_entries(&session.current_dir);
+            let skill_opt = skill_entries
+                .into_iter()
+                .find(|entry| entry.skill.name.to_lowercase() == skill_name);
 
-            if let Some(skill) = skill_opt {
+            if let Some(entry) = skill_opt {
+                let skill = entry.skill;
+                let location_label = match entry.location {
+                    mint_core::skill_inventory::SkillLocation::Workspace => "Workspace",
+                    mint_core::skill_inventory::SkillLocation::Global => "Global",
+                    mint_core::skill_inventory::SkillLocation::Database => "Taught",
+                };
                 let mut ui: Box<dyn CommandUi> = match tui.as_mut() {
                     Some((terminal, state, handle)) => {
                         Box::new(FullScreenCommandUi::new(terminal, state, handle))
@@ -749,12 +755,13 @@ pub async fn run_interactive_chat_with_session(
                 };
 
                 let description = skill.description.as_deref().unwrap_or("");
-                ui.push_command_output(format!(
-                    "Skill: {}\n{}\n\n{}",
-                    skill.name, description, skill.content
-                ));
                 let approved = ui
-                    .prompt_confirm(&format!("Activate skill '{}'?", skill.name), true)
+                    .prompt_skill_activation(
+                        &skill,
+                        location_label,
+                        (!task_part.is_empty()).then_some(task_part),
+                        Some(&session.current_dir),
+                    )
                     .unwrap_or(false);
 
                 if approved {
@@ -786,7 +793,22 @@ pub async fn run_interactive_chat_with_session(
                         skill.name, description, skill.source_path, final_task
                     );
 
-                    ui.push_notice(format!("Selected skill: {}", skill.name));
+                    let short_path = chat_tui::format_skill_display_path(
+                        &skill.source_path,
+                        Some(&session.current_dir),
+                    );
+                    let notice = if short_path.is_empty() {
+                        format!(
+                            "{MINT}✦ Skill activated:{RESET} {} {DIM}[{location_label}]{RESET}",
+                            skill.name
+                        )
+                    } else {
+                        format!(
+                            "{MINT}✦ Skill activated:{RESET} {} {DIM}[{location_label}] · {short_path}{RESET}",
+                            skill.name
+                        )
+                    };
+                    ui.push_notice(notice);
                     drop(ui);
 
                     match run_interactive_agent_turn(
@@ -804,7 +826,7 @@ pub async fn run_interactive_chat_with_session(
                         Err(error) => report_interactive_turn_error(&tui, &error),
                     }
                 } else {
-                    ui.push_notice("Skill activation cancelled");
+                    ui.push_notice(format!("{DIM}Skill '{}' cancelled{RESET}", skill.name));
                 }
             } else {
                 let mut ui: Box<dyn CommandUi> = match tui.as_mut() {
@@ -921,7 +943,9 @@ pub fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Re
     }
     Ok(())
 }
-pub fn load_all_available_skills(current_dir: &Path) -> Vec<mint_core::LearnedSkill> {
+pub fn load_available_skill_entries(
+    current_dir: &Path,
+) -> Vec<mint_core::skill_inventory::AvailableSkill> {
     let memory = MemoryStore::open_default().unwrap_or_else(|_| {
         MemoryStore::open(std::env::temp_dir().join(format!(
             "mint-fallback-memory-{}.sqlite",
@@ -930,6 +954,10 @@ pub fn load_all_available_skills(current_dir: &Path) -> Vec<mint_core::LearnedSk
     });
     mint_core::skill_inventory::list_available_skills(&memory, Some(current_dir))
         .unwrap_or_default()
+}
+
+pub fn load_all_available_skills(current_dir: &Path) -> Vec<mint_core::LearnedSkill> {
+    load_available_skill_entries(current_dir)
         .into_iter()
         .map(|entry| entry.skill)
         .collect()

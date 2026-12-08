@@ -270,6 +270,69 @@ where
                 crate::companion::chunk(&chat, id, &delta);
                 on_chunk(delta);
             }
+            ChatStreamEvent::ExternalToolStart {
+                call_id,
+                action,
+                input,
+                subagent,
+            } => {
+                on_progress(AgentProgress::ToolStart {
+                    call_id: Some(call_id),
+                    action,
+                    input,
+                    subagent,
+                });
+            }
+            ChatStreamEvent::ExternalToolEnd {
+                call_id,
+                action,
+                input,
+                result,
+                success,
+                elapsed_ms,
+                subagent,
+            } => {
+                let status = if success {
+                    crate::integrations::mcp_result::ToolStatus::Success
+                } else {
+                    crate::integrations::mcp_result::ToolStatus::Failed
+                };
+                on_progress(AgentProgress::ToolEnd {
+                    call_id: Some(call_id),
+                    elapsed_ms,
+                    status: Some(status),
+                    action,
+                    input,
+                    result,
+                    subagent,
+                });
+            }
+            ChatStreamEvent::ExternalSubagentStarted {
+                subagent,
+                profile,
+                task,
+            } => {
+                on_progress(AgentProgress::SubagentStarted {
+                    subagent,
+                    profile,
+                    task,
+                });
+            }
+            ChatStreamEvent::ExternalSubagentFinished {
+                subagent,
+                status,
+                elapsed_ms,
+                steps,
+                summary_preview,
+            } => {
+                on_progress(AgentProgress::SubagentFinished {
+                    subagent,
+                    status,
+                    elapsed_ms,
+                    steps,
+                    summary_preview,
+                });
+            }
             ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
                 on_progress(AgentProgress::Thought { thought: text });
             }

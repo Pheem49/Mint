@@ -24,6 +24,13 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
   const [askAnswer, setAskAnswer] = useState('')
   const [selectedOptions, setSelectedOptions] = useState<Set<string>>(new Set())
   const [showDiffModal, setShowDiffModal] = useState(false)
+  const [revisingPlan, setRevisingPlan] = useState(false)
+  const [planFeedback, setPlanFeedback] = useState('')
+
+  useEffect(() => {
+    setRevisingPlan(false)
+    setPlanFeedback('')
+  }, [pendingApproval?.token])
 
   const details = renderApprovalDetails(pendingApproval.approval)
   const writeFile = pendingApproval.approval?.WriteFile
@@ -103,7 +110,8 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
     : isExitPlan
     ? [
         { key: '1', title: 'Approve and proceed', variant: 'approve', action: () => onApproval(true, false) },
-        { key: '2', title: 'Deny (keep planning)', variant: 'cancel', action: () => onApproval(false) },
+        { key: '2', title: 'Revise with feedback...', variant: 'session', action: () => setRevisingPlan(true) },
+        { key: '3', title: 'Keep plan (stay in plan mode)', variant: 'cancel', action: () => onApproval(false) },
       ]
     : isEnterPlan
     ? [
@@ -322,22 +330,67 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
             </div>
           ) : (
             <div className="claude-choice-stack">
-              {actionChoices.map((choice) => (
-                <button
-                  key={choice.key}
-                  type="button"
-                  className={`claude-choice-card variant-${choice.variant}`}
-                  onClick={choice.action}
-                >
-                  <div className="claude-choice-left">
-                    <span className="claude-choice-key">{choice.key}</span>
-                    <div className="claude-choice-text">
-                      <span className="claude-choice-title">{choice.title}</span>
-                    </div>
+              {isExitPlan && revisingPlan ? (
+                <div className="claude-choice-custom-box">
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', width: '100%' }}>
+                    <input
+                      type="text"
+                      autoFocus
+                      className="claude-choice-input"
+                      placeholder="Describe how to revise the plan (Enter to send, Esc to cancel)..."
+                      value={planFeedback}
+                      onChange={(e) => setPlanFeedback(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          setRevisingPlan(false)
+                        } else if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          const trimmed = planFeedback.trim()
+                          if (trimmed) onApproval(false, false, trimmed)
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="approval-btn approval-btn-approve"
+                      style={{ whiteSpace: 'nowrap', padding: '9px 14px', borderRadius: 'var(--radius-sm, 8px)' }}
+                      disabled={!planFeedback.trim()}
+                      onClick={() => {
+                        const trimmed = planFeedback.trim()
+                        if (trimmed) onApproval(false, false, trimmed)
+                      }}
+                    >
+                      Send
+                    </button>
+                    <button
+                      type="button"
+                      className="approval-btn"
+                      style={{ whiteSpace: 'nowrap', padding: '9px 12px', borderRadius: 'var(--radius-sm, 8px)' }}
+                      onClick={() => setRevisingPlan(false)}
+                    >
+                      Back
+                    </button>
                   </div>
-                  <div className="claude-choice-right">›</div>
-                </button>
-              ))}
+                </div>
+              ) : (
+                actionChoices.map((choice) => (
+                  <button
+                    key={choice.key}
+                    type="button"
+                    className={`claude-choice-card variant-${choice.variant}`}
+                    onClick={choice.action}
+                  >
+                    <div className="claude-choice-left">
+                      <span className="claude-choice-key">{choice.key}</span>
+                      <div className="claude-choice-text">
+                        <span className="claude-choice-title">{choice.title}</span>
+                      </div>
+                    </div>
+                    <div className="claude-choice-right">›</div>
+                  </button>
+                ))
+              )}
             </div>
           )}
         </div>

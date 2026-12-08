@@ -35,6 +35,7 @@ mod memory_popup;
 mod models_popup;
 mod render;
 mod selection;
+mod skill_popup;
 mod state;
 mod thought;
 mod transcript;
@@ -51,6 +52,7 @@ pub(crate) use self::{
     dialog::{DialogAnswer, DialogState},
     memory_popup::{MemoryPopupState, MemoryPopupTab},
     models_popup::ModelsPopupState,
+    skill_popup::{SkillPopupState, format_skill_display_path, resolve_skill_summary},
     state::{ChatViewState, SwarmUiStatus, TuiHandle},
     thought::ThoughtModalState,
     transcript::{TranscriptEntry, TranscriptRole},
@@ -58,7 +60,7 @@ pub(crate) use self::{
 };
 use self::{
     dialog::{resume_picker_lines, theme_picker_lines},
-    render::{RenderAreas, mod_layout},
+    render::{PromptJumpTarget, RenderAreas, mod_layout},
     selection::{
         CopyMethod, MouseSelection, ScreenPoint, TextClipboard, TranscriptSelection,
         apply_mouse_selection, input_index_at, selected_cells_match, selected_screen_text,
@@ -100,6 +102,8 @@ pub(crate) struct ChatTui {
     selection_scroll_at: std::time::Instant,
     last_frame: Option<Buffer>,
     back_to_bottom_area: Option<Rect>,
+    sticky_prompt_jump: Option<PromptJumpTarget>,
+    visible_prompt_jumps: Vec<PromptJumpTarget>,
     composer_area: Option<Rect>,
     watermark_area: Option<Rect>,
     clipboard: TextClipboard,
@@ -118,6 +122,16 @@ fn route_mouse_wheel(
 
     if !in_transcript {
         if let Some(dialog) = state.dialog.as_mut() {
+            if let Some(skill) = dialog.skill_popup.as_mut() {
+                let delta = match kind {
+                    event::MouseEventKind::ScrollUp => -3,
+                    event::MouseEventKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 && skill.handle_scroll(delta) {
+                    return;
+                }
+            }
             if dialog.body_max_scroll.get() > 0 {
                 match kind {
                     event::MouseEventKind::ScrollUp => {
@@ -167,6 +181,40 @@ fn activate_back_to_bottom(
         && area.is_some_and(|area| area.contains(Position::new(point.column, point.row)))
     {
         state.scroll_from_bottom = 0;
+        true
+    } else {
+        false
+    }
+}
+
+fn activate_prompt_jump(
+    state: &mut ChatViewState,
+    target: Option<PromptJumpTarget>,
+    kind: event::MouseEventKind,
+    point: ScreenPoint,
+) -> bool {
+    if kind == event::MouseEventKind::Down(event::MouseButton::Left)
+        && let Some(target) = target
+        && target.area.contains(Position::new(point.column, point.row))
+    {
+        state.scroll_from_bottom = target.max_scroll.saturating_sub(target.target_scroll);
+        true
+    } else {
+        false
+    }
+}
+
+fn activate_visible_prompt_jump(
+    state: &mut ChatViewState,
+    targets: &[PromptJumpTarget],
+    point: ScreenPoint,
+) -> bool {
+    if let Some(target) = targets
+        .iter()
+        .copied()
+        .find(|t| t.area.contains(Position::new(point.column, point.row)))
+    {
+        state.scroll_from_bottom = target.max_scroll.saturating_sub(target.target_scroll);
         true
     } else {
         false
@@ -239,6 +287,8 @@ impl ChatTui {
                     selection_scroll_at: std::time::Instant::now(),
                     last_frame: None,
                     back_to_bottom_area: None,
+                    sticky_prompt_jump: None,
+                    visible_prompt_jumps: Vec::new(),
                     composer_area: None,
                     watermark_area: None,
                     clipboard: TextClipboard::default(),
@@ -293,6 +343,8 @@ impl ChatTui {
         self.last_frame = Some(completed.buffer.clone());
         self.transcript_area = areas.transcript;
         self.back_to_bottom_area = areas.back_to_bottom;
+        self.sticky_prompt_jump = areas.sticky_prompt;
+        self.visible_prompt_jumps = areas.visible_prompt_jumps;
         self.composer_area = areas.composer;
         self.watermark_area = areas.watermark;
         if invalidated {
@@ -309,7 +361,9 @@ impl ChatTui {
         use event::{MouseButton, MouseEventKind};
 
         let point = ScreenPoint::from_mouse(mouse);
-        if activate_back_to_bottom(state, self.back_to_bottom_area, mouse.kind, point) {
+        if activate_back_to_bottom(state, self.back_to_bottom_area, mouse.kind, point)
+            || activate_prompt_jump(state, self.sticky_prompt_jump, mouse.kind, point)
+        {
             self.clear_mouse_selection();
             return Ok(true);
         }
@@ -363,6 +417,9 @@ impl ChatTui {
                 }
                 if !self.mouse_selection.finish(point) {
                     self.transcript_selection = None;
+                    if activate_visible_prompt_jump(state, &self.visible_prompt_jumps, point) {
+                        self.clear_mouse_selection();
+                    }
                     return Ok(true);
                 }
                 if self
@@ -1308,6 +1365,28 @@ impl ChatTui {
             *config = reloaded;
         }
         Ok(())
+    }
+
+    pub fn show_skill_popup(
+        &mut self,
+        handle: &TuiHandle,
+        skill: mint_core::LearnedSkill,
+        location_label: String,
+        task: Option<String>,
+        workspace_dir: Option<&Path>,
+    ) -> Result<bool> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_skill_popup(
+                skill,
+                location_label,
+                task,
+                workspace_dir,
+                reply,
+            ));
+        }
+        let answer = self.wait_for_dialog_answer(handle, response)?;
+        Ok(matches!(answer, DialogAnswer::Choice(0)))
     }
 
     pub fn prompt_resume_picker(

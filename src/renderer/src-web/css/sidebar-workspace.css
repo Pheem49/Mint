@@ -174,10 +174,11 @@
 }
 
 .sidebar-new-chat {
-  background: var(--bg-surface-raised);
+  background: transparent;
   color: var(--text-primary);
-  margin-bottom: 4px;
-  border: 1px solid var(--border-default);
+  font-weight: 500;
+  margin-bottom: 2px;
+  border: 0;
 }
 
 .sidebar-new-chat:hover,
@@ -202,15 +203,15 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface-raised);
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: transparent;
   color: var(--text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease;
+  transition: background 0.16s ease;
 }
 
 .sidebar-account:hover {

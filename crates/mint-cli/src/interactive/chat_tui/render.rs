@@ -26,10 +26,19 @@ pub(super) fn mod_layout(area: Rect, dock: bool) -> (Rect, Option<Rect>) {
     (main, panel)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PromptJumpTarget {
+    pub(super) area: Rect,
+    pub(super) target_scroll: usize,
+    pub(super) max_scroll: usize,
+}
+
 #[derive(Default)]
 pub(super) struct RenderAreas {
     pub(super) transcript: Option<Rect>,
     pub(super) back_to_bottom: Option<Rect>,
+    pub(super) sticky_prompt: Option<PromptJumpTarget>,
+    pub(super) visible_prompt_jumps: Vec<PromptJumpTarget>,
     pub(super) composer: Option<Rect>,
     pub(super) watermark: Option<Rect>,
 }
@@ -195,6 +204,8 @@ impl ChatViewState {
                 models.desired_height(max_allowed)
             } else if let Some(memory) = &dialog.memory_popup {
                 memory.desired_height(max_allowed)
+            } else if let Some(skill) = &dialog.skill_popup {
+                skill.desired_height(main_area.width, max_allowed)
             } else if dialog.resume_picker.is_some() {
                 let visible_rows = filtered_len.clamp(1, 24);
                 (8 + visible_rows as u16).min(max_allowed)
@@ -412,11 +423,117 @@ impl ChatViewState {
             help_area,
         );
 
-        let transcript = TranscriptLayout::new(self.transcript_text(rows[1].width), rows[1].width);
+        let (transcript_text, user_anchors) = self.transcript_text_with_user_anchors(rows[1].width);
+        let transcript = TranscriptLayout::new(transcript_text, rows[1].width);
         let total = transcript.height;
         let max_scroll = total.saturating_sub(rows[1].height as usize);
         let scroll = max_scroll.saturating_sub(self.scroll_from_bottom.min(max_scroll));
         frame.render_widget(transcript.paragraph_at(scroll), rows[1]);
+
+        let visual_anchors: Vec<(usize, usize, &str)> = user_anchors
+            .iter()
+            .map(|anchor| {
+                let start_row = transcript
+                    .row_starts
+                    .get(anchor.start_line)
+                    .copied()
+                    .unwrap_or(0);
+                let end_row = if anchor.end_line < transcript.row_starts.len() {
+                    transcript.row_starts[anchor.end_line]
+                } else {
+                    total
+                };
+                (start_row, end_row.max(start_row + 1), anchor.preview.as_str())
+            })
+            .collect();
+
+        let top_row_is_user_prompt = visual_anchors
+            .iter()
+            .any(|&(start_row, end_row, _)| scroll >= start_row && scroll < end_row);
+        let sticky_prompt = if self.dialog.is_none()
+            && self.thought_modal.is_none()
+            && max_scroll > 0
+            && rows[1].height >= 3
+            && rows[1].width >= 16
+            && !top_row_is_user_prompt
+        {
+            visual_anchors
+                .iter()
+                .rev()
+                .find(|(start_row, _, _)| *start_row < scroll)
+                .map(|&(start_row, _, preview)| {
+                    let bar_width = rows[1].width.saturating_sub(1).max(1);
+                    let sticky_area = Rect::new(rows[1].x, rows[1].y, bar_width, 1);
+                    let bg = Style::default()
+                        .fg(crate::terminal_theme::TEXT)
+                        .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND);
+                    let prefix = " You › ";
+                    let suffix = " ↑ ";
+                    let prefix_w = UnicodeWidthStr::width(prefix);
+                    let suffix_w = UnicodeWidthStr::width(suffix);
+                    let preview_budget = (bar_width as usize).saturating_sub(prefix_w + suffix_w);
+                    let clipped = clip_text(preview, preview_budget);
+                    let clipped_w = UnicodeWidthStr::width(clipped.as_str());
+                    let pad = preview_budget.saturating_sub(clipped_w);
+                    let sticky_line = Line::from(vec![
+                        Span::styled(
+                            prefix,
+                            Style::default()
+                                .fg(crate::terminal_theme::BLUE)
+                                .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(clipped, bg),
+                        Span::styled(" ".repeat(pad), bg),
+                        Span::styled(
+                            suffix,
+                            Style::default()
+                                .fg(crate::terminal_theme::BLUE)
+                                .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND),
+                        ),
+                    ]);
+                    frame.render_widget(Paragraph::new(sticky_line).style(bg), sticky_area);
+                    PromptJumpTarget {
+                        area: sticky_area,
+                        target_scroll: start_row,
+                        max_scroll,
+                    }
+                })
+        } else {
+            None
+        };
+
+        let mut visible_prompt_jumps = Vec::new();
+        if self.dialog.is_none() && self.thought_modal.is_none() && max_scroll > 0 && rows[1].height > 0 {
+            let sticky_rows = usize::from(sticky_prompt.is_some());
+            let view_start = scroll + sticky_rows;
+            let view_end = scroll + rows[1].height as usize;
+            let bar_width = rows[1].width.saturating_sub(1).max(1);
+            for (idx, &(start_row, end_row, _)) in visual_anchors.iter().enumerate() {
+                if end_row <= view_start || start_row >= view_end {
+                    continue;
+                }
+                let prev_target = if idx > 0 {
+                    visual_anchors[idx - 1].0
+                } else {
+                    0
+                };
+                if prev_target >= scroll {
+                    continue;
+                }
+                let clipped_start = start_row.max(view_start);
+                let clipped_end = end_row.min(view_end);
+                if clipped_end > clipped_start {
+                    let y = rows[1].y + (clipped_start - scroll) as u16;
+                    let h = (clipped_end - clipped_start) as u16;
+                    visible_prompt_jumps.push(PromptJumpTarget {
+                        area: Rect::new(rows[1].x, y, bar_width, h),
+                        target_scroll: prev_target,
+                        max_scroll,
+                    });
+                }
+            }
+        }
         if self.transcript.is_empty() && self.dialog.is_none() && self.thought_modal.is_none() {
             let watermark_height = WATERMARK_HEIGHT.min(rows[1].height);
             let watermark_width = WATERMARK_WIDTH.min(rows[1].width);
@@ -613,6 +730,16 @@ impl ChatViewState {
                 );
             } else if let Some(memory) = &dialog.memory_popup {
                 let lines = memory.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(skill) = &dialog.skill_popup {
+                let lines = skill.render_lines(rows[3].width, rows[3].height);
                 frame.render_widget(
                     Paragraph::new(lines).block(
                         Block::default()
@@ -1668,6 +1795,8 @@ impl ChatViewState {
         RenderAreas {
             transcript: Some(rows[1]),
             back_to_bottom: back_to_bottom_area,
+            sticky_prompt,
+            visible_prompt_jumps,
             composer: rows.get(4).copied(),
             watermark: if self.transcript.is_empty()
                 && self.dialog.is_none()

@@ -474,14 +474,38 @@ fn tui_approval(
             }
         }
         AgentApproval::UserApproval { title, prompt } => yes_no(title, prompt.to_owned()),
-        AgentApproval::EnterPlanMode { reason } => yes_no("Enter plan mode?", reason.to_owned()),
+        AgentApproval::EnterPlanMode { reason } => {
+            let outcome = yes_no("Enter plan mode?", reason.to_owned());
+            if outcome == ApprovalOutcome::Approved {
+                tui.set_plan_mode(true);
+            }
+            outcome
+        }
         AgentApproval::ExitPlanMode { plan } => {
             tui.push_plan(plan);
-            let outcome = yes_no(
+            let outcome = match tui.choose(
                 "Review plan",
-                "Do you want to proceed with this plan?".to_string(),
-            );
+                "Approve to exit plan mode and start implementing, or revise/keep this plan.",
+                vec![
+                    "Approve & implement".into(),
+                    "Revise with feedback...".into(),
+                    "Keep plan (stay in plan mode)".into(),
+                ],
+            ) {
+                Some(0) => ApprovalOutcome::Approved,
+                Some(1) => match tui.prompt_text(
+                    "Plan feedback",
+                    "Tell Mint what to change or add in this plan",
+                ) {
+                    Some(feedback) if !feedback.trim().is_empty() => {
+                        ApprovalOutcome::Intercepted(feedback.trim().to_owned())
+                    }
+                    _ => ApprovalOutcome::Denied,
+                },
+                _ => ApprovalOutcome::Denied,
+            };
             if outcome == ApprovalOutcome::Approved {
+                tui.set_plan_mode(false);
                 match save_plan_file(root, plan) {
                     Ok(path) => tui.push_notice(format!("Plan saved to {}", path.display())),
                     Err(error) => tui.push_notice(format!("Could not save plan: {error}")),

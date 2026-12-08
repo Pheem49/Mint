@@ -14,6 +14,7 @@ use std::time::Instant;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use serde_json::{Map, Value, json};
 
+use super::cli_subagents::{ExternalSubagentWatcher, SubagentSpawnEvent, SyncSubagentDone};
 use super::{ProviderReply, message_text, split_data_uri};
 use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig};
 
@@ -287,6 +288,9 @@ pub(crate) enum CliStreamChunk {
         thought: String,
         elapsed_ms: Option<u64>,
     },
+    ParentConversation(String),
+    SubagentSpawn(SubagentSpawnEvent),
+    ParentSystemMessage,
 }
 
 #[derive(Debug, Clone)]
@@ -831,6 +835,32 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                     "target_file",
                 ],
             );
+            let copy_line_num =
+                |src: &Map<String, Value>, dst: &mut Map<String, Value>, dest: &str, keys: &[&str]| {
+                    if !dst.contains_key(dest) {
+                        for &k in keys {
+                            if let Some(n) = src.get(k).and_then(|v| {
+                                v.as_u64()
+                                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                            }) {
+                                dst.insert(dest.to_string(), Value::from(n));
+                                break;
+                            }
+                        }
+                    }
+                };
+            copy_line_num(
+                &src_snapshot,
+                &mut normalized,
+                "startLine",
+                &["startLine", "start_line", "StartLine"],
+            );
+            copy_line_num(
+                &src_snapshot,
+                &mut normalized,
+                "endLine",
+                &["endLine", "end_line", "EndLine"],
+            );
             let has_line_range = [
                 "start_line",
                 "end_line",
@@ -1111,10 +1141,173 @@ pub(crate) fn extract_cli_stream_events(
     match provider {
         "gemini" => {
             // Antigravity CLI (`agy --output-format stream-json`):
-            // {"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE"|"DONE","step_type":"tool","tool_name":"...","tool_info":{"name":"...","parameters":{...}}}}
+            // {"event":"init","conversation_id":"..."}
+            if val.get("event").and_then(Value::as_str) == Some("init") {
+                if let Some(conv_id) = val.get("conversation_id").and_then(Value::as_str) {
+                    if !conv_id.trim().is_empty() {
+                        events.push(CliStreamChunk::ParentConversation(conv_id.to_string()));
+                    }
+                }
+                return events;
+            }
+            // {"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE"|"DONE","step_type":"tool"|"subagent"|"system_message"|"agent_response",...}}
             if val.get("event").and_then(Value::as_str) == Some("step_update") {
                 if let Some(step) = val.get("step_update") {
+                    if let Some(conv_id) = step.get("conversation_id").and_then(Value::as_str) {
+                        if !conv_id.trim().is_empty() {
+                            events.push(CliStreamChunk::ParentConversation(conv_id.to_string()));
+                        }
+                    }
                     match step.get("step_type").and_then(Value::as_str) {
+                        Some("subagent") => {
+                            let step_idx =
+                                step.get("step_index").and_then(Value::as_u64).unwrap_or(0);
+                            let tool_name = step
+                                .get("tool_name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("invoke_subagent");
+                            let state = step.get("state").and_then(Value::as_str).unwrap_or("");
+                            let is_terminal = matches!(
+                                state,
+                                "DONE" | "COMPLETED" | "ERROR" | "FAILED" | "CANCELLED"
+                            );
+                            let is_error = matches!(state, "ERROR" | "FAILED" | "CANCELLED")
+                                || step.get("error").is_some();
+                            let elapsed_ms = step
+                                .get("duration_seconds")
+                                .and_then(Value::as_f64)
+                                .map(|s| (s.max(0.0) * 1000.0).round() as u64);
+                            let is_sync_subagent = tool_name == "browser_subagent";
+
+                            if let Some(subagents) = step
+                                .get("subagent_info")
+                                .and_then(|si| si.get("subagents"))
+                                .and_then(Value::as_array)
+                                .filter(|arr| !arr.is_empty())
+                            {
+                                for (sub_idx, sub) in subagents.iter().enumerate() {
+                                    let role = sub
+                                        .get("role")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let profile = sub
+                                        .get("type_name")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(tool_name)
+                                        .to_string();
+                                    let task = sub
+                                        .get("initial_prompt")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let conversation_id = sub
+                                        .get("conversation_id")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned);
+                                    let log_uri = sub
+                                        .get("log_uri")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned);
+                                    let synchronous_done = if is_error {
+                                        let err_msg = step
+                                            .get("error")
+                                            .and_then(Value::as_str)
+                                            .map(str::to_owned);
+                                        Some(SyncSubagentDone {
+                                            success: false,
+                                            elapsed_ms,
+                                            summary: err_msg,
+                                        })
+                                    } else if is_terminal
+                                        && (is_sync_subagent
+                                            || (conversation_id.is_none() && log_uri.is_none()))
+                                    {
+                                        let out = step
+                                            .get("tool_info")
+                                            .and_then(|ti| ti.get("output"))
+                                            .and_then(Value::as_str)
+                                            .map(str::to_owned);
+                                        Some(SyncSubagentDone {
+                                            success: true,
+                                            elapsed_ms,
+                                            summary: out,
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    events.push(CliStreamChunk::SubagentSpawn(SubagentSpawnEvent {
+                                        step_index: step_idx,
+                                        sub_idx,
+                                        role,
+                                        profile,
+                                        task,
+                                        conversation_id,
+                                        log_uri,
+                                        synchronous_done,
+                                    }));
+                                }
+                            } else {
+                                // Fallback for `browser_subagent` or subagent steps without `subagent_info.subagents`.
+                                let params = step
+                                    .get("tool_info")
+                                    .and_then(|ti| ti.get("parameters"))
+                                    .unwrap_or(&Value::Null);
+                                let role = params
+                                    .get("Role")
+                                    .or_else(|| params.get("TaskName"))
+                                    .or_else(|| params.get("role"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(tool_name)
+                                    .to_string();
+                                let profile = params
+                                    .get("TypeName")
+                                    .or_else(|| params.get("type_name"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(tool_name)
+                                    .to_string();
+                                let task = params
+                                    .get("Prompt")
+                                    .or_else(|| params.get("Task"))
+                                    .or_else(|| params.get("prompt"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                let synchronous_done = if is_terminal {
+                                    let msg = step
+                                        .get("error")
+                                        .and_then(Value::as_str)
+                                        .or_else(|| {
+                                            step.get("tool_info")
+                                                .and_then(|ti| ti.get("output"))
+                                                .and_then(Value::as_str)
+                                        })
+                                        .map(str::to_owned);
+                                    Some(SyncSubagentDone {
+                                        success: !is_error,
+                                        elapsed_ms,
+                                        summary: msg,
+                                    })
+                                } else {
+                                    None
+                                };
+                                events.push(CliStreamChunk::SubagentSpawn(SubagentSpawnEvent {
+                                    step_index: step_idx,
+                                    sub_idx: 0,
+                                    role,
+                                    profile,
+                                    task,
+                                    conversation_id: None,
+                                    log_uri: None,
+                                    synchronous_done,
+                                }));
+                            }
+                            return events;
+                        }
+                        Some("system_message") => {
+                            events.push(CliStreamChunk::ParentSystemMessage);
+                            return events;
+                        }
                         Some("tool") => {
                             let step_idx =
                                 step.get("step_index").and_then(Value::as_u64).unwrap_or(0);
@@ -1682,69 +1875,132 @@ where
 
     let mut text_buffer = CliTextBuffer::default();
     let mut emitted_step_thought = false;
-    while let Some(chunk) = rx.recv().await {
-        match chunk {
-            CliStreamChunk::TextDelta(delta) => {
-                if let Some(note) = text_buffer.push_delta(&delta) {
-                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
-                }
-            }
-            CliStreamChunk::ToolStart {
-                call_id,
-                action,
-                input,
-            } => {
-                if let Some(note) = text_buffer.flush_before_tool() {
-                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
-                }
-                on_event(ChatStreamEvent::ExternalToolStart {
-                    call_id,
-                    action,
-                    input,
-                });
-            }
-            CliStreamChunk::ToolEnd {
-                call_id,
-                action,
-                input,
-                result,
-                success,
-                elapsed_ms,
-            } => {
-                if let Some(note) = text_buffer.flush_before_tool() {
-                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
-                }
-                on_event(ChatStreamEvent::ExternalToolEnd {
-                    call_id,
-                    action,
-                    input,
-                    result,
-                    success,
-                    elapsed_ms,
-                });
-            }
-            CliStreamChunk::ThoughtStep {
-                id,
-                thought,
-                elapsed_ms,
-            } => {
-                text_buffer.mark_step_boundary();
-                emitted_step_thought = true;
-                let formatted = if thought.starts_with("Internal reasoning:") {
-                    format!("{thought} ({model})")
-                } else {
-                    thought
+    let mut subagent_watcher = ExternalSubagentWatcher::new();
+    let mut subagent_poll = tokio::time::interval(std::time::Duration::from_millis(250));
+    subagent_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            biased;
+            maybe_chunk = rx.recv() => {
+                let Some(chunk) = maybe_chunk else {
+                    break;
                 };
-                on_event(ChatStreamEvent::ExternalThought {
-                    id,
-                    thought: formatted,
-                    elapsed_ms,
-                });
+                match chunk {
+                    CliStreamChunk::TextDelta(delta) => {
+                        if let Some(note) = text_buffer.push_delta(&delta) {
+                            on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                        }
+                    }
+                    CliStreamChunk::ToolStart {
+                        call_id,
+                        action,
+                        input,
+                    } => {
+                        if let Some(note) = text_buffer.flush_before_tool() {
+                            on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                        }
+                        on_event(ChatStreamEvent::ExternalToolStart {
+                            call_id,
+                            action,
+                            input,
+                            subagent: None,
+                        });
+                    }
+                    CliStreamChunk::ToolEnd {
+                        call_id,
+                        action,
+                        input,
+                        result,
+                        success,
+                        elapsed_ms,
+                    } => {
+                        if let Some(note) = text_buffer.flush_before_tool() {
+                            on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                        }
+                        if action == "manage_subagents" {
+                            for ev in subagent_watcher.on_manage_subagents(&input) {
+                                on_event(ev);
+                            }
+                        }
+                        on_event(ChatStreamEvent::ExternalToolEnd {
+                            call_id,
+                            action,
+                            input,
+                            result,
+                            success,
+                            elapsed_ms,
+                            subagent: None,
+                        });
+                    }
+                    CliStreamChunk::ThoughtStep {
+                        id,
+                        thought,
+                        elapsed_ms,
+                    } => {
+                        text_buffer.mark_step_boundary();
+                        emitted_step_thought = true;
+                        let formatted = if thought.starts_with("Internal reasoning:") {
+                            format!("{thought} ({model})")
+                        } else {
+                            thought
+                        };
+                        on_event(ChatStreamEvent::ExternalThought {
+                            id,
+                            thought: formatted,
+                            elapsed_ms,
+                        });
+                    }
+                    CliStreamChunk::ParentConversation(conv_id) => {
+                        subagent_watcher.set_parent_conversation(conv_id);
+                    }
+                    CliStreamChunk::SubagentSpawn(spawn_event) => {
+                        let sub_events = subagent_watcher.register_spawn(spawn_event);
+                        if !sub_events.is_empty() {
+                            if let Some(note) = text_buffer.flush_before_tool() {
+                                on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                            }
+                            for ev in sub_events {
+                                on_event(ev);
+                            }
+                        }
+                    }
+                    CliStreamChunk::ParentSystemMessage => {
+                        let sub_events = subagent_watcher.on_parent_system_message();
+                        if !sub_events.is_empty() {
+                            if let Some(note) = text_buffer.flush_before_tool() {
+                                on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                            }
+                            for ev in sub_events {
+                                on_event(ev);
+                            }
+                        }
+                    }
+                }
+            }
+            _ = subagent_poll.tick(), if subagent_watcher.has_active() => {
+                let sub_events = subagent_watcher.poll_transcripts();
+                if !sub_events.is_empty() {
+                    if sub_events.iter().any(|ev| matches!(ev, ChatStreamEvent::ExternalSubagentFinished { .. })) {
+                        if let Some(note) = text_buffer.flush_before_tool() {
+                            on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                        }
+                    }
+                    for ev in sub_events {
+                        on_event(ev);
+                    }
+                }
             }
         }
     }
 
-    let usage = match runner.await {
+    let runner_res = runner.await;
+    let exited_ok = matches!(&runner_res, Ok(Ok(_)));
+    for ev in subagent_watcher.finish_all_remaining(exited_ok) {
+        on_event(ev);
+    }
+
+    let usage = match runner_res {
         Ok(Ok(usage)) => usage,
         Ok(Err(msg)) => return Err(ChatError::Api(msg)),
         Err(e) => return Err(ChatError::Api(format!("CLI runner panicked: {e}"))),
@@ -1892,6 +2148,10 @@ fn build_cli_command(
                 "--json".to_string(),
                 "--skip-git-repo-check".to_string(),
             ];
+            if request.plan_mode {
+                args.push("--sandbox".to_string());
+                args.push("read-only".to_string());
+            }
             if !model.trim().is_empty() {
                 args.push("-m".to_string());
                 args.push(model.clone());
@@ -1910,6 +2170,10 @@ fn build_cli_command(
                     "--output-format".to_string(),
                     "stream-json".to_string(),
                 ];
+                if request.plan_mode {
+                    args.push("--mode".to_string());
+                    args.push("plan".to_string());
+                }
                 let (thinking_enabled, effort) =
                     super::effective_thinking(config, request, &config.gemini_model);
                 let display_model = if let Some(agy_model) =
@@ -1949,6 +2213,10 @@ fn build_cli_command(
                 "stream-json".to_string(),
                 "--verbose".to_string(),
             ];
+            if request.plan_mode {
+                args.push("--permission-mode".to_string());
+                args.push("plan".to_string());
+            }
             if !model.trim().is_empty() {
                 args.push("--model".to_string());
                 args.push(model.clone());
@@ -2648,5 +2916,88 @@ mod tests {
             Some("Running final cleanup")
         );
         assert_eq!(tool_last.finish(), "Running final cleanup");
+    }
+
+    #[test]
+    fn parses_agy_subagent_spawn_and_system_message_events() {
+        let mut tracker = CliToolTracker::default();
+
+        let init_line = r#"{"event":"init","conversation_id":"parent-conv-1","init":{"model":"gemini-4-hydrogen-low"}}"#;
+        let init_evs = extract_cli_stream_events("gemini", init_line, &mut tracker);
+        assert_eq!(
+            init_evs,
+            vec![CliStreamChunk::ParentConversation(
+                "parent-conv-1".to_string()
+            )]
+        );
+
+        let active_line = r#"{"event":"step_update","step_update":{"conversation_id":"parent-conv-1","step_index":2,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"research","role":"Standards Reviewer","initial_prompt":"Review coding standards"}]}}}"#;
+        let active_evs = extract_cli_stream_events("gemini", active_line, &mut tracker);
+        assert!(active_evs.iter().any(|ev| matches!(
+            ev,
+            CliStreamChunk::SubagentSpawn(SubagentSpawnEvent {
+                step_index: 2,
+                sub_idx: 0,
+                role,
+                profile,
+                task,
+                conversation_id: None,
+                log_uri: None,
+                synchronous_done: None,
+            }) if role == "Standards Reviewer"
+                && profile == "research"
+                && task == "Review coding standards"
+        )));
+
+        let done_line = r#"{"event":"step_update","step_update":{"conversation_id":"parent-conv-1","step_index":2,"state":"DONE","step_type":"subagent","tool_name":"invoke_subagent","duration_seconds":0.45,"subagent_info":{"subagents":[{"type_name":"research","role":"Standards Reviewer","initial_prompt":"Review coding standards","conversation_id":"sub-conv-1","log_uri":"file:///tmp/brain/sub-conv-1/.system_generated/logs/transcript.jsonl"}]}}}"#;
+        let done_evs = extract_cli_stream_events("gemini", done_line, &mut tracker);
+        assert!(done_evs.iter().any(|ev| matches!(
+            ev,
+            CliStreamChunk::SubagentSpawn(SubagentSpawnEvent {
+                step_index: 2,
+                sub_idx: 0,
+                conversation_id: Some(cid),
+                log_uri: Some(uri),
+                synchronous_done: None,
+                ..
+            }) if cid == "sub-conv-1" && uri.ends_with("transcript.jsonl")
+        )));
+
+        let sys_line = r#"{"event":"step_update","step_update":{"conversation_id":"parent-conv-1","step_index":5,"state":"DONE","step_type":"system_message","duration_seconds":0.0003}}"#;
+        let sys_evs = extract_cli_stream_events("gemini", sys_line, &mut tracker);
+        assert!(sys_evs
+            .iter()
+            .any(|ev| matches!(ev, CliStreamChunk::ParentSystemMessage)));
+    }
+
+    #[test]
+    fn build_cli_command_passes_plan_mode_flags() {
+        let cfg = MintConfig::default();
+        let req_plan = ChatRequest {
+            plan_mode: true,
+            ..Default::default()
+        };
+        let req_normal = ChatRequest {
+            plan_mode: false,
+            ..Default::default()
+        };
+
+        let (_, _, codex_plan) = build_cli_command("openai", &cfg, &req_plan, "hi").unwrap();
+        assert!(codex_plan.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        let (_, _, codex_normal) = build_cli_command("openai", &cfg, &req_normal, "hi").unwrap();
+        assert!(!codex_normal.iter().any(|a| a == "--sandbox"));
+
+        let (_, _, claude_plan) = build_cli_command("anthropic", &cfg, &req_plan, "hi").unwrap();
+        assert!(claude_plan
+            .windows(2)
+            .any(|w| w == ["--permission-mode", "plan"]));
+        let (_, _, claude_normal) =
+            build_cli_command("anthropic", &cfg, &req_normal, "hi").unwrap();
+        assert!(!claude_normal.iter().any(|a| a == "--permission-mode"));
+
+        let (bin, _, gem_plan) = build_cli_command("gemini", &cfg, &req_plan, "hi").unwrap();
+        if bin == "agy" {
+            assert!(gem_plan.windows(2).any(|w| w == ["--mode", "plan"]));
+        }
     }
 }

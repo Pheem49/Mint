@@ -8,6 +8,13 @@ pub(crate) enum SwarmUiStatus {
     Failed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct UserPromptAnchor {
+    pub(super) start_line: usize,
+    pub(super) end_line: usize,
+    pub(super) preview: String,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SwarmAgentUiState {
     pub label: String,
@@ -54,7 +61,7 @@ pub(crate) struct ChatViewState {
     pub(super) provider: String,
     pub(super) workspace: String,
     pub(super) current_dir: std::path::PathBuf,
-    pub(super) plan_mode: bool,
+    pub(crate) plan_mode: bool,
     pub(super) scroll_from_bottom: usize,
     pub(super) selection_mode: bool,
     pub(super) selection_anchor: usize,
@@ -230,6 +237,11 @@ impl TuiHandle {
     pub fn push_plan(&self, text: impl Into<String>) {
         if let Ok(mut state) = self.state.lock() {
             state.push_plan(text);
+        }
+    }
+    pub fn set_plan_mode(&self, enabled: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            state.plan_mode = enabled;
         }
     }
     #[allow(dead_code)]
@@ -1751,7 +1763,15 @@ impl ChatViewState {
         painted_visible != self.active_notice().is_some()
     }
     pub(super) fn transcript_text(&self, width: u16) -> Text<'static> {
+        self.transcript_text_with_user_anchors(width).0
+    }
+
+    pub(super) fn transcript_text_with_user_anchors(
+        &self,
+        width: u16,
+    ) -> (Text<'static>, Vec<UserPromptAnchor>) {
         let mut lines = Vec::new();
+        let mut user_anchors = Vec::new();
         let selected_start = self.selection_anchor.min(self.selection_head);
         let selected_end = self.selection_anchor.max(self.selection_head);
         let mut line_index = 0usize;
@@ -1796,6 +1816,7 @@ impl ChatViewState {
             } else {
                 reflowed_entry_lines.as_ref()
             };
+            let user_start_line = (entry.role == TranscriptRole::User).then_some(lines.len());
             for (content_index, content_line) in content_lines.iter().enumerate() {
                 let selected =
                     self.selection_mode && (selected_start..=selected_end).contains(&line_index);
@@ -1840,6 +1861,20 @@ impl ChatViewState {
                 }
                 line_index += 1;
             }
+            if let Some(start_line) = user_start_line {
+                let end_line = lines.len();
+                let preview = entry
+                    .plain_lines
+                    .join(" ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                user_anchors.push(UserPromptAnchor {
+                    start_line,
+                    end_line,
+                    preview,
+                });
+            }
             let selected =
                 self.selection_mode && (selected_start..=selected_end).contains(&line_index);
             let mut style = Style::default();
@@ -1849,7 +1884,7 @@ impl ChatViewState {
             lines.push(Line::styled("", style));
             line_index += 1;
         }
-        Text::from(lines)
+        (Text::from(lines), user_anchors)
     }
     pub(super) fn plain_transcript_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();

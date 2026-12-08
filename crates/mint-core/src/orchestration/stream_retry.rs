@@ -66,12 +66,13 @@ pub(super) async fn stream_chat_with_network_retry(
                 call_id,
                 action,
                 input,
+                subagent,
             } => {
                 progress(AgentProgress::ToolStart {
                     call_id: Some(call_id),
                     action,
                     input,
-                    subagent: None,
+                    subagent,
                 });
             }
             ChatStreamEvent::ExternalToolEnd {
@@ -81,8 +82,9 @@ pub(super) async fn stream_chat_with_network_retry(
                 result,
                 success,
                 elapsed_ms,
+                subagent,
             } => {
-                if success && action == "view_image" {
+                if success && action == "view_image" && subagent.is_none() {
                     if let Some(outcome) = persist_external_viewed_image(&call_id, &input, request)
                     {
                         if !outcome.artifacts.is_empty() {
@@ -99,6 +101,7 @@ pub(super) async fn stream_chat_with_network_retry(
                 } else {
                     crate::integrations::mcp_result::ToolStatus::Failed
                 };
+                let is_root = subagent.is_none();
                 progress(AgentProgress::ToolEnd {
                     call_id: Some(call_id),
                     elapsed_ms,
@@ -106,12 +109,40 @@ pub(super) async fn stream_chat_with_network_retry(
                     action: action.clone(),
                     input: input.clone(),
                     result,
-                    subagent: None,
+                    subagent,
                 });
-                on_stream_chunk(AgentStreamChunk::ExternalToolCompleted {
-                    action,
-                    input,
-                    success,
+                if is_root {
+                    on_stream_chunk(AgentStreamChunk::ExternalToolCompleted {
+                        action,
+                        input,
+                        success,
+                    });
+                }
+            }
+            ChatStreamEvent::ExternalSubagentStarted {
+                subagent,
+                profile,
+                task,
+            } => {
+                progress(AgentProgress::SubagentStarted {
+                    subagent,
+                    profile,
+                    task,
+                });
+            }
+            ChatStreamEvent::ExternalSubagentFinished {
+                subagent,
+                status,
+                elapsed_ms,
+                steps,
+                summary_preview,
+            } => {
+                progress(AgentProgress::SubagentFinished {
+                    subagent,
+                    status,
+                    elapsed_ms,
+                    steps,
+                    summary_preview,
                 });
             }
             ChatStreamEvent::ExternalThought {
