@@ -235,7 +235,6 @@ pub fn run() {
             commands::settings::poll_provider_oauth,
             commands::settings::complete_provider_oauth_manual,
             commands::settings::refresh_provider_oauth,
-            commands::settings::import_provider_cli_auth,
             commands::settings::disconnect_provider_oauth,
             commands::settings::test_provider_connection,
             commands::settings::detect_system_tools,

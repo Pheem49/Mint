@@ -15,7 +15,6 @@ pub fn format_provider_display_name(provider: &str, config: &mint_core::MintConf
                 _ => "Anthropic Claude (API Key)".to_owned(),
             },
             "openai" => match config.openai_auth_method.as_str() {
-                "oauth" => "OpenAI (ChatGPT OAuth)".to_owned(),
                 "cli" => "OpenAI (Codex CLI)".to_owned(),
                 _ => "OpenAI (API Key)".to_owned(),
             },

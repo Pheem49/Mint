@@ -23,21 +23,15 @@ use uuid::Uuid;
 
 use crate::MintConfig;
 
-/// OpenAI Codex CLI public OAuth client ID (PKCE, no client secret).
-const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-const OPENAI_OAUTH_AUTH_URL: &str = "https://auth.openai.com/oauth/authorize";
-const OPENAI_OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
-const OPENAI_OAUTH_CALLBACK_PORT: u16 = 1455;
-const OPENAI_OAUTH_REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
-const OPENAI_WHAM_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
-
 const GOOGLE_OAUTH_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_OAUTH_REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
+const GOOGLE_OAUTH_DEFAULT_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform";
 const GEMINI_MODELS_PROBE_URL: &str =
     "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1";
 const ANTHROPIC_MODELS_PROBE_URL: &str = "https://api.anthropic.com/v1/models";
 const OAUTH_SESSION_TTL_SECS: i64 = 600;
+const OPENAI_OAUTH_REMOVED_MESSAGE: &str = "OpenAI ChatGPT Subscription OAuth has been removed to comply with OpenAI Terms of Service. Use an OpenAI API Key (`api_key`) or the official Codex CLI Bridge (`cli`).";
 
 #[derive(Debug, Error)]
 pub enum ProviderAuthError {
@@ -102,7 +96,7 @@ pub struct ProviderTokenRecord {
     pub account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// Where this credential came from: `"mint_oauth"`, `"codex_cli"`.
+    /// Where this credential came from (e.g. `"mint_oauth"`).
     #[serde(default = "default_source")]
     pub source: String,
     /// Optional OAuth client ID used to mint/refresh this token (for Google custom client IDs).
@@ -159,7 +153,6 @@ pub struct ProviderAuthStatus {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
-    pub cli_credentials_detected: bool,
     pub cli: DetectedCliInfo,
     pub ready: bool,
     pub summary: String,
@@ -340,18 +333,28 @@ pub async fn refresh_provider_oauth_now(
     force_refresh_oauth_token(client, provider, None).await
 }
 
-/// Returns the configured [`ProviderAuthMethod`] for `provider`.
+/// Returns the effective [`ProviderAuthMethod`] for `provider`.
+///
+/// Legacy `"oauth"` values on providers that do not support ToS-compliant OAuth
+/// (`openai`, `anthropic`) are coerced to [`ProviderAuthMethod::ApiKey`] so old
+/// configs continue loading cleanly without error.
 pub fn auth_method_for_provider(config: &MintConfig, provider: &str) -> ProviderAuthMethod {
     match provider {
-        "openai" => ProviderAuthMethod::parse(&config.openai_auth_method),
+        "openai" => match ProviderAuthMethod::parse(&config.openai_auth_method) {
+            ProviderAuthMethod::Cli => ProviderAuthMethod::Cli,
+            _ => ProviderAuthMethod::ApiKey,
+        },
         "gemini" => ProviderAuthMethod::parse(&config.gemini_auth_method),
-        "anthropic" => ProviderAuthMethod::parse(&config.anthropic_auth_method),
+        "anthropic" => match ProviderAuthMethod::parse(&config.anthropic_auth_method) {
+            ProviderAuthMethod::Cli => ProviderAuthMethod::Cli,
+            _ => ProviderAuthMethod::ApiKey,
+        },
         _ => ProviderAuthMethod::ApiKey,
     }
 }
 
 /// Returns true if `provider` has usable credentials under its currently selected auth method
-/// (or via an imported/stored OAuth token or installed CLI when using non-API-key modes).
+/// (or via a stored BYO OAuth token / installed CLI when using non-API-key modes).
 pub fn provider_is_configured(config: &MintConfig, provider: &str) -> bool {
     match (provider, auth_method_for_provider(config, provider)) {
         ("openai", ProviderAuthMethod::ApiKey) => {
@@ -359,9 +362,6 @@ pub fn provider_is_configured(config: &MintConfig, provider: &str) -> bool {
                 || std::env::var("OPENAI_API_KEY")
                     .map(|v| !v.trim().is_empty())
                     .unwrap_or(false)
-        }
-        ("openai", ProviderAuthMethod::OAuth) => {
-            load_stored_token("openai").is_some() || read_codex_cli_credentials().is_some()
         }
         ("openai", ProviderAuthMethod::Cli) => is_cli_binary_installed("openai"),
         ("gemini", ProviderAuthMethod::ApiKey) => {
@@ -484,94 +484,6 @@ pub fn detect_cli_binary(provider: &str) -> DetectedCliInfo {
 }
 
 // ---------------------------------------------------------------------------
-// External CLI credential auto-detection & import
-// ---------------------------------------------------------------------------
-
-fn codex_auth_file_path() -> Option<PathBuf> {
-    if let Ok(codex_home) = std::env::var("CODEX_HOME") {
-        let trimmed = codex_home.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed).join("auth.json"));
-        }
-    }
-    dirs::home_dir().map(|h| h.join(".codex").join("auth.json"))
-}
-
-/// Reads an existing Codex CLI session from `~/.codex/auth.json`.
-pub fn read_codex_cli_credentials() -> Option<ProviderTokenRecord> {
-    let path = codex_auth_file_path()?;
-    parse_codex_auth_file(&path)
-}
-
-pub(crate) fn parse_codex_auth_file(path: &Path) -> Option<ProviderTokenRecord> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let json: Value = serde_json::from_str(&raw).ok()?;
-    let tokens = json.get("tokens")?;
-    let access_token = tokens
-        .get("access_token")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?
-        .to_string();
-    let refresh_token = tokens
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let id_token = tokens.get("id_token").and_then(Value::as_str);
-
-    let (jwt_email, jwt_account_id, jwt_exp) =
-        extract_openai_jwt_claims(id_token.unwrap_or(&access_token));
-    let account_id = tokens
-        .get("account_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or(jwt_account_id)
-        .or_else(|| extract_openai_jwt_claims(&access_token).1);
-    let expires_at = jwt_exp.or_else(|| extract_openai_jwt_claims(&access_token).2);
-
-    Some(ProviderTokenRecord {
-        provider: "openai".to_string(),
-        access_token,
-        refresh_token,
-        expires_at,
-        account_id,
-        email: jwt_email,
-        source: "codex_cli".to_string(),
-        client_id: Some(OPENAI_CODEX_CLIENT_ID.to_string()),
-        client_secret: None,
-    })
-}
-
-/// Explicitly imports credentials from `~/.codex/auth.json` into Mint's own
-/// `provider-auth.json` store.
-///
-/// Note: Importing `~/.gemini/oauth_creds.json` from Gemini CLI is intentionally
-/// disabled to comply with Google Terms of Service (use Gemini CLI Bridge via
-/// `agy`/`gemini`, an API key, or your own `GEMINI_OAUTH_CLIENT_ID` instead).
-pub fn import_cli_credentials(provider: &str) -> Result<ProviderTokenRecord, ProviderAuthError> {
-    let record = match provider {
-        "openai" => read_codex_cli_credentials().ok_or_else(|| {
-            ProviderAuthError::NotConnected(
-                "openai".into(),
-                "No Codex CLI session found at ~/.codex/auth.json — run `codex login` or use Sign in with ChatGPT.".into(),
-            )
-        })?,
-        "gemini" => {
-            return Err(ProviderAuthError::OAuthFailed(
-                "Importing ~/.gemini/oauth_creds.json is disabled to comply with Google Terms of Service. Use Gemini CLI Bridge (`agy` / `gemini`), an API key, or your own GEMINI_OAUTH_CLIENT_ID.".into(),
-            ));
-        }
-        other => return Err(ProviderAuthError::UnsupportedProvider(other.into())),
-    };
-    save_stored_token(record.clone())?;
-    Ok(record)
-}
-
-// ---------------------------------------------------------------------------
 // Token resolution, per-provider refresh lock & automatic 401 retry
 // ---------------------------------------------------------------------------
 
@@ -590,22 +502,10 @@ fn provider_refresh_lock(provider: &str) -> Arc<tokio::sync::Mutex<()>> {
 fn load_effective_token_from(
     store_path: Option<&Path>,
     provider: &str,
-    allow_cli_fallback: bool,
 ) -> Option<ProviderTokenRecord> {
-    let stored = store_path
+    store_path
         .and_then(|p| load_store_from(p).ok())
-        .and_then(|mut s| s.providers.remove(provider));
-    if stored.is_some() {
-        return stored;
-    }
-    if allow_cli_fallback {
-        match provider {
-            "openai" => read_codex_cli_credentials(),
-            _ => None,
-        }
-    } else {
-        None
-    }
+        .and_then(|mut s| s.providers.remove(provider))
 }
 
 fn save_token_to_store(
@@ -617,24 +517,14 @@ fn save_token_to_store(
     save_store_to(store_path, &store)
 }
 
-/// Resolves a valid OAuth token for `provider`, checking Mint's store first,
-/// falling back to local CLI credentials, and refreshing under a per-provider
-/// async lock if expired or expiring soon.
+/// Resolves a valid OAuth token for `provider` from Mint's store, refreshing
+/// under a per-provider async lock if expired or expiring soon.
 pub async fn resolve_oauth_token(
     client: &reqwest::Client,
     provider: &str,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
     let store_path = provider_auth_store_path().ok();
-    resolve_oauth_token_internal(
-        client,
-        provider,
-        store_path.as_deref(),
-        true,
-        false,
-        None,
-        None,
-    )
-    .await
+    resolve_oauth_token_internal(client, provider, store_path.as_deref(), false, None, None).await
 }
 
 /// Forces a token refresh for `provider` (e.g. after receiving HTTP 401),
@@ -652,7 +542,6 @@ pub async fn force_refresh_oauth_token(
         client,
         provider,
         store_path.as_deref(),
-        true,
         true,
         failed_access_token,
         None,
@@ -672,22 +561,14 @@ where
     F: FnMut(&ProviderTokenRecord) -> reqwest::RequestBuilder,
 {
     let store_path = provider_auth_store_path().ok();
-    send_with_oauth_retry_internal(
-        client,
-        provider,
-        store_path.as_deref(),
-        true,
-        None,
-        build_request,
-    )
-    .await
+    send_with_oauth_retry_internal(client, provider, store_path.as_deref(), None, build_request)
+        .await
 }
 
 async fn send_with_oauth_retry_internal<F>(
     client: &reqwest::Client,
     provider: &str,
     store_path: Option<&Path>,
-    allow_cli_fallback: bool,
     token_url_override: Option<&str>,
     mut build_request: F,
 ) -> Result<(reqwest::Response, ProviderTokenRecord), ProviderAuthError>
@@ -698,7 +579,6 @@ where
         client,
         provider,
         store_path,
-        allow_cli_fallback,
         false,
         None,
         token_url_override,
@@ -710,7 +590,6 @@ where
             client,
             provider,
             store_path,
-            allow_cli_fallback,
             true,
             Some(&record.access_token),
             token_url_override,
@@ -728,21 +607,18 @@ async fn resolve_oauth_token_internal(
     client: &reqwest::Client,
     provider: &str,
     store_path: Option<&Path>,
-    allow_cli_fallback: bool,
     force_refresh: bool,
     failed_access_token: Option<&str>,
     token_url_override: Option<&str>,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
-    let initial = load_effective_token_from(store_path, provider, allow_cli_fallback).ok_or_else(
-        || {
-            ProviderAuthError::NotConnected(
-                provider.into(),
-                format!(
-                    "Not signed in to {provider} subscription. Run `/auth login {provider}` or sign in via Settings."
-                ),
-            )
-        },
-    )?;
+    let initial = load_effective_token_from(store_path, provider).ok_or_else(|| {
+        ProviderAuthError::NotConnected(
+            provider.into(),
+            format!(
+                "Not signed in to {provider} OAuth. Run `/auth login {provider}` or sign in via Settings."
+            ),
+        )
+    })?;
 
     // Fast path: token is fresh and caller did not request a forced refresh.
     if !force_refresh && !initial.is_expiring_soon() {
@@ -753,8 +629,7 @@ async fn resolve_oauth_token_internal(
     let lock = provider_refresh_lock(provider);
     let _guard = lock.lock().await;
 
-    let current =
-        load_effective_token_from(store_path, provider, allow_cli_fallback).unwrap_or(initial);
+    let current = load_effective_token_from(store_path, provider).unwrap_or(initial);
 
     if !force_refresh && !current.is_expiring_soon() {
         return Ok(current);
@@ -795,37 +670,6 @@ async fn refresh_oauth_token(
     token_url_override: Option<&str>,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
     match provider {
-        "openai" => {
-            let token_url = token_url_override.unwrap_or(OPENAI_OAUTH_TOKEN_URL);
-            let resp = client
-                .post(token_url)
-                .form(&[
-                    ("grant_type", "refresh_token"),
-                    ("refresh_token", refresh_token),
-                    (
-                        "client_id",
-                        existing
-                            .client_id
-                            .as_deref()
-                            .unwrap_or(OPENAI_CODEX_CLIENT_ID),
-                    ),
-                ])
-                .send()
-                .await?;
-            if !resp.status().is_success() {
-                let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
-                return Err(ProviderAuthError::OAuthFailed(format!(
-                    "OpenAI token refresh failed (HTTP {status}): {body}"
-                )));
-            }
-            let payload: Value = resp.json().await?;
-            Ok(token_record_from_openai_response(
-                &payload,
-                existing.source.clone(),
-                Some(refresh_token.to_string()),
-            )?)
-        }
         "gemini" => {
             let token_url = token_url_override.unwrap_or(GOOGLE_OAUTH_TOKEN_URL);
             let client_id = existing
@@ -870,6 +714,9 @@ async fn refresh_oauth_token(
                 client_secret,
             )?)
         }
+        "openai" => Err(ProviderAuthError::OAuthFailed(
+            OPENAI_OAUTH_REMOVED_MESSAGE.into(),
+        )),
         other => Err(ProviderAuthError::UnsupportedProvider(other.into())),
     }
 }
@@ -946,6 +793,14 @@ fn resolve_google_oauth_client(config: &MintConfig) -> (Option<String>, Option<S
     (client_id, client_secret)
 }
 
+fn resolve_google_oauth_scopes() -> String {
+    std::env::var("GEMINI_OAUTH_SCOPES")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| GOOGLE_OAUTH_DEFAULT_SCOPES.to_string())
+}
+
 async fn exchange_oauth_code(
     provider: &str,
     code: &str,
@@ -958,29 +813,6 @@ async fn exchange_oauth_code(
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
     let client = crate::HTTP_CLIENT.clone();
     let record = match provider {
-        "openai" => {
-            let token_url = token_url_override.unwrap_or(OPENAI_OAUTH_TOKEN_URL);
-            let resp = client
-                .post(token_url)
-                .form(&[
-                    ("grant_type", "authorization_code"),
-                    ("code", code),
-                    ("redirect_uri", redirect_uri),
-                    ("client_id", client_id.unwrap_or(OPENAI_CODEX_CLIENT_ID)),
-                    ("code_verifier", verifier),
-                ])
-                .send()
-                .await?;
-            if !resp.status().is_success() {
-                let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
-                return Err(ProviderAuthError::OAuthFailed(format!(
-                    "Token exchange failed (HTTP {status}): {body}"
-                )));
-            }
-            let payload: Value = resp.json().await?;
-            token_record_from_openai_response(&payload, "mint_oauth".to_string(), None)?
-        }
         "gemini" => {
             let cid = client_id.ok_or_else(|| {
                 ProviderAuthError::OAuthFailed("Missing Google OAuth client_id".into())
@@ -1012,6 +844,11 @@ async fn exchange_oauth_code(
                 Some(cid.to_string()),
                 client_secret.map(str::to_string),
             )?
+        }
+        "openai" => {
+            return Err(ProviderAuthError::OAuthFailed(
+                OPENAI_OAUTH_REMOVED_MESSAGE.into(),
+            ));
         }
         other => return Err(ProviderAuthError::UnsupportedProvider(other.into())),
     };
@@ -1104,26 +941,6 @@ async fn begin_provider_oauth_session_internal(
     let expires_at = now_unix_secs() + OAUTH_SESSION_TTL_SECS;
 
     let (authorize_url, redirect_uri, listener_opt, client_id, client_secret) = match provider {
-        "openai" => {
-            let listener_opt = TcpListener::bind(("127.0.0.1", OPENAI_OAUTH_CALLBACK_PORT))
-                .await
-                .ok();
-            let url = format!(
-                "{OPENAI_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=mint_agent",
-                url_encode(OPENAI_CODEX_CLIENT_ID),
-                url_encode(OPENAI_OAUTH_REDIRECT_URI),
-                url_encode("openid profile email offline_access"),
-                url_encode(&challenge),
-                url_encode(&state),
-            );
-            (
-                url,
-                OPENAI_OAUTH_REDIRECT_URI.to_string(),
-                listener_opt,
-                Some(OPENAI_CODEX_CLIENT_ID.to_string()),
-                None,
-            )
-        }
         "gemini" => {
             let (client_id, client_secret) = resolve_google_oauth_client(config);
             let Some(cid) = client_id else {
@@ -1138,17 +955,21 @@ async fn begin_provider_oauth_session_internal(
                 .map(|a| a.port())
                 .unwrap_or(8085);
             let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
+            let scopes = resolve_google_oauth_scopes();
             let url = format!(
                 "{GOOGLE_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
                 url_encode(&cid),
                 url_encode(&redirect_uri),
-                url_encode(
-                    "openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"
-                ),
+                url_encode(&scopes),
                 url_encode(&challenge),
                 url_encode(&state),
             );
             (url, redirect_uri, listener_opt, Some(cid), client_secret)
+        }
+        "openai" => {
+            return Err(ProviderAuthError::OAuthFailed(
+                OPENAI_OAUTH_REMOVED_MESSAGE.into(),
+            ));
         }
         other => return Err(ProviderAuthError::UnsupportedProvider(other.into())),
     };
@@ -1301,85 +1122,18 @@ pub async fn start_provider_oauth(
     provider: &str,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
     match provider {
-        "openai" => start_openai_codex_oauth().await,
         "gemini" => start_gemini_google_oauth(config).await,
+        "openai" => Err(ProviderAuthError::OAuthFailed(
+            OPENAI_OAUTH_REMOVED_MESSAGE.into(),
+        )),
         other => Err(ProviderAuthError::UnsupportedProvider(other.into())),
     }
-}
-
-async fn start_openai_codex_oauth() -> Result<ProviderTokenRecord, ProviderAuthError> {
-    let listener = TcpListener::bind(("127.0.0.1", OPENAI_OAUTH_CALLBACK_PORT))
-        .await
-        .map_err(|e| {
-            ProviderAuthError::OAuthFailed(format!(
-                "Could not bind local OAuth callback port {OPENAI_OAUTH_CALLBACK_PORT} ({e}). Is another login already running?"
-            ))
-        })?;
-
-    let (verifier, challenge) = generate_pkce_pair();
-    let state = Uuid::new_v4().simple().to_string();
-
-    let authorize_url = format!(
-        "{OPENAI_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=mint_agent",
-        url_encode(OPENAI_CODEX_CLIENT_ID),
-        url_encode(OPENAI_OAUTH_REDIRECT_URI),
-        url_encode("openid profile email offline_access"),
-        url_encode(&challenge),
-        url_encode(&state),
-    );
-
-    open_browser_url(&authorize_url);
-
-    let code = wait_for_oauth_callback(listener, &state, Duration::from_secs(180)).await?;
-
-    let client = crate::HTTP_CLIENT.clone();
-    let resp = client
-        .post(OPENAI_OAUTH_TOKEN_URL)
-        .form(&[
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", OPENAI_OAUTH_REDIRECT_URI),
-            ("client_id", OPENAI_CODEX_CLIENT_ID),
-            ("code_verifier", verifier.as_str()),
-        ])
-        .send()
-        .await?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(ProviderAuthError::OAuthFailed(format!(
-            "Token exchange failed (HTTP {status}): {body}"
-        )));
-    }
-
-    let payload: Value = resp.json().await?;
-    let record = token_record_from_openai_response(&payload, "mint_oauth".to_string(), None)?;
-    save_stored_token(record.clone())?;
-    Ok(record)
 }
 
 async fn start_gemini_google_oauth(
     config: &MintConfig,
 ) -> Result<ProviderTokenRecord, ProviderAuthError> {
-    let client_id = std::env::var("GEMINI_OAUTH_CLIENT_ID")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("GOOGLE_OAUTH_CLIENT_ID")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| {
-            config
-                .extra
-                .get("geminiOAuthClientId")
-                .or_else(|| config.extra.get("gmailClientId"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        });
+    let (client_id, client_secret) = resolve_google_oauth_client(config);
 
     let Some(client_id) = client_id else {
         return Err(ProviderAuthError::OAuthFailed(
@@ -1387,39 +1141,19 @@ async fn start_gemini_google_oauth(
         ));
     };
 
-    let client_secret = std::env::var("GEMINI_OAUTH_CLIENT_SECRET")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("GOOGLE_OAUTH_CLIENT_SECRET")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| {
-            config
-                .extra
-                .get("geminiOAuthClientSecret")
-                .or_else(|| config.extra.get("gmailClientSecret"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        });
-
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}/oauth2callback");
 
     let (verifier, challenge) = generate_pkce_pair();
     let state = Uuid::new_v4().simple().to_string();
+    let scopes = resolve_google_oauth_scopes();
 
     let authorize_url = format!(
         "{GOOGLE_OAUTH_AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
         url_encode(&client_id),
         url_encode(&redirect_uri),
-        url_encode(
-            "openid email profile https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform"
-        ),
+        url_encode(&scopes),
         url_encode(&challenge),
         url_encode(&state),
     );
@@ -1588,19 +1322,18 @@ pub fn list_provider_auth_statuses(config: &MintConfig) -> Vec<ProviderAuthStatu
 pub fn provider_auth_status(config: &MintConfig, provider: &str) -> ProviderAuthStatus {
     let method = auth_method_for_provider(config, provider);
     let cli = detect_cli_binary(provider);
-    let stored = load_stored_token(provider);
-    let detected_cli_creds = match provider {
-        "openai" => read_codex_cli_credentials(),
-        _ => None,
-    };
-    let effective_oauth = stored.as_ref().or(detected_cli_creds.as_ref());
-
     let supported_methods = match provider {
-        "openai" | "gemini" => vec!["api_key".into(), "oauth".into(), "cli".into()],
-        "anthropic" => vec!["api_key".into(), "cli".into()],
+        "gemini" => vec!["api_key".into(), "oauth".into(), "cli".into()],
+        "openai" | "anthropic" => vec!["api_key".into(), "cli".into()],
         "opencode" => vec!["cli".into()],
         _ => vec!["api_key".into()],
     };
+    let stored = if supported_methods.iter().any(|m| m == "oauth") {
+        load_stored_token(provider)
+    } else {
+        None
+    };
+    let effective_oauth = stored.as_ref();
 
     let has_api_key = match provider {
         "openai" => {
@@ -1708,7 +1441,6 @@ pub fn provider_auth_status(config: &MintConfig, provider: &str) -> ProviderAuth
         account_label,
         source: effective_oauth.map(|r| r.source.clone()),
         expires_at: effective_oauth.and_then(|r| r.expires_at),
-        cli_credentials_detected: detected_cli_creds.is_some(),
         cli,
         ready,
         summary,
@@ -1769,49 +1501,12 @@ pub async fn test_provider_connection(
                 },
             }
         }
-        ("openai", ProviderAuthMethod::OAuth) => {
-            match send_with_oauth_retry(&client, "openai", |rec| {
-                let mut req = client
-                    .get(OPENAI_WHAM_USAGE_URL)
-                    .bearer_auth(&rec.access_token)
-                    .header("originator", "mint_agent");
-                if let Some(acct) = rec.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                    req = req.header("chatgpt-account-id", acct);
-                }
-                req
-            })
-            .await
-            {
-                Ok((resp, rec)) if resp.status().is_success() => ProviderConnectionTestResult {
-                    ok: true,
-                    provider: provider.into(),
-                    auth_method: method.as_str().into(),
-                    detail: format!(
-                        "ChatGPT Subscription OAuth verified ({}, source: {}).",
-                        rec.email
-                            .as_deref()
-                            .or(rec.account_id.as_deref())
-                            .unwrap_or("authenticated"),
-                        rec.source
-                    ),
-                },
-                Ok((resp, _)) => ProviderConnectionTestResult {
-                    ok: false,
-                    provider: provider.into(),
-                    auth_method: method.as_str().into(),
-                    detail: format!(
-                        "ChatGPT Subscription OAuth probe failed (HTTP {}). Please sign in again.",
-                        resp.status()
-                    ),
-                },
-                Err(e) => ProviderConnectionTestResult {
-                    ok: false,
-                    provider: provider.into(),
-                    auth_method: method.as_str().into(),
-                    detail: e.to_string(),
-                },
-            }
-        }
+        ("openai", ProviderAuthMethod::OAuth) => ProviderConnectionTestResult {
+            ok: false,
+            provider: provider.into(),
+            auth_method: method.as_str().into(),
+            detail: "OpenAI ChatGPT Subscription OAuth has been removed to comply with OpenAI Terms of Service. Switch to API Key or Codex CLI Bridge.".into(),
+        },
         ("gemini", ProviderAuthMethod::ApiKey) => {
             let key = if config.api_key.trim().is_empty() {
                 std::env::var("GEMINI_API_KEY").unwrap_or_default()
@@ -1980,67 +1675,6 @@ pub(crate) fn decode_jwt_payload(jwt: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub(crate) fn extract_openai_jwt_claims(
-    jwt: &str,
-) -> (Option<String>, Option<String>, Option<i64>) {
-    let Some(payload) = decode_jwt_payload(jwt) else {
-        return (None, None, None);
-    };
-    let email = payload
-        .get("email")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let account_id = payload
-        .get("https://api.openai.com/auth")
-        .and_then(|auth| auth.get("chatgpt_account_id"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let exp = payload.get("exp").and_then(Value::as_i64);
-    (email, account_id, exp)
-}
-
-fn token_record_from_openai_response(
-    payload: &Value,
-    source: String,
-    fallback_refresh: Option<String>,
-) -> Result<ProviderTokenRecord, ProviderAuthError> {
-    let access_token = payload
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| ProviderAuthError::OAuthFailed("Response missing access_token".into()))?
-        .to_string();
-    let refresh_token = payload
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or(fallback_refresh);
-    let expires_in = payload.get("expires_in").and_then(Value::as_i64);
-    let id_token = payload.get("id_token").and_then(Value::as_str);
-
-    let (id_email, id_acct, id_exp) = id_token
-        .map(extract_openai_jwt_claims)
-        .unwrap_or((None, None, None));
-    let (acc_email, acc_acct, acc_exp) = extract_openai_jwt_claims(&access_token);
-
-    let expires_at = expires_in
-        .map(|s| now_unix_secs() + s)
-        .or(acc_exp)
-        .or(id_exp);
-
-    Ok(ProviderTokenRecord {
-        provider: "openai".to_string(),
-        access_token,
-        refresh_token,
-        expires_at,
-        account_id: id_acct.or(acc_acct),
-        email: id_email.or(acc_email),
-        source,
-        client_id: Some(OPENAI_CODEX_CLIENT_ID.to_string()),
-        client_secret: None,
-    })
-}
-
 fn token_record_from_google_response(
     payload: &Value,
     source: String,
@@ -2156,44 +1790,51 @@ mod tests {
     }
 
     #[test]
-    fn jwt_claim_extraction_reads_email_and_chatgpt_account_id() {
+    fn jwt_payload_decoding_reads_email_claim() {
         let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256"}"#);
-        let payload = URL_SAFE_NO_PAD.encode(
-            r#"{"email":"user@example.com","exp":1900000000,"https://api.openai.com/auth":{"chatgpt_account_id":"acct_123"}}"#,
-        );
+        let payload = URL_SAFE_NO_PAD.encode(r#"{"email":"user@example.com","exp":1900000000}"#);
         let jwt = format!("{header}.{payload}.sig");
-        let (email, acct, exp) = extract_openai_jwt_claims(&jwt);
-        assert_eq!(email.as_deref(), Some("user@example.com"));
-        assert_eq!(acct.as_deref(), Some("acct_123"));
-        assert_eq!(exp, Some(1900000000));
+        let decoded = decode_jwt_payload(&jwt).expect("should decode jwt payload");
+        assert_eq!(
+            decoded.get("email").and_then(Value::as_str),
+            Some("user@example.com")
+        );
+        assert_eq!(decoded.get("exp").and_then(Value::as_i64), Some(1900000000));
     }
 
-    #[test]
-    fn parses_codex_cli_credential_file_and_rejects_gemini_cli_import() {
-        let dir = std::env::temp_dir().join(format!("mint_pauth_{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let codex_file = dir.join("codex_auth.json");
-        std::fs::write(
-            &codex_file,
-            r#"{"tokens":{"access_token":"tok_abc","refresh_token":"ref_xyz","account_id":"acct_codex"}}"#,
-        )
-        .unwrap();
-        let codex = parse_codex_auth_file(&codex_file).expect("should parse codex auth");
-        assert_eq!(codex.provider, "openai");
-        assert_eq!(codex.access_token, "tok_abc");
-        assert_eq!(codex.refresh_token.as_deref(), Some("ref_xyz"));
-        assert_eq!(codex.account_id.as_deref(), Some("acct_codex"));
-        assert_eq!(codex.source, "codex_cli");
-
-        let gemini_err = import_cli_credentials("gemini")
-            .expect_err("importing Gemini CLI oauth_creds.json must be disabled");
-        assert!(
-            gemini_err.to_string().contains("Google Terms of Service"),
-            "unexpected error: {gemini_err}"
+    #[tokio::test]
+    async fn openai_oauth_is_coerced_to_api_key_and_login_is_rejected() {
+        let cfg = MintConfig {
+            openai_auth_method: "oauth".into(),
+            anthropic_auth_method: "oauth".into(),
+            gemini_auth_method: "oauth".into(),
+            ..MintConfig::default()
+        };
+        assert_eq!(
+            auth_method_for_provider(&cfg, "openai"),
+            ProviderAuthMethod::ApiKey
+        );
+        assert_eq!(
+            auth_method_for_provider(&cfg, "anthropic"),
+            ProviderAuthMethod::ApiKey
+        );
+        assert_eq!(
+            auth_method_for_provider(&cfg, "gemini"),
+            ProviderAuthMethod::OAuth
         );
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let status = provider_auth_status(&cfg, "openai");
+        assert_eq!(status.auth_method, "api_key");
+        assert_eq!(status.supported_methods, vec!["api_key", "cli"]);
+        assert!(!status.oauth_connected);
+
+        let err = start_provider_oauth(&cfg, "openai")
+            .await
+            .expect_err("openai oauth login must be rejected");
+        assert!(
+            err.to_string().contains("OpenAI Terms of Service"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -2202,23 +1843,23 @@ mod tests {
         let store_path = dir.join("provider-auth.json");
         let mut store = ProviderAuthStoreFile::default();
         store.providers.insert(
-            "openai".into(),
+            "gemini".into(),
             ProviderTokenRecord {
-                provider: "openai".into(),
+                provider: "gemini".into(),
                 access_token: "secret_tok".into(),
                 refresh_token: Some("secret_ref".into()),
                 expires_at: Some(2000000000),
-                account_id: Some("acct_1".into()),
+                account_id: None,
                 email: Some("dev@mint.local".into()),
                 source: "mint_oauth".into(),
-                client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+                client_id: Some("test_google_client_id".into()),
                 client_secret: None,
             },
         );
         save_store_to(&store_path, &store).unwrap();
         let loaded = load_store_from(&store_path).unwrap();
         assert_eq!(
-            loaded.providers.get("openai").unwrap().access_token,
+            loaded.providers.get("gemini").unwrap().access_token,
             "secret_tok"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -2302,14 +1943,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mint_pauth_lock_{}", Uuid::new_v4()));
         let store_path = dir.join("provider-auth.json");
         let expired = ProviderTokenRecord {
-            provider: "openai".into(),
+            provider: "gemini".into(),
             access_token: "stale_tok".into(),
             refresh_token: Some("ref_0".into()),
             expires_at: Some(now_unix_secs() - 10),
-            account_id: Some("acct_1".into()),
+            account_id: None,
             email: Some("dev@mint.local".into()),
             source: "mint_oauth".into(),
-            client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+            client_id: Some("test_google_client_id".into()),
             client_secret: None,
         };
         save_token_to_store(&store_path, expired).unwrap();
@@ -2326,7 +1967,7 @@ mod tests {
             let p = store_path.clone();
             let u = token_url.clone();
             handles.push(tokio::spawn(async move {
-                resolve_oauth_token_internal(&c, "openai", Some(&p), false, false, None, Some(&u))
+                resolve_oauth_token_internal(&c, "gemini", Some(&p), false, None, Some(&u))
                     .await
                     .unwrap()
             }));
@@ -2351,14 +1992,14 @@ mod tests {
         let store_path = dir.join("provider-auth.json");
         // Token appears unexpired locally, but server rejects it with 401.
         let initial = ProviderTokenRecord {
-            provider: "openai".into(),
+            provider: "gemini".into(),
             access_token: "revoked_tok".into(),
             refresh_token: Some("ref_0".into()),
             expires_at: Some(now_unix_secs() + 3600),
             account_id: None,
             email: None,
             source: "mint_oauth".into(),
-            client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+            client_id: Some("test_google_client_id".into()),
             client_secret: None,
         };
         save_token_to_store(&store_path, initial).unwrap();
@@ -2372,9 +2013,8 @@ mod tests {
         let client = reqwest::Client::new();
         let (resp, rec) = send_with_oauth_retry_internal(
             &client,
-            "openai",
+            "gemini",
             Some(&store_path),
-            false,
             Some(&token_url),
             |r| client.get(&probe_url).bearer_auth(&r.access_token),
         )
@@ -2394,14 +2034,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mint_pauth_401_loop_{}", Uuid::new_v4()));
         let store_path = dir.join("provider-auth.json");
         let initial = ProviderTokenRecord {
-            provider: "openai".into(),
+            provider: "gemini".into(),
             access_token: "revoked_tok".into(),
             refresh_token: Some("ref_0".into()),
             expires_at: Some(now_unix_secs() + 3600),
             account_id: None,
             email: None,
             source: "mint_oauth".into(),
-            client_id: Some(OPENAI_CODEX_CLIENT_ID.into()),
+            client_id: Some("test_google_client_id".into()),
             client_secret: None,
         };
         save_token_to_store(&store_path, initial).unwrap();
@@ -2415,9 +2055,8 @@ mod tests {
         let client = reqwest::Client::new();
         let (resp, _rec) = send_with_oauth_retry_internal(
             &client,
-            "openai",
+            "gemini",
             Some(&store_path),
-            false,
             Some(&token_url),
             |r| client.get(&probe_url).bearer_auth(&r.access_token),
         )
@@ -2434,7 +2073,7 @@ mod tests {
     #[test]
     fn parse_manual_callback_input_accepts_full_url_and_validates_state() {
         let code = parse_manual_callback_input(
-            "http://localhost:1455/auth/callback?code=abc_123&state=st_ok",
+            "http://127.0.0.1:8085/oauth2callback?code=abc_123&state=st_ok",
             "st_ok",
         )
         .unwrap();
@@ -2448,7 +2087,7 @@ mod tests {
 
         // State mismatch rejected
         let err = parse_manual_callback_input(
-            "http://localhost:1455/auth/callback?code=abc_123&state=wrong",
+            "http://127.0.0.1:8085/oauth2callback?code=abc_123&state=wrong",
             "st_ok",
         )
         .unwrap_err();
@@ -2456,7 +2095,7 @@ mod tests {
 
         // OAuth error parameter propagated
         let err = parse_manual_callback_input(
-            "http://localhost:1455/auth/callback?error=access_denied&error_description=User+cancelled",
+            "http://127.0.0.1:8085/oauth2callback?error=access_denied&error_description=User+cancelled",
             "st_ok",
         )
         .unwrap_err();
@@ -2473,10 +2112,14 @@ mod tests {
         let base_url = spawn_mock_oauth_server(refresh_hits, api_hits, false).await;
         let token_url = format!("{base_url}/token");
 
-        let cfg = MintConfig::default();
+        let mut cfg = MintConfig::default();
+        cfg.extra.insert(
+            "geminiOAuthClientId".into(),
+            Value::String("test_google_client_id".into()),
+        );
         let start = begin_provider_oauth_session_internal(
             &cfg,
-            "openai",
+            "gemini",
             false,
             Some(token_url),
             Some(store_path.clone()),
@@ -2503,7 +2146,7 @@ mod tests {
             load_store_from(&store_path)
                 .unwrap()
                 .providers
-                .get("openai")
+                .get("gemini")
                 .unwrap()
                 .access_token,
             "fresh_tok_1"

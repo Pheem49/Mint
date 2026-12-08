@@ -73,9 +73,6 @@ export function providerAuthBadge(
     if (mode === 'cli') {
       return { method: 'cli', shortLabel: 'Codex CLI', fullLabel: 'Codex CLI' }
     }
-    if (mode === 'oauth') {
-      return { method: 'oauth', shortLabel: 'ChatGPT OAuth', fullLabel: 'ChatGPT Subscription (OAuth)' }
-    }
     return { method: 'api_key', shortLabel: 'API Key', fullLabel: 'API Key' }
   }
   if (p === 'anthropic') {

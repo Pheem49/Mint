@@ -28,7 +28,7 @@ export const DEFAULT_CONFIG = {
   geminiOAuthClientId: '',
   geminiOAuthClientSecret: '',
   openaiModel: 'gpt-5.6-luna' as string,
-  openaiAuthMethod: 'api_key' as 'api_key' | 'oauth' | 'cli',
+  openaiAuthMethod: 'api_key' as 'api_key' | 'cli',
   openrouterModel: 'openai/gpt-5.6-terra' as string,
   deepseekModel: 'deepseek-v4-flash' as string,
   anthropicModel: 'claude-sonnet-5' as string,

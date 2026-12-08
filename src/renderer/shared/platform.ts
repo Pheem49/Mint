@@ -114,7 +114,6 @@ export interface MintPlatformApi {
   pollProviderOAuth?: (sessionId: string) => Promise<OAuthSessionPollResult>
   completeProviderOAuthManual?: (sessionId: string, callbackInput: string) => Promise<ProviderAuthStatus>
   refreshProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
-  importProviderCliAuth?: (provider: string) => Promise<ProviderAuthStatus>
   disconnectProviderOAuth?: (provider: string) => Promise<ProviderDisconnectResult>
   testProviderConnection?: (provider: string, authMethod?: string) => Promise<ProviderConnectionTestResult>
   detectSystemTools(): Promise<DetectedTools>
@@ -455,13 +454,6 @@ export const runtimePlatform = {
     }
     return platform.refreshProviderOAuth(provider)
   },
-  importProviderCliAuth: (provider: string): Promise<ProviderAuthStatus> => {
-    const platform = requireRendererPlatform()
-    if (!platform.importProviderCliAuth) {
-      return Promise.reject(new Error('CLI credential import is not supported in this environment'))
-    }
-    return platform.importProviderCliAuth(provider)
-  },
   disconnectProviderOAuth: (provider: string): Promise<ProviderDisconnectResult> => {
     const platform = requireRendererPlatform()
     return platform.disconnectProviderOAuth
@@ -515,7 +507,6 @@ export interface ProviderAuthStatus {
   accountLabel?: string | null
   source?: string | null
   expiresAt?: number | null
-  cliCredentialsDetected: boolean
   cli: DetectedCliInfo
   ready: boolean
   summary: string

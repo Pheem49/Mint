@@ -87,29 +87,7 @@ pub(crate) async fn start_provider_oauth(
     mint_core::provider_auth::start_provider_oauth(&config, &provider)
         .await
         .map_err(|error| error.to_string())?;
-    if provider == "openai" {
-        config.openai_auth_method = "oauth".into();
-    } else if provider == "gemini" {
-        config.gemini_auth_method = "oauth".into();
-    }
-    save_config(&config).map_err(|error| error.to_string())?;
-    let _ = app.emit("settings-changed", &config);
-    Ok(mint_core::provider_auth::provider_auth_status(
-        &config, &provider,
-    ))
-}
-
-#[tauri::command]
-pub(crate) async fn import_provider_cli_auth(
-    app: AppHandle,
-    provider: String,
-) -> Result<mint_core::provider_auth::ProviderAuthStatus, String> {
-    let mut config = load_config().map_err(|error| error.to_string())?;
-    mint_core::provider_auth::import_cli_credentials(&provider)
-        .map_err(|error| error.to_string())?;
-    if provider == "openai" {
-        config.openai_auth_method = "oauth".into();
-    } else if provider == "gemini" {
+    if provider == "gemini" {
         config.gemini_auth_method = "oauth".into();
     }
     save_config(&config).map_err(|error| error.to_string())?;
@@ -145,9 +123,7 @@ pub(crate) async fn poll_provider_oauth(
         }
         mint_core::provider_auth::OAuthSessionPollResult::Completed { record } => {
             let mut config = load_config().map_err(|error| error.to_string())?;
-            if record.provider == "openai" {
-                config.openai_auth_method = "oauth".into();
-            } else if record.provider == "gemini" {
+            if record.provider == "gemini" {
                 config.gemini_auth_method = "oauth".into();
             }
             save_config(&config).map_err(|error| error.to_string())?;
@@ -175,9 +151,7 @@ pub(crate) async fn complete_provider_oauth_manual(
             .await
             .map_err(|error| error.to_string())?;
     let mut config = load_config().map_err(|error| error.to_string())?;
-    if record.provider == "openai" {
-        config.openai_auth_method = "oauth".into();
-    } else if record.provider == "gemini" {
+    if record.provider == "gemini" {
         config.gemini_auth_method = "oauth".into();
     }
     save_config(&config).map_err(|error| error.to_string())?;

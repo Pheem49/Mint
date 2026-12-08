@@ -349,8 +349,8 @@ impl ModelsPopupState {
             return;
         };
         let methods: &[&str] = match provider.as_str() {
-            "gemini" | "openai" => &["api_key", "oauth", "cli"],
-            "anthropic" => &["api_key", "cli"],
+            "gemini" => &["api_key", "oauth", "cli"],
+            "openai" | "anthropic" => &["api_key", "cli"],
             _ => return,
         };
         let current = auth_method_for_provider(&self.config, &provider).as_str();

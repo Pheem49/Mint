@@ -272,7 +272,7 @@ export default function GeneralTab({
     }
     if (providerId === 'openai') {
       const mode = config.openaiAuthMethod || 'api_key'
-      if (mode !== 'api_key') return Boolean(providerAuthStatuses.openai?.ready)
+      if (mode === 'cli') return Boolean(providerAuthStatuses.openai?.ready)
       return Boolean(config.openaiApiKey?.trim())
     }
     if (providerId === 'openrouter') return Boolean(config.openrouterApiKey?.trim())
@@ -1002,9 +1002,10 @@ export default function GeneralTab({
                 )}
                 <ProviderAuthSelector
                   provider="openai"
+                  supportedMethods={['api_key', 'cli']}
                   authMethod={(config.openaiAuthMethod || 'api_key') as AuthMethodValue}
                   status={providerAuthStatuses.openai}
-                  onChangeAuthMethod={(method) => updateField('openaiAuthMethod', method)}
+                  onChangeAuthMethod={(method) => updateField('openaiAuthMethod', method as 'api_key' | 'cli')}
                   onStatusUpdated={refreshProviderAuthStatuses}
                 >
                   <div className="setting-row">

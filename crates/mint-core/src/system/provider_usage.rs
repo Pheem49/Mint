@@ -4,7 +4,6 @@
 //! and a 60-second in-memory TTL cache so TUI `/usage`, `mint usage`, Desktop IPC,
 //! and Web API share one authoritative, fast view of remaining quota windows.
 
-use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,15 +12,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::MintConfig;
-use crate::provider_auth::{
-    auth_method_for_provider, find_binary_on_path_pub, load_stored_token,
-    read_codex_cli_credentials, send_with_oauth_retry,
-};
+use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider, find_binary_on_path_pub};
+use crate::system::cli_probe::{CLI_PROBE_TIMEOUT, run_cli_output_with_timeout};
+use crate::system::codex_app_server::{CodexRpcError, call_codex_rpc};
 
-const OPENAI_WHAM_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const CACHE_TTL: Duration = Duration::from_secs(60);
 
-static USAGE_CACHE: LazyLock<Mutex<Option<(Instant, ProviderUsageReport)>>> =
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsageCacheKey {
+    gemini_method: String,
+    openai_method: String,
+}
+
+static USAGE_CACHE: LazyLock<Mutex<Option<(Instant, UsageCacheKey, ProviderUsageReport)>>> =
     LazyLock::new(|| Mutex::new(None));
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,47 +79,72 @@ fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Fetches quota usage across connected OAuth / CLI providers, serving a cached
-/// snapshot for up to 60 seconds unless `force_refresh` is true.
-pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> ProviderUsageReport {
-    if !force_refresh {
-        if let Ok(guard) = USAGE_CACHE.lock() {
-            if let Some((ts, ref cached)) = *guard {
-                if ts.elapsed() < CACHE_TTL {
-                    return cached.clone();
-                }
+fn usage_cache_key(config: &MintConfig) -> UsageCacheKey {
+    UsageCacheKey {
+        gemini_method: auth_method_for_provider(config, "gemini")
+            .as_str()
+            .to_string(),
+        openai_method: auth_method_for_provider(config, "openai")
+            .as_str()
+            .to_string(),
+    }
+}
+
+fn read_cached_usage(
+    cache: &Mutex<Option<(Instant, UsageCacheKey, ProviderUsageReport)>>,
+    key: &UsageCacheKey,
+) -> Option<ProviderUsageReport> {
+    cache.lock().ok().and_then(|guard| {
+        guard.as_ref().and_then(|(ts, cached_key, report)| {
+            if ts.elapsed() < CACHE_TTL && cached_key == key {
+                Some(report.clone())
+            } else {
+                None
             }
+        })
+    })
+}
+
+/// Fetches quota usage across connected OAuth / CLI providers, serving a cached
+/// snapshot for up to 60 seconds unless `force_refresh` is true or the active
+/// Gemini/OpenAI auth mode changed.
+pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> ProviderUsageReport {
+    let cache_key = usage_cache_key(config);
+    if !force_refresh {
+        if let Some(cached) = read_cached_usage(&USAGE_CACHE, &cache_key) {
+            return cached;
         }
     }
 
     let mut providers = Vec::new();
     let now = Utc::now();
 
-    // 1. Google Antigravity (`agy usage --json`) — fetch when `agy` is installed
-    //    (either active on gemini cli mode or available on PATH).
-    if find_binary_on_path_pub("agy").is_some() {
-        let method = auth_method_for_provider(config, "gemini")
-            .as_str()
-            .to_string();
-        let card = tokio::task::spawn_blocking(move || fetch_agy_usage_card(&method, now))
-            .await
-            .unwrap_or_else(|e| ProviderQuotaCard {
-                provider: "gemini".into(),
-                label: "Antigravity (agy)".into(),
-                auth_method: "cli".into(),
-                source: "agy_cli".into(),
-                groups: Vec::new(),
-                error: Some(format!("Failed to query agy usage: {e}")),
-            });
+    let has_agy = find_binary_on_path_pub("agy").is_some();
+    let has_codex = find_binary_on_path_pub("codex").is_some();
+    let gemini_method = cache_key.gemini_method.clone();
+    let openai_auth = auth_method_for_provider(config, "openai");
+    let openai_method = cache_key.openai_method.clone();
+    let openai_cli_active = openai_auth == ProviderAuthMethod::Cli;
+
+    let agy_fut = async {
+        if !has_agy {
+            return None;
+        }
+        Some(fetch_agy_usage_card(&gemini_method, now).await)
+    };
+
+    let codex_fut = async {
+        if !has_codex {
+            return None;
+        }
+        fetch_codex_cli_usage_card(&openai_method, openai_cli_active, now).await
+    };
+
+    let (agy_card, codex_card) = tokio::join!(agy_fut, codex_fut);
+    if let Some(card) = agy_card {
         providers.push(card);
     }
-
-    // 2. OpenAI (ChatGPT Subscription / Codex OAuth) — fetch when an OAuth session exists.
-    if load_stored_token("openai").is_some() || read_codex_cli_credentials().is_some() {
-        let method = auth_method_for_provider(config, "openai")
-            .as_str()
-            .to_string();
-        let card = fetch_openai_wham_usage_card(&method, now).await;
+    if let Some(card) = codex_card {
         providers.push(card);
     }
 
@@ -126,26 +154,27 @@ pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> P
     };
 
     if let Ok(mut guard) = USAGE_CACHE.lock() {
-        *guard = Some((Instant::now(), report.clone()));
+        *guard = Some((Instant::now(), cache_key, report.clone()));
     }
 
     report
 }
 
-fn fetch_agy_usage_card(auth_method: &str, now: DateTime<Utc>) -> ProviderQuotaCard {
-    let output = match Command::new("agy").args(["usage", "--json"]).output() {
-        Ok(o) => o,
-        Err(e) => {
-            return ProviderQuotaCard {
-                provider: "gemini".into(),
-                label: "Antigravity (agy)".into(),
-                auth_method: auth_method.to_string(),
-                source: "agy_cli".into(),
-                groups: Vec::new(),
-                error: Some(format!("Failed to run `agy usage --json`: {e}")),
-            };
-        }
-    };
+async fn fetch_agy_usage_card(auth_method: &str, now: DateTime<Utc>) -> ProviderQuotaCard {
+    let output =
+        match run_cli_output_with_timeout("agy", &["usage", "--json"], CLI_PROBE_TIMEOUT).await {
+            Ok(o) => o,
+            Err(e) => {
+                return ProviderQuotaCard {
+                    provider: "gemini".into(),
+                    label: "Antigravity (agy)".into(),
+                    auth_method: auth_method.to_string(),
+                    source: "agy_cli".into(),
+                    groups: Vec::new(),
+                    error: Some(format!("Failed to run `agy usage --json`: {e}")),
+                };
+            }
+        };
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -261,87 +290,105 @@ pub(crate) fn parse_agy_usage_json(
     Ok(groups)
 }
 
-async fn fetch_openai_wham_usage_card(auth_method: &str, now: DateTime<Utc>) -> ProviderQuotaCard {
-    let client = crate::HTTP_CLIENT.clone();
-    let (resp, record) = match send_with_oauth_retry(&client, "openai", |rec| {
-        let mut req = client
-            .get(OPENAI_WHAM_USAGE_URL)
-            .bearer_auth(&rec.access_token)
-            .header("originator", "mint_agent");
-        if let Some(acct) = rec.account_id.as_deref().filter(|s| !s.trim().is_empty()) {
-            req = req.header("chatgpt-account-id", acct);
-        }
-        req
-    })
-    .await
-    {
-        Ok(res) => res,
-        Err(e) => {
-            return ProviderQuotaCard {
+async fn fetch_codex_cli_usage_card(
+    auth_method: &str,
+    show_unauthenticated_hint: bool,
+    now: DateTime<Utc>,
+) -> Option<ProviderQuotaCard> {
+    match call_codex_rpc("account/rateLimits/read", serde_json::json!({})).await {
+        Ok(payload) => {
+            let groups = parse_codex_rate_limits_json(&payload, now);
+            if groups.is_empty() {
+                if show_unauthenticated_hint {
+                    return Some(ProviderQuotaCard {
+                        provider: "openai".into(),
+                        label: "Codex CLI".into(),
+                        auth_method: auth_method.to_string(),
+                        source: "codex_app_server".into(),
+                        groups: Vec::new(),
+                        error: Some(
+                            "No Codex CLI quota windows available (run `codex login` with a ChatGPT subscription to view limits)."
+                                .into(),
+                        ),
+                    });
+                }
+                return None;
+            }
+            Some(ProviderQuotaCard {
                 provider: "openai".into(),
-                label: "ChatGPT / Codex".into(),
+                label: "Codex CLI".into(),
                 auth_method: auth_method.to_string(),
-                source: "openai_oauth".into(),
-                groups: Vec::new(),
-                error: Some(e.to_string()),
-            };
+                source: "codex_app_server".into(),
+                groups,
+                error: None,
+            })
         }
-    };
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        return ProviderQuotaCard {
-            provider: "openai".into(),
-            label: "ChatGPT / Codex".into(),
-            auth_method: auth_method.to_string(),
-            source: record.source,
-            groups: Vec::new(),
-            error: Some(format!("ChatGPT usage endpoint returned HTTP {status}")),
-        };
-    }
-
-    let payload: Value = match resp.json().await {
-        Ok(v) => v,
+        Err(CodexRpcError::NotInstalled) => None,
+        Err(CodexRpcError::Unauthenticated(_)) => {
+            if show_unauthenticated_hint {
+                Some(ProviderQuotaCard {
+                    provider: "openai".into(),
+                    label: "Codex CLI".into(),
+                    auth_method: auth_method.to_string(),
+                    source: "codex_app_server".into(),
+                    groups: Vec::new(),
+                    error: Some("Sign in via `codex login` to view Codex CLI quota.".into()),
+                })
+            } else {
+                None
+            }
+        }
         Err(e) => {
-            return ProviderQuotaCard {
-                provider: "openai".into(),
-                label: "ChatGPT / Codex".into(),
-                auth_method: auth_method.to_string(),
-                source: record.source,
-                groups: Vec::new(),
-                error: Some(format!("Invalid JSON from ChatGPT usage endpoint: {e}")),
-            };
+            if show_unauthenticated_hint {
+                Some(ProviderQuotaCard {
+                    provider: "openai".into(),
+                    label: "Codex CLI".into(),
+                    auth_method: auth_method.to_string(),
+                    source: "codex_app_server".into(),
+                    groups: Vec::new(),
+                    error: Some(format!("Failed to query `codex app-server`: {e}")),
+                })
+            } else {
+                None
+            }
         }
-    };
-
-    let groups = parse_openai_wham_usage_json(&payload, now);
-    ProviderQuotaCard {
-        provider: "openai".into(),
-        label: "ChatGPT / Codex".into(),
-        auth_method: auth_method.to_string(),
-        source: record.source,
-        groups,
-        error: None,
     }
 }
 
-pub(crate) fn parse_openai_wham_usage_json(val: &Value, now: DateTime<Utc>) -> Vec<UsageGroup> {
-    let mut buckets = Vec::new();
-    let rate_limit = val.get("rate_limit").unwrap_or(val);
+pub(crate) fn parse_codex_rate_limits_json(val: &Value, now: DateTime<Utc>) -> Vec<UsageGroup> {
+    let rate_limits = val
+        .get("rateLimits")
+        .or_else(|| val.get("rate_limits"))
+        .filter(|v| v.is_object())
+        .or_else(|| {
+            val.get("rateLimitsByLimitId")
+                .or_else(|| val.get("rate_limits_by_limit_id"))
+                .and_then(Value::as_object)
+                .and_then(|map| {
+                    map.get("codex")
+                        .filter(|v| v.is_object())
+                        .or_else(|| map.values().find(|v| v.is_object()))
+                })
+        });
 
-    if let Some(secondary) = rate_limit.get("secondary_window").filter(|w| w.is_object()) {
-        buckets.push(parse_wham_window(
+    let Some(rl) = rate_limits else {
+        return Vec::new();
+    };
+
+    let mut buckets = Vec::new();
+    if let Some(secondary) = rl.get("secondary").filter(|w| w.is_object()) {
+        buckets.push(parse_codex_window(
             secondary,
-            "openai-secondary",
+            "codex-secondary",
             "Weekly Limit Remaining",
             "weekly",
             now,
         ));
     }
-    if let Some(primary) = rate_limit.get("primary_window").filter(|w| w.is_object()) {
-        buckets.push(parse_wham_window(
+    if let Some(primary) = rl.get("primary").filter(|w| w.is_object()) {
+        buckets.push(parse_codex_window(
             primary,
-            "openai-primary",
+            "codex-primary",
             "Five Hour Limit Remaining",
             "5h",
             now,
@@ -352,8 +399,9 @@ pub(crate) fn parse_openai_wham_usage_json(val: &Value, now: DateTime<Utc>) -> V
         return Vec::new();
     }
 
-    let plan_raw = val
-        .get("plan_type")
+    let plan_raw = rl
+        .get("planType")
+        .or_else(|| rl.get("plan_type"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -365,40 +413,66 @@ pub(crate) fn parse_openai_wham_usage_json(val: &Value, now: DateTime<Utc>) -> V
                 Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
                 None => p.to_string(),
             };
-            format!("ChatGPT / Codex ({titled})")
+            format!("Codex CLI ({titled})")
         }
-        None => "ChatGPT / Codex Models".to_string(),
+        None => "Codex CLI Models".to_string(),
+    };
+
+    let credits_note = rl.get("credits").filter(|c| c.is_object()).and_then(|c| {
+        if c.get("unlimited").and_then(Value::as_bool) == Some(true) {
+            Some("Unlimited credits".to_string())
+        } else if c
+            .get("hasCredits")
+            .or_else(|| c.get("has_credits"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            c.get("balance")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|bal| format!("Credits balance: {bal}"))
+        } else {
+            None
+        }
+    });
+
+    let description = match (plan_raw, credits_note) {
+        (Some(p), Some(c)) => Some(format!("Codex {p} plan · {c}")),
+        (Some(p), None) => Some(format!("Codex {p} plan")),
+        (None, Some(c)) => Some(c),
+        (None, None) => None,
     };
 
     vec![UsageGroup {
         name: group_name,
-        description: plan_raw.map(|p| format!("ChatGPT {p} plan")),
+        description,
         buckets,
     }]
 }
 
-fn infer_wham_window_label(
-    limit_window_secs: Option<i64>,
+fn infer_codex_window_label(
+    duration_mins: Option<i64>,
     fallback_window: &str,
     fallback_name: &str,
 ) -> (String, String) {
-    let Some(secs) = limit_window_secs.filter(|&s| s > 0) else {
+    let Some(mins) = duration_mins.filter(|&m| m > 0) else {
         return (fallback_window.to_string(), fallback_name.to_string());
     };
-    if secs >= 2_000_000 {
+    if mins >= 36_000 {
         ("monthly".into(), "Monthly Limit Remaining".into())
-    } else if secs >= 432_000 {
+    } else if mins >= 7_200 {
         ("weekly".into(), "Weekly Limit Remaining".into())
-    } else if secs >= 72_000 {
+    } else if mins >= 1_200 {
         ("daily".into(), "Daily Limit Remaining".into())
-    } else if secs >= 14_400 {
+    } else if mins >= 240 {
         ("5h".into(), "Five Hour Limit Remaining".into())
     } else {
         (fallback_window.to_string(), fallback_name.to_string())
     }
 }
 
-fn parse_wham_window(
+fn parse_codex_window(
     win: &Value,
     id: &str,
     default_name: &str,
@@ -406,31 +480,34 @@ fn parse_wham_window(
     now: DateTime<Utc>,
 ) -> UsageBucket {
     let used_pct = win
-        .get("used_percent")
+        .get("usedPercent")
+        .or_else(|| win.get("used_percent"))
         .and_then(Value::as_f64)
         .unwrap_or(0.0)
         .clamp(0.0, 100.0);
     let remaining_fraction = (1.0 - used_pct / 100.0).clamp(0.0, 1.0);
 
-    let reset_secs = win
-        .get("reset_after_seconds")
-        .and_then(Value::as_i64)
-        .or_else(|| {
-            win.get("reset_at")
-                .and_then(Value::as_i64)
-                .map(|ts| ts - now.timestamp())
-        });
+    let duration_mins = win
+        .get("windowDurationMins")
+        .or_else(|| win.get("window_duration_mins"))
+        .and_then(Value::as_i64);
+    let (window, name) = infer_codex_window_label(duration_mins, default_window, default_name);
 
-    let limit_secs = win
-        .get("limit_window_seconds")
-        .and_then(Value::as_i64)
-        .or(reset_secs);
-    let (window, name) = infer_wham_window_label(limit_secs, default_window, default_name);
+    let resets_at = win
+        .get("resetsAt")
+        .or_else(|| win.get("resets_at"))
+        .and_then(Value::as_i64);
 
-    let (reset_time, reset_in_label) = match reset_secs {
-        Some(secs) if secs > 0 => {
-            let target = now + chrono::Duration::seconds(secs);
-            (Some(target.to_rfc3339()), Some(format_countdown_secs(secs)))
+    let (reset_time, reset_in_label) = match resets_at {
+        Some(ts) if ts > 86_400 => {
+            let delta = ts - now.timestamp();
+            let iso = DateTime::from_timestamp(ts, 0).map(|dt| dt.to_rfc3339());
+            let label = if delta <= 0 {
+                Some("Resets soon".to_string())
+            } else {
+                Some(format_countdown_secs(delta))
+            };
+            (iso, label)
         }
         _ => (None, None),
     };
@@ -488,7 +565,7 @@ pub(crate) fn format_countdown_secs(secs: i64) -> String {
 /// Renders a clean Markdown + ASCII progress bar report for `/usage` and `mint usage`.
 pub fn format_usage_markdown(report: &ProviderUsageReport) -> String {
     if report.providers.is_empty() {
-        return "No OAuth or CLI subscription providers detected yet.\n\nSign in via `/auth login openai` or install `agy` CLI to view subscription quota usage.".to_string();
+        return "No CLI subscription quota providers detected yet.\n\nInstall `agy` (Antigravity) or `codex` CLI to view live quota limits, or run `/usage stats [7d|30d|all]` for token & cost analytics.".to_string();
     }
 
     let mut lines = vec!["### Subscription Quota Usage".to_string(), String::new()];
@@ -653,44 +730,83 @@ mod tests {
     }
 
     #[test]
-    fn parses_openai_wham_usage_json() {
-        let payload = serde_json::json!({
-            "plan_type": "plus",
-            "rate_limit": {
-                "primary_window": { "used_percent": 15.0, "limit_window_seconds": 18000, "reset_after_seconds": 14460 },
-                "secondary_window": { "used_percent": 39.0, "limit_window_seconds": 604800, "reset_after_seconds": 338400 }
-            }
-        });
+    fn parses_codex_app_server_rate_limits_json() {
         let now = DateTime::parse_from_rfc3339("2026-12-04T08:30:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let groups = parse_openai_wham_usage_json(&payload, now);
+        let primary_reset = now.timestamp() + 14_460;
+        let secondary_reset = now.timestamp() + 338_400;
+
+        let payload = serde_json::json!({
+            "ordinaryUsageAllowed": true,
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {
+                    "usedPercent": 31,
+                    "windowDurationMins": 300,
+                    "resetsAt": primary_reset
+                },
+                "secondary": {
+                    "usedPercent": 12,
+                    "windowDurationMins": 10080,
+                    "resetsAt": secondary_reset
+                },
+                "credits": {
+                    "hasCredits": true,
+                    "unlimited": false,
+                    "balance": "$15.00"
+                },
+                "planType": "plus"
+            }
+        });
+
+        let groups = parse_codex_rate_limits_json(&payload, now);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].name, "ChatGPT / Codex (Plus)");
+        assert_eq!(groups[0].name, "Codex CLI (Plus)");
+        assert_eq!(
+            groups[0].description.as_deref(),
+            Some("Codex plus plan · Credits balance: $15.00")
+        );
         assert_eq!(groups[0].buckets.len(), 2);
         assert_eq!(groups[0].buckets[0].name, "Weekly Limit Remaining");
-        assert!((groups[0].buckets[0].remaining_fraction - 0.61).abs() < 1e-6);
+        assert!((groups[0].buckets[0].remaining_fraction - 0.88).abs() < 1e-6);
         assert_eq!(
             groups[0].buckets[0].reset_in_label.as_deref(),
             Some("Resets in 3d 22h")
         );
         assert_eq!(groups[0].buckets[1].name, "Five Hour Limit Remaining");
-        assert!((groups[0].buckets[1].remaining_fraction - 0.85).abs() < 1e-6);
+        assert!((groups[0].buckets[1].remaining_fraction - 0.69).abs() < 1e-6);
         assert_eq!(
             groups[0].buckets[1].reset_in_label.as_deref(),
             Some("Resets in 4h 1m")
         );
 
-        let free_payload = serde_json::json!({
-            "plan_type": "free",
-            "rate_limit": {
-                "primary_window": { "used_percent": 0.0, "limit_window_seconds": 2592000, "reset_after_seconds": 2592000 }
+        // Fallback via `rateLimitsByLimitId` when top-level `rateLimits` is absent
+        let map_payload = serde_json::json!({
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "primary": {
+                        "usedPercent": 0,
+                        "windowDurationMins": 43200,
+                        "resetsAt": now.timestamp() + 3600
+                    },
+                    "planType": "free"
+                }
             }
         });
-        let free_groups = parse_openai_wham_usage_json(&free_payload, now);
-        assert_eq!(free_groups[0].name, "ChatGPT / Codex (Free)");
-        assert_eq!(free_groups[0].buckets[0].window, "monthly");
-        assert_eq!(free_groups[0].buckets[0].name, "Monthly Limit Remaining");
+        let map_groups = parse_codex_rate_limits_json(&map_payload, now);
+        assert_eq!(map_groups[0].name, "Codex CLI (Free)");
+        assert_eq!(map_groups[0].buckets[0].window, "monthly");
+        assert_eq!(map_groups[0].buckets[0].name, "Monthly Limit Remaining");
+    }
+
+    #[test]
+    fn handles_empty_or_null_codex_rate_limits_gracefully() {
+        let now = Utc::now();
+        let empty = serde_json::json!({ "rateLimits": null });
+        assert!(parse_codex_rate_limits_json(&empty, now).is_empty());
+        let no_windows = serde_json::json!({ "rateLimits": { "planType": "plus" } });
+        assert!(parse_codex_rate_limits_json(&no_windows, now).is_empty());
     }
 
     #[test]
@@ -699,5 +815,24 @@ mod tests {
         assert_eq!(format_countdown_secs(1800), "Resets in 30m");
         assert_eq!(format_countdown_secs(14460), "Resets in 4h 1m");
         assert_eq!(format_countdown_secs(338400), "Resets in 3d 22h");
+    }
+
+    #[test]
+    fn usage_cache_invalidates_when_auth_method_changes() {
+        let mut api_cfg = MintConfig::default();
+        api_cfg.openai_auth_method = "api_key".into();
+        let mut cli_cfg = MintConfig::default();
+        cli_cfg.openai_auth_method = "cli".into();
+
+        let api_key = usage_cache_key(&api_cfg);
+        let cli_key = usage_cache_key(&cli_cfg);
+        let sample = ProviderUsageReport {
+            providers: Vec::new(),
+            fetched_at: 123,
+        };
+        let cache = Mutex::new(Some((Instant::now(), api_key.clone(), sample.clone())));
+
+        assert_eq!(read_cached_usage(&cache, &api_key), Some(sample));
+        assert_eq!(read_cached_usage(&cache, &cli_key), None);
     }
 }

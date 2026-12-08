@@ -1,16 +1,28 @@
 # Release Notes - Mint Agent v1.18.3
 
-Dynamic account-aware model discovery across OpenAI Codex OAuth/CLI, Anthropic Claude Code CLI, and Google Gemini OAuth — synced across CLI TUI, Desktop UI, and Web UI.
+ToS-compliant provider authentication, official CLI bridge live discovery & quota (`codex app-server`, `claude`, `agy`), and dynamic Google Gemini OAuth model discovery — synced across Full-Screen TUI / CLI, Desktop UI, and Web UI.
 
 ---
 
-## Dynamic Provider Model Discovery (CLI, Desktop & Web)
-- **Live OpenAI ChatGPT / Codex Model Discovery (`models.rs`, `openai.rs`, `config.rs`, `models.ts`)**:
-  - Added `fetch_openai_codex_models_cached()` querying `chatgpt.com/backend-api/codex/models?client_version=99.0.0` (10-minute per-account cache + static fallback) and filtering `visibility == "list"` ordered by `priority`, so Free, Plus, and Pro accounts only see models they can actually invoke (e.g. `gpt-6-luna`, `gpt-5.6-luna`).
-  - Added `gpt-6` family support (`272K` context window, native reasoning effort, and updated default Codex OAuth fallback to `gpt-6-luna`).
+## ToS-Compliant Provider Auth & Removal of External Credential Harvesting
+- **Removed OpenAI ChatGPT Subscription OAuth & External CLI Token Harvesting (`provider_auth.rs`, `openai.rs`, `provider_usage.rs`, `profile_oauth.rs`, `settings.rs`, `ProviderAuthSelector.tsx`, `auth_popup.rs`, `wizard.rs`)**:
+  - Removed hardcoded first-party Codex CLI OAuth client ID, `~/.codex/auth.json` reading/import (`/auth import`, `mint auth import`, Desktop/Web `importProviderCliAuth`), and all direct calls to undocumented consumer web endpoints (`chatgpt.com/backend-api/codex/responses`, `chatgpt.com/backend-api/codex/models`, and `chatgpt.com/backend-api/wham/usage`).
+  - Mint now strictly never reads or imports `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, or `~/.claude/` credentials across any platform.
+  - Legacy configs containing `openaiAuthMethod: "oauth"` automatically coerce to `api_key` on load without breaking existing setups; OpenAI now supports **API Key** (`api.openai.com/v1`) and **Codex CLI Bridge** (`codex`).
+  - Retained **Google Account OAuth** strictly via bring-your-own Google Cloud OAuth Client ID (`GEMINI_OAUTH_CLIENT_ID`), with optional `GEMINI_OAUTH_SCOPES` override and remote revocation via `oauth2.googleapis.com/revoke`.
+  - Added clear personal-local-use ToS notices to CLI Bridge modes across Settings and documentation.
+
+## Dynamic Provider Model Discovery & Live CLI Quota (CLI, Desktop & Web)
+- **Official OpenAI Codex CLI Live Models & Quota via `codex app-server` (`codex_app_server.rs`, `models.rs`, `provider_usage.rs`, `config.rs`)**:
+  - Added a dedicated `codex app-server` JSON-RPC 2.0 stdio client (`codex -s read-only -a never app-server`) with RAII process cleanup and a 6-second timeout — zero `~/.codex/auth.json` access and zero direct private web calls.
+  - Wired `model/list` (`fetch_codex_cli_models_cached()`, 10-minute cache + `OPENAI_CODEX_CLI_MODELS` fallback) so Free, Plus, and Pro accounts see the exact models available to their local `codex` session (e.g. `gpt-6-luna`, `gpt-5.6-luna`).
+  - Wired `account/rateLimits/read` in `provider_usage.rs` (60-second cache, fetched in parallel alongside `agy usage --json`) to display live 5-hour / daily / weekly remaining quota and reset countdowns in `/usage`, `mint usage`, Model Selector, and Usage Dashboard.
+  - Added `gpt-6` family support (`272K` context window and native reasoning effort).
 - **Live Claude Code CLI Model Discovery (`models.rs`, `config.rs`, `models.ts`)**:
-  - Added `fetch_claude_cli_models_cached()` using the official `claude -p --input-format stream-json --output-format stream-json --verbose` `initialize` control request (zero tokens consumed, no `~/.claude/` credential access, 10-minute cache + fallback) to discover the latest models installed in Claude Code CLI (e.g. `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-4-5-20251001`).
+  - Added `fetch_claude_cli_models_cached()` using the official `claude -p --input-format stream-json --output-format stream-json --verbose` `initialize` control request (zero tokens consumed, no `~/.claude/` credential access, 6-second timeout, 10-minute cache + fallback) to discover the latest models installed in Claude Code CLI (e.g. `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-4-5-20251001`).
   - Added native thinking support for `fable-5` models across Rust core and Desktop/Web UI.
+- **Unified 6-Second Timeout Guard for All CLI Metadata & Quota Probes (`cli_probe.rs`, `codex_app_server.rs`, `models.rs`, `provider_usage.rs`)**:
+  - Added a shared bounded-timeout subprocess runner (`cli_probe::run_child_with_timeout()` and `run_cli_output_with_timeout()` with RAII kill/reap and 6-second hard timeout) used across `codex app-server`, `agy models`, and `agy usage --json` so all CLI probes (`agy`, `codex`, `claude`) share identical hang protection.
 - **Live Google Gemini OAuth Model Discovery (`model_fetcher.rs`, `models.rs`)**:
   - Added `fetch_gemini_models_oauth()` to query `generativelanguage.googleapis.com/v1beta/models?pageSize=100` with the active Google OAuth `Bearer` token (including automatic 401 refresh and per-account caching), bringing full live model discovery parity to all three Gemini auth modes (API Key, Google Account OAuth, and `agy` / Gemini CLI).
 - **Prevent Browser Password-Manager Autofill in Settings (`SettingsWindow.tsx`, `ApiKeyInput.tsx`, `ProviderAuthSelector.tsx`)**:

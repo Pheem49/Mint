@@ -1499,8 +1499,8 @@ impl OnboardWizard {
 
     pub fn cycle_auth_method(&mut self, provider: &str, delta: isize) {
         let options: &[&str] = match provider {
-            "gemini" | "openai" => &["api_key", "oauth", "cli"],
-            "anthropic" => &["api_key", "cli"],
+            "gemini" => &["api_key", "oauth", "cli"],
+            "openai" | "anthropic" => &["api_key", "cli"],
             _ => return,
         };
         let current = self.auth_method_for(provider);
@@ -1552,26 +1552,6 @@ impl OnboardWizard {
         });
     }
 
-    fn trigger_provider_cli_import(&mut self, provider: &str) {
-        match mint_core::provider_auth::import_cli_credentials(provider) {
-            Ok(rec) => {
-                let who = rec
-                    .email
-                    .as_deref()
-                    .or(rec.account_id.as_deref())
-                    .unwrap_or("imported session");
-                if provider == "openai" {
-                    self.openai_auth_method = "oauth".to_string();
-                    self.config.openai_auth_method = "oauth".to_string();
-                }
-                self.oauth_feedback = Some((true, format!("Imported {who} ({})", rec.source)));
-            }
-            Err(e) => {
-                self.oauth_feedback = Some((false, e.to_string()));
-            }
-        }
-    }
-
     fn render_auth_method_bar(&self, provider: &str) -> Line<'static> {
         let current = self.auth_method_for(provider);
         let items: &[(&str, &str)] = match provider {
@@ -1580,11 +1560,7 @@ impl OnboardWizard {
                 ("oauth", "Google OAuth"),
                 ("cli", "CLI Bridge"),
             ],
-            "openai" => &[
-                ("api_key", "API Key"),
-                ("oauth", "ChatGPT OAuth"),
-                ("cli", "Codex CLI"),
-            ],
+            "openai" => &[("api_key", "API Key"), ("cli", "Codex CLI")],
             "anthropic" => &[("api_key", "API Key"), ("cli", "Claude Code CLI")],
             _ => return Line::from(""),
         };
@@ -1626,7 +1602,6 @@ impl OnboardWizard {
         let border_color = if is_focused { TEXT } else { SUBTLE };
         let title_label = match (provider, method) {
             ("gemini", "oauth") => " Google Account (OAuth) ",
-            ("openai", "oauth") => " ChatGPT Subscription (OAuth) ",
             ("gemini", "cli") => " agy / Gemini CLI Bridge ",
             ("openai", "cli") => " Codex CLI Bridge ",
             ("anthropic", "cli") => " Claude Code CLI Bridge ",
@@ -1653,21 +1628,10 @@ impl OnboardWizard {
                     Style::default().fg(MUTED),
                 ));
             } else {
-                let action = if provider == "openai" {
-                    "Sign in with ChatGPT"
-                } else {
-                    "Sign in with Google"
-                };
                 line_spans.push(Span::styled(
-                    format!("Not connected — [Ctrl+O] {action}"),
+                    "Not connected — [Ctrl+O] Sign in with Google",
                     Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
                 ));
-                if status.cli_credentials_detected {
-                    line_spans.push(Span::styled(
-                        " · [Ctrl+I] Import CLI Session",
-                        Style::default().fg(TEXT),
-                    ));
-                }
             }
         } else if status.cli.installed {
             let ver = status
@@ -1799,16 +1763,9 @@ impl OnboardWizard {
                 self.oauth_in_progress = None;
                 match res {
                     Ok(msg) => {
-                        match provider.as_str() {
-                            "gemini" => {
-                                self.gemini_auth_method = "oauth".to_string();
-                                self.config.gemini_auth_method = "oauth".to_string();
-                            }
-                            "openai" => {
-                                self.openai_auth_method = "oauth".to_string();
-                                self.config.openai_auth_method = "oauth".to_string();
-                            }
-                            _ => {}
+                        if provider == "gemini" {
+                            self.gemini_auth_method = "oauth".to_string();
+                            self.config.gemini_auth_method = "oauth".to_string();
                         }
                         self.oauth_feedback = Some((true, msg));
                     }
@@ -1960,10 +1917,6 @@ impl OnboardWizard {
         }
         if is_ctrl && key.code == KeyCode::Char('o') && self.gemini_auth_method == "oauth" {
             self.trigger_provider_oauth("gemini");
-            return None;
-        }
-        if is_ctrl && key.code == KeyCode::Char('i') && self.gemini_auth_method == "oauth" {
-            self.trigger_provider_cli_import("gemini");
             return None;
         }
 
@@ -2172,16 +2125,6 @@ impl OnboardWizard {
                 self.cycle_auth_method(svc_key, 1);
                 return None;
             }
-            if svc_key == "openai" && self.openai_auth_method == "oauth" {
-                if is_ctrl && key.code == KeyCode::Char('o') {
-                    self.trigger_provider_oauth("openai");
-                    return None;
-                }
-                if is_ctrl && key.code == KeyCode::Char('i') {
-                    self.trigger_provider_cli_import("openai");
-                    return None;
-                }
-            }
         }
 
         // Ctrl+H toggles show_secret if field is secret
@@ -2277,16 +2220,6 @@ impl OnboardWizard {
                         }
                     }
                     KeyCode::Enter => {
-                        if svc_key == "openai" && self.openai_auth_method == "oauth" {
-                            let st = mint_core::provider_auth::provider_auth_status(
-                                &self.config,
-                                "openai",
-                            );
-                            if !st.oauth_connected {
-                                self.trigger_provider_oauth("openai");
-                                return None;
-                            }
-                        }
                         if num_fields > 1 {
                             self.service_groups[group_idx].focused_field = 1;
                             self.trigger_active_service_fetch();
@@ -2619,7 +2552,7 @@ impl OnboardWizard {
         let tip_text = if is_key_focused {
             match self.gemini_auth_method.as_str() {
                 "oauth" => {
-                    "Press [Ctrl+O] to sign in with Google, [Ctrl+I] to import CLI session, or [Tab] for models."
+                    "Press [Ctrl+O] to sign in with Google (BYO GEMINI_OAUTH_CLIENT_ID), or [Tab] for models."
                 }
                 "cli" => {
                     "Uses local `agy` or `gemini` CLI. Press [Tab]/[Enter] for models, or [Ctrl+A] to switch auth."

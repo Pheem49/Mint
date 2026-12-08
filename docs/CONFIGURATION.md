@@ -58,21 +58,20 @@ Mint supports three provider authentication methods — **API Key**, **OAuth**, 
 | **Google Gemini** | Google Account (OAuth) | `generativelanguage.googleapis.com` (`Bearer` + 401 auto-refresh) | BYO `GEMINI_OAUTH_CLIENT_ID` PKCE, manual fallback, refresh, remote revoke | Live via `/v1beta/models` (`Bearer` + 401 auto-refresh) |
 | **Google Gemini** | `agy` / Gemini CLI | `agy` or `gemini` CLI (`--output-format stream-json`, live tools, inline diffs, thoughts, images) | Binary detection + live quota via `agy usage --json` | Live via `agy models` (`gemini` CLI uses presets) |
 | **OpenAI** | API Key | `api.openai.com/v1` | Test Connection | Live via `api.openai.com/v1/models` |
-| **OpenAI** | ChatGPT Subscription (OAuth) | `chatgpt.com/backend-api/codex/responses` (`Bearer` + 401 auto-refresh) | PKCE, manual fallback, `~/.codex/auth.json` import, refresh, logout + live quota (`wham/usage`) | Live via `chatgpt.com/backend-api/codex/models` (filtered by account plan) |
-| **OpenAI** | Codex CLI | `codex exec --json` (live tools, diffs, reasoning) | Binary detection + live quota (`wham/usage` when signed in) | Live via `codex/models` (when signed in) + fallback presets |
+| **OpenAI** | Codex CLI | `codex exec --json` (live tools, diffs, reasoning) | Binary detection + live quota via official `codex app-server` (`account/rateLimits/read`) — never reads `~/.codex/auth.json` | Live via official `codex app-server` (`model/list`) + fallback presets |
 | **Anthropic Claude** | API Key | `api.anthropic.com/v1/messages` | Test Connection | Live via `api.anthropic.com/v1/models` |
 | **Anthropic Claude** | Claude Code CLI | `claude -p --output-format stream-json` (live tools, diffs, thinking) | Binary detection (never reads `~/.claude/` credentials) | Live via official `stream-json` `initialize` (0 tokens) + fallback presets |
 
 ### Token storage & revocation
 
-- OAuth tokens minted or imported by Mint are stored locally in `provider-auth.json` inside the Mint config directory (e.g. `~/.config/mint/provider-auth.json`), created with `0600` permissions on Unix.
-- Use `/auth logout <provider>` or `mint auth logout <provider>` (or **Disconnect** in Settings) to remove stored sessions. For Google OAuth, Mint also calls Google's revocation endpoint (`oauth2.googleapis.com/revoke`) on a best-effort basis.
-- To use **Google Account (OAuth)** for Gemini, create a **Desktop app** OAuth 2.0 Client ID in your own Google Cloud project with the **Generative Language API** enabled, then configure `GEMINI_OAUTH_CLIENT_ID` (and `GEMINI_OAUTH_CLIENT_SECRET` if required) via environment variables or **Settings → General**.
+- OAuth tokens minted by Mint (Google Account OAuth using your own `GEMINI_OAUTH_CLIENT_ID`) are stored locally in `provider-auth.json` inside the Mint config directory (e.g. `~/.config/mint/provider-auth.json`), created with `0600` permissions on Unix.
+- Use `/auth logout gemini` or `mint auth logout gemini` (or **Disconnect** in Settings) to remove stored sessions and call Google's revocation endpoint (`oauth2.googleapis.com/revoke`) on a best-effort basis.
+- To use **Google Account (OAuth)** for Gemini, create a **Desktop app** OAuth 2.0 Client ID in your own Google Cloud project with the **Generative Language API** enabled, then configure `GEMINI_OAUTH_CLIENT_ID` (and `GEMINI_OAUTH_CLIENT_SECRET` if required) via environment variables or **Settings → General**. You may optionally override the default OAuth scopes via `GEMINI_OAUTH_SCOPES`.
 
 ### Terms of Service & acceptable use
 
-- **No Gemini or Claude CLI credential harvesting:** To comply with Google and Anthropic Terms of Service, Mint does **not** read, import, or fall back to `~/.gemini/oauth_creds.json` or `~/.claude/` credentials.
-- **Official CLI Bridges:** `agy`, `gemini`, `codex`, and `claude` CLI modes execute your locally installed, unmodified official binaries using their documented headless JSON flags. They are intended for personal local use under your own authenticated session.
+- **No CLI credential harvesting or undocumented web endpoints:** To comply with OpenAI, Google, and Anthropic Terms of Service, Mint does **not** read, import, or fall back to `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, or `~/.claude/` credentials, and does not embed third-party CLI OAuth client IDs or call undocumented consumer web endpoints (`chatgpt.com/backend-api/*`).
+- **Official CLI Bridges & Live Quota:** `agy`, `gemini`, `codex`, and `claude` CLI modes execute your locally installed, unmodified official binaries using their documented headless JSON / JSON-RPC flags (with a unified 6-second timeout guard on metadata and quota probes). Live subscription quota bars in `/usage` are displayed only for CLIs that provide an official non-interactive quota interface (`agy usage --json` and `codex app-server` `account/rateLimits/read`), while historical token and estimated cost analytics (`/usage stats`) cover all providers. CLI Bridges are intended strictly for personal local use under your own authenticated session.
 - **Personal vs. multi-user / commercial deployments:** Do not pool, share, proxy, or resell consumer subscription plans (ChatGPT Plus/Pro, Claude Pro/Max, or Antigravity/Gemini consumer tiers) across multiple end users. For hosted, multi-user, or commercial workflows, use standard pay-as-you-go **API keys** (or require each user to authenticate with their own credentials).
 
 ## Webhook Integrations

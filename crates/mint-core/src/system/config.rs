@@ -1677,7 +1677,7 @@ mod tests {
         };
         assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
 
-        config.openai_auth_method = "oauth".into();
+        config.openai_auth_method = "api_key".into();
         assert_eq!(config.tool_calling_mode(), ToolCallingMode::Native);
 
         config.ai_provider = "gemini".into();

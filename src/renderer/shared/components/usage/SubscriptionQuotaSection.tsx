@@ -103,7 +103,7 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
   if (!report || report.providers.length === 0) {
     return (
       <div style={{ fontSize: '12px', opacity: 0.65, padding: '8px 2px', lineHeight: 1.5 }}>
-        No OAuth or CLI subscription providers detected yet. Sign in via Settings or install <code>agy</code> CLI to view quota limits.
+        No CLI subscription quota providers detected yet. Install <code>agy</code> (Antigravity) or <code>codex</code> CLI to view live quota limits.
       </div>
     )
   }

@@ -5,6 +5,8 @@
 pub mod auth;
 pub mod bg_shell;
 pub mod calculation;
+pub(crate) mod cli_probe;
+pub(crate) mod codex_app_server;
 pub mod config;
 pub mod discovery;
 pub mod docker_sandbox;

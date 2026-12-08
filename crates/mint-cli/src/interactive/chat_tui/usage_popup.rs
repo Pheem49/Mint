@@ -238,11 +238,11 @@ impl UsagePopupState {
         if report.providers.is_empty() {
             return vec![
                 Line::styled(
-                    "   No connected OAuth or CLI subscription providers detected.",
+                    "   No CLI subscription quota providers detected.",
                     Style::default().fg(MUTED),
                 ),
                 Line::styled(
-                    "   Run `/auth login openai` or `/auth login gemini` to connect.",
+                    "   Install `agy` or `codex` CLI for live quota, or press Tab for token & cost analytics.",
                     Style::default().fg(MUTED),
                 ),
             ];

@@ -105,13 +105,14 @@ See [features and integrations](docs/FEATURES.md) for details.
 Mint includes **OAuth & CLI-bridge authentication** modes alongside standard API keys, plus a live **View Usage** quota panel (`/usage`, `mint usage`, and Model Selector):
 
 > **Supported Providers & Auth Modes:**
-> - **OpenAI** — API Key, ChatGPT Subscription (Codex OAuth PKCE / `~/.codex/auth.json`), or local `codex` CLI bridge
-> - **Google Gemini** — API Key, Google Account OAuth (BYO Google Cloud `GEMINI_OAUTH_CLIENT_ID`), or local `agy` (Antigravity CLI) / `gemini` CLI bridge
-> - **Anthropic Claude** — API Key or local `claude` (Claude Code CLI) bridge
+> - **OpenAI** — API Key or local `codex` CLI bridge (with live models & quota via official `codex app-server`)
+> - **Google Gemini** — API Key, Google Account OAuth (BYO Google Cloud `GEMINI_OAUTH_CLIENT_ID`), or local `agy` (Antigravity CLI, with live models & quota via `agy usage --json`) / `gemini` CLI bridge
+> - **Anthropic Claude** — API Key or local `claude` (Claude Code CLI, with live models via official `stream-json` `initialize`) bridge
 >
 > **Terms of Service & Safety Notes:**
-> - **CLI Bridges** invoke official, unmodified local CLI binaries (`agy`, `gemini`, `codex`, `claude`) using their documented headless JSON modes — intended for personal local use with your own authenticated session (do not pool, proxy, or resell consumer subscriptions across multiple users).
-> - **No Gemini/Claude CLI Token Harvesting:** To comply with Google and Anthropic Terms of Service, Mint does **not** read or import `~/.gemini/oauth_creds.json` or `~/.claude/` credentials. For direct API integrations or multi-user/commercial deployments, use standard provider API keys (or your own Google Cloud OAuth Client ID for Gemini).
+> - **CLI Bridges** invoke official, unmodified local CLI binaries (`agy`, `gemini`, `codex`, `claude`) using their documented headless JSON / JSON-RPC modes (with unified 6-second probe timeouts) — intended strictly for personal local use with your own authenticated session (do not pool, proxy, or resell consumer subscriptions across multiple users).
+> - **Live Quota vs. Analytics:** Live rolling subscription quota bars in `/usage` are shown only for CLIs that expose an official non-interactive quota command (`agy usage --json` and `codex app-server` `account/rateLimits/read`). Historical token & estimated cost analytics (`/usage stats` / Full Dashboard) track all providers.
+> - **No External CLI Credential Harvesting or Private Web Endpoints:** To comply with OpenAI, Google, and Anthropic Terms of Service, Mint does **not** read or import `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, or `~/.claude/` credentials, and does not call undocumented consumer web endpoints (`chatgpt.com/backend-api/*`). For direct API integrations or multi-user/commercial deployments, use standard provider API keys (or your own Google Cloud OAuth Client ID for Gemini).
 >
 > Configure authentication via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal.
 

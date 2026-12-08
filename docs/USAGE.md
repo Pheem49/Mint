@@ -331,6 +331,8 @@ The saved server field is `timeoutSecs` (1–3600). Tool discovery/initializatio
 In the Full-Screen TUI, use `/mcp` → Edit → Tool timeout. All chat surfaces also accept `/mcp edit blender timeout 600` (`timeoutSecs` and `timeout-secs` are aliases). Invalid values or canceling the edit preserve the previous setting.
 
 Canceling a chat also cancels its active MCP subagent calls. Mint sends `notifications/cancelled` with the original request ID and stops waiting without closing the shared server connection. Cancellation is best effort: a server or physical device may continue working, so canceled/timed-out calls show that remote completion is unconfirmed and are not automatically retried by the transport. Active jobs are limited to the open chat runtime and are not resumed after restarting Mint. Completed attachments and status remain in history. `isError: true` is recorded as a failed tool call, including any diagnostic attachments.
+| `/auth [subcmd]` | Manage provider authentication modes (API Key, BYO Google OAuth, or official CLI Bridges) |
+| `/usage [refresh\|stats]` | View live CLI subscription quota (`agy`, `codex`) and historical token & cost analytics |
 
 Mint validates every MCP command against the server's discovered `inputSchema` before sending it, including raw CLI/API calls. Agent chat automatically reads the full tool definition before its first command proposal is executed; definitions stay available after context compaction and are refreshed when the catalog changes. Servers must support `tools/list` with usable schemas. Unknown tools and invalid arguments are rejected without sending a command.
 

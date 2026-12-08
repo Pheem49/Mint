@@ -31,10 +31,8 @@ pub const OPENAI_MODEL_PRESETS: &[&str] = &[
     "gpt-5.5-pro",
 ];
 
-/// Fallback models supported by OpenAI's ChatGPT Subscription / Codex OAuth backend
-/// (`chatgpt.com/backend-api/codex/responses`) and `codex` CLI when live discovery
-/// via `chatgpt.com/backend-api/codex/models` is unavailable.
-pub const OPENAI_CODEX_OAUTH_MODELS: &[&str] = &[
+/// Preset models supported by OpenAI's official `codex` CLI bridge.
+pub const OPENAI_CODEX_CLI_MODELS: &[&str] = &[
     "gpt-6-luna",
     "gpt-5.6-luna",
     "gpt-5.3-codex",
@@ -238,12 +236,12 @@ pub async fn model_options_for_provider_with_auth_async(
             }
             return GEMINI_MODEL_PRESETS.iter().map(|s| s.to_string()).collect();
         }
-        ("openai", ProviderAuthMethod::OAuth | ProviderAuthMethod::Cli) => {
-            let live_codex = fetch_openai_codex_models_cached().await;
+        ("openai", ProviderAuthMethod::Cli) => {
+            let live_codex = fetch_codex_cli_models_cached().await;
             if !live_codex.is_empty() {
                 return live_codex;
             }
-            return OPENAI_CODEX_OAUTH_MODELS
+            return OPENAI_CODEX_CLI_MODELS
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
@@ -267,6 +265,103 @@ pub async fn model_options_for_provider_with_auth_async(
         // Network/auth error → fall back to static presets.
         model_options_for_provider(config, provider)
     }
+}
+
+const CODEX_CLI_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+static CODEX_CLI_MODELS_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// Fetches the live list of models supported by the locally installed official
+/// `codex` CLI via its documented `codex app-server` JSON-RPC `model/list`
+/// method (zero tokens consumed, no credential harvesting), cached for 10 minutes.
+pub async fn fetch_codex_cli_models_cached() -> Vec<String> {
+    if let Ok(guard) = CODEX_CLI_MODELS_CACHE.lock()
+        && let Some((ts, ref cached)) = *guard
+        && ts.elapsed() < CODEX_CLI_MODELS_CACHE_TTL
+        && !cached.is_empty()
+    {
+        return cached.clone();
+    }
+
+    let Ok(payload) = crate::system::codex_app_server::call_codex_rpc(
+        "model/list",
+        serde_json::json!({ "includeHidden": false }),
+    )
+    .await
+    else {
+        return Vec::new();
+    };
+
+    let models = parse_codex_app_server_models_json(&payload);
+    if !models.is_empty()
+        && let Ok(mut guard) = CODEX_CLI_MODELS_CACHE.lock()
+    {
+        *guard = Some((std::time::Instant::now(), models.clone()));
+    }
+    models
+}
+
+/// Parses a `codex app-server` `model/list` JSON-RPC result payload, supporting
+/// both `result.data` and `result.models` container shapes, filtering hidden /
+/// unsupported entries, sorting by ascending `priority` if present, and deduplicating.
+pub(crate) fn parse_codex_app_server_models_json(val: &serde_json::Value) -> Vec<String> {
+    let entries = val
+        .get("models")
+        .or_else(|| val.get("data"))
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| val.as_array());
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+
+    let mut listed: Vec<(i64, usize, String)> = Vec::new();
+    for (idx, item) in entries.iter().enumerate() {
+        if item.get("hidden").and_then(serde_json::Value::as_bool) == Some(true) {
+            continue;
+        }
+        if item
+            .get("visibility")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case("hide") || v.eq_ignore_ascii_case("hidden"))
+        {
+            continue;
+        }
+        if item
+            .get("supportedInApi")
+            .or_else(|| item.get("supported_in_api"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+        {
+            continue;
+        }
+        let Some(model_id) = item
+            .get("slug")
+            .or_else(|| item.get("model"))
+            .or_else(|| item.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let priority = item
+            .get("priority")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(i64::MAX);
+        listed.push((priority, idx, model_id.to_string()));
+    }
+
+    listed.sort_by_key(|(prio, idx, _)| (*prio, *idx));
+
+    let mut out = Vec::new();
+    for (_, _, model_id) in listed {
+        if !out.contains(&model_id) {
+            out.push(model_id);
+        }
+    }
+    out
 }
 
 const CLAUDE_CLI_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
@@ -388,139 +483,6 @@ pub(crate) fn parse_claude_cli_init_models_json(val: &serde_json::Value) -> Vec<
     out
 }
 
-const OPENAI_CODEX_MODELS_URL: &str =
-    "https://chatgpt.com/backend-api/codex/models?client_version=99.0.0";
-const OPENAI_CODEX_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
-
-struct OpenAiCodexModelsCacheEntry {
-    account_key: String,
-    fetched_at: std::time::Instant,
-    models: Vec<String>,
-}
-
-static OPENAI_CODEX_MODELS_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<Option<OpenAiCodexModelsCacheEntry>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
-
-/// Fetches the live list of Codex models available to the currently authenticated
-/// ChatGPT Subscription account (`chatgpt.com/backend-api/codex/models`), cached
-/// per account for 10 minutes. Returns an empty `Vec` if not signed in or offline.
-pub async fn fetch_openai_codex_models_cached() -> Vec<String> {
-    use crate::provider_auth::{
-        load_stored_token, read_codex_cli_credentials, send_with_oauth_retry,
-    };
-
-    let Some(token_preview) = load_stored_token("openai").or_else(read_codex_cli_credentials)
-    else {
-        return Vec::new();
-    };
-    let account_key = token_preview
-        .account_id
-        .clone()
-        .or(token_preview.email.clone())
-        .unwrap_or_else(|| "default".to_string());
-
-    if let Ok(guard) = OPENAI_CODEX_MODELS_CACHE.lock()
-        && let Some(ref entry) = *guard
-        && entry.account_key == account_key
-        && entry.fetched_at.elapsed() < OPENAI_CODEX_MODELS_CACHE_TTL
-        && !entry.models.is_empty()
-    {
-        return entry.models.clone();
-    }
-
-    let client = crate::HTTP_CLIENT.clone();
-    let Ok((resp, rec)) = send_with_oauth_retry(&client, "openai", |record| {
-        let mut req = client
-            .get(OPENAI_CODEX_MODELS_URL)
-            .timeout(std::time::Duration::from_secs(6))
-            .bearer_auth(&record.access_token)
-            .header("originator", "mint_agent");
-        if let Some(acct) = record
-            .account_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
-            req = req.header("chatgpt-account-id", acct);
-        }
-        req
-    })
-    .await
-    else {
-        return Vec::new();
-    };
-
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
-
-    let Ok(payload) = resp.json::<serde_json::Value>().await else {
-        return Vec::new();
-    };
-
-    let models = parse_openai_codex_models_json(&payload);
-    if !models.is_empty()
-        && let Ok(mut guard) = OPENAI_CODEX_MODELS_CACHE.lock()
-    {
-        let resolved_key = rec.account_id.or(rec.email).unwrap_or(account_key);
-        *guard = Some(OpenAiCodexModelsCacheEntry {
-            account_key: resolved_key,
-            fetched_at: std::time::Instant::now(),
-            models: models.clone(),
-        });
-    }
-    models
-}
-
-/// Parses `chatgpt.com/backend-api/codex/models` JSON, keeping entries with
-/// `visibility == "list"` ordered by ascending `priority` and deduplicated.
-pub(crate) fn parse_openai_codex_models_json(val: &serde_json::Value) -> Vec<String> {
-    let Some(entries) = val.get("models").and_then(serde_json::Value::as_array) else {
-        return Vec::new();
-    };
-
-    let mut listed: Vec<(i64, usize, String)> = Vec::new();
-    for (idx, item) in entries.iter().enumerate() {
-        let visibility = item
-            .get("visibility")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        if visibility != "list" {
-            continue;
-        }
-        if item
-            .get("supported_in_api")
-            .and_then(serde_json::Value::as_bool)
-            == Some(false)
-        {
-            continue;
-        }
-        let Some(slug) = item
-            .get("slug")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        let priority = item
-            .get("priority")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(i64::MAX);
-        listed.push((priority, idx, slug.to_string()));
-    }
-
-    listed.sort_by_key(|(prio, idx, _)| (*prio, *idx));
-
-    let mut out = Vec::new();
-    for (_, _, slug) in listed {
-        if !out.contains(&slug) {
-            out.push(slug);
-        }
-    }
-    out
-}
-
 struct AgyModelCatalog {
     base_models: Vec<String>,
     raw_variants: Vec<String>,
@@ -557,11 +519,15 @@ pub async fn fetch_agy_models_cached() -> Vec<String> {
         }
     }
 
-    let fetched = tokio::task::spawn_blocking(|| {
-        let output = std::process::Command::new("agy")
-            .arg("models")
-            .output()
-            .ok()?;
+    let output = crate::system::cli_probe::run_cli_output_with_timeout(
+        "agy",
+        &["models"],
+        crate::system::cli_probe::CLI_PROBE_TIMEOUT,
+    )
+    .await
+    .ok();
+
+    let fetched = output.and_then(|output| {
         if !output.status.success() {
             return None;
         }
@@ -575,10 +541,7 @@ pub async fn fetch_agy_models_cached() -> Vec<String> {
             base_models,
             raw_variants,
         })
-    })
-    .await
-    .ok()
-    .flatten();
+    });
 
     if let Some(catalog) = fetched {
         let out = catalog.base_models.clone();
@@ -772,23 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_openai_codex_models_json_filters_visibility_and_sorts_by_priority() {
-        let payload = serde_json::json!({
-            "models": [
-                { "slug": "gpt-reserve", "visibility": "hide", "priority": 1, "supported_in_api": true },
-                { "slug": "gpt-5.6-luna", "visibility": "list", "priority": 4, "supported_in_api": true },
-                { "slug": "gpt-6-luna", "visibility": "list", "priority": 2, "supported_in_api": true },
-                { "slug": "gpt-6-luna", "visibility": "list", "priority": 3, "supported_in_api": true },
-                { "slug": "codex-auto-review", "visibility": "hide", "priority": 5, "supported_in_api": true },
-                { "slug": "disabled-model", "visibility": "list", "priority": 1, "supported_in_api": false }
-            ]
-        });
-
-        let parsed = parse_openai_codex_models_json(&payload);
-        assert_eq!(parsed, vec!["gpt-6-luna", "gpt-5.6-luna"]);
-    }
-
-    #[test]
     fn test_parse_claude_cli_init_models_json_deduplicates_and_preserves_order() {
         let payload = serde_json::json!({
             "type": "control_response",
@@ -819,13 +765,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_parse_codex_app_server_models_json_supports_models_and_data_shapes() {
+        let models_payload = serde_json::json!({
+            "models": [
+                { "slug": "gpt-secret", "visibility": "hide", "priority": 1 },
+                { "slug": "gpt-5.6-luna", "visibility": "list", "priority": 4 },
+                { "slug": "gpt-6-luna", "visibility": "list", "priority": 2 },
+                { "slug": "gpt-6-luna", "visibility": "list", "priority": 3 },
+                { "slug": "disabled-model", "supportedInApi": false, "priority": 1 }
+            ]
+        });
+        assert_eq!(
+            parse_codex_app_server_models_json(&models_payload),
+            vec!["gpt-6-luna", "gpt-5.6-luna"]
+        );
+
+        let data_payload = serde_json::json!({
+            "data": [
+                { "id": "gpt-5.3-codex", "hidden": false },
+                { "id": "gpt-internal", "hidden": true },
+                { "model": "gpt-5.2-codex" },
+                { "id": "gpt-5.3-codex" }
+            ]
+        });
+        assert_eq!(
+            parse_codex_app_server_models_json(&data_payload),
+            vec!["gpt-5.3-codex", "gpt-5.2-codex"]
+        );
+    }
+
     #[tokio::test]
-    async fn test_auth_method_aware_models_for_oauth_and_cli() {
+    async fn test_auth_method_aware_models_for_cli() {
         let cfg = MintConfig::default();
-        let openai_oauth =
-            model_options_for_provider_with_auth_async(&cfg, "openai", "", None, Some("oauth"))
-                .await;
-        assert!(!openai_oauth.is_empty());
+        let openai_cli =
+            model_options_for_provider_with_auth_async(&cfg, "openai", "", None, Some("cli")).await;
+        assert!(!openai_cli.is_empty());
 
         let claude_cli =
             model_options_for_provider_with_auth_async(&cfg, "anthropic", "", None, Some("cli"))

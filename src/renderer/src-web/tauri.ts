@@ -394,25 +394,6 @@ export async function startProviderOAuth(provider: string): Promise<import('../s
   return invoke<import('../shared/platform').ProviderAuthStatus>('start_provider_oauth', { provider })
 }
 
-export async function importProviderCliAuth(provider: string): Promise<import('../shared/platform').ProviderAuthStatus> {
-  if (typeof window === 'undefined' || !isTauriRuntime()) {
-    const API_BASE = getApiBase()
-    const res = await authFetch(`${API_BASE}/provider-auth/import`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider }),
-      timeoutMs: 8000,
-    })
-    const data = await res.json()
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error || 'CLI credential import failed')
-    }
-    return data.status
-  }
-  const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<import('../shared/platform').ProviderAuthStatus>('import_provider_cli_auth', { provider })
-}
-
 export async function beginProviderOAuth(
   provider: string,
   openBrowser = false,
@@ -2708,7 +2689,6 @@ const _apiCheck: MintPlatformApi = {
   pollProviderOAuth,
   completeProviderOAuthManual,
   refreshProviderOAuth,
-  importProviderCliAuth,
   disconnectProviderOAuth,
   testProviderConnection,
   detectSystemTools,
