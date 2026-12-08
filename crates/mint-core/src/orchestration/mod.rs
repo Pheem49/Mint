@@ -40,7 +40,6 @@ use crate::code_tools::{
 };
 use crate::config::ToolCallingMode;
 use crate::knowledge::KnowledgeStore;
-use crate::plugins::execute_native_plugin;
 use crate::prompts::tool_catalog::tool_catalog;
 use crate::semantic::{index_semantic_code, search_semantic_code};
 use crate::symbols::build_symbol_index;

@@ -106,7 +106,6 @@ You can run individual subcommands by appending them after `mint`:
 ```bash
 mint onboard
 mint setup
-mint plugins
 mint status
 mint web
 mint web --tailscale
@@ -123,7 +122,6 @@ mint chat "<message>"
 | `mint "<prompt>"` | Execute one-shot code agent task directly without entering TUI |
 | `mint onboard` | Configure Mint for first use |
 | `mint setup` | Interactively manage enabled agent tools |
-| `mint plugins` | Centralized interactive management for built-in ecosystem plugins & skills |
 | `mint mods list` | List mods available in the current workspace |
 | `mint mods enable <id> [chat\|workspace\|global]` | Enable a mod at the selected scope |
 | `mint mods test <id>` | Run isolated tests for a mod |
@@ -149,7 +147,6 @@ mint chat "<message>"
 | `mint task pending` | List pending tasks |
 | `mint knowledge add <path>` | Index a local document |
 | `mint knowledge search "<query>"` | Search indexed knowledge |
-| `mint plugin list` | List local plugins |
 | `mint mcp list` | List configured MCP servers |
 | `mint learn <path>` | Import a persistent learned skill file |
 | `mint skills add <path\|github-repo\|url>` | Install a skill — local path, or a GitHub repo/URL via `npx skills` |
@@ -256,17 +253,6 @@ The same two operations work in interactive chat: `/skill add <source>` and `/sk
 
 The GitHub/URL path needs Node.js (`npx`) on your machine; local file/folder installs don't need anything extra.
 
-### Ecosystem Plugins (`mint plugins`)
-
-Centralized interactive management for built-in plugins (Spotify, Discord RPC, Gmail, Google Calendar, Notion, YouTube Music, Vercel, GitHub):
-
-```bash
-mint plugins
-```
-* **Interactive Terminal Checklist:** Toggle plugins on or off directly using terminal spacebar navigation.
-* **Credential Prompts:** Automatically prompts for missing OAuth Client IDs, Client Secrets, or API Tokens.
-* **PKCE OAuth & REST Polling:** Starts OAuth authorization flows and polls local REST endpoints (`http://localhost:3000/api/oauth/*`) for seamless Single Sign-On across CLI, Desktop UI, and Web UI.
-
 ### MCP Servers
 
 Mint supports both **Local Command (`stdio`)** processes and **Remote Servers (URL / SSE)** with Bearer Token and Custom Header authentication.
@@ -331,8 +317,6 @@ The saved server field is `timeoutSecs` (1–3600). Tool discovery/initializatio
 In the Full-Screen TUI, use `/mcp` → Edit → Tool timeout. All chat surfaces also accept `/mcp edit blender timeout 600` (`timeoutSecs` and `timeout-secs` are aliases). Invalid values or canceling the edit preserve the previous setting.
 
 Canceling a chat also cancels its active MCP subagent calls. Mint sends `notifications/cancelled` with the original request ID and stops waiting without closing the shared server connection. Cancellation is best effort: a server or physical device may continue working, so canceled/timed-out calls show that remote completion is unconfirmed and are not automatically retried by the transport. Active jobs are limited to the open chat runtime and are not resumed after restarting Mint. Completed attachments and status remain in history. `isError: true` is recorded as a failed tool call, including any diagnostic attachments.
-| `/auth [subcmd]` | Manage provider authentication modes (API Key, BYO Google OAuth, or official CLI Bridges) |
-| `/usage [refresh\|stats]` | View live CLI subscription quota (`agy`, `codex`) and historical token & cost analytics |
 
 Mint validates every MCP command against the server's discovered `inputSchema` before sending it, including raw CLI/API calls. Agent chat automatically reads the full tool definition before its first command proposal is executed; definitions stay available after context compaction and are refreshed when the catalog changes. Servers must support `tools/list` with usable schemas. Unknown tools and invalid arguments are rejected without sending a command.
 
@@ -347,6 +331,8 @@ For custom devices, [the runnable Device MCP example](../examples/device-mcp/REA
 | `/help` | Show interactive help |
 | `/fast [on\|off]` | Toggle fast response mode |
 | `/models [name]` | List or select a model |
+| `/auth [subcmd]` | Manage provider authentication modes (API Key, BYO Google OAuth, or official CLI Bridges) |
+| `/usage [refresh\|stats]` | View live CLI subscription quota (`agy`, `codex`) and historical token & cost analytics |
 | `/image-provider [name]` | List or select default image generation provider |
 | `/clear` or `/reset` | Clear the active conversation |
 | `/cd <path>` | Change workspace directory |
@@ -355,10 +341,8 @@ For custom devices, [the runnable Device MCP example](../examples/device-mcp/REA
 | `/learn <path>` | Import a local skill |
 | `/skill [list]` | List all skills Mint can see (global, workspace, taught) |
 | `/skill add <path\|github-repo\|url>` | Install a skill — local path, or a GitHub repo/URL via `npx skills` |
-| `/plugins` | Browse plugins — enable/disable, OAuth connect/disconnect, credentials |
 | `/mods` | Browse mod counts and enable/disable a selected mod for this chat |
 | `/mods list` | Show a text listing of available mods |
-| `/plugin enable\|disable <name>` | Toggle a native plugin for the agent |
 | `/memory list` | List stored memories |
 | `/memory clear` | Clear stored memories |
 | `/memory get <key>` | Read one memory value |

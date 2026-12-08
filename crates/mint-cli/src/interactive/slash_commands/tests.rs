@@ -108,8 +108,7 @@ mod tests {
 
     /// Commands that are dispatched but deliberately left undocumented —
     /// shortcuts for another command's own token, not gaps in `SLASH_COMMANDS`.
-    const UNDOCUMENTED_ALIASES: &[&str] =
-        &["/quit", "/reset", "/plugin", "/searchProvider", "/think"];
+    const UNDOCUMENTED_ALIASES: &[&str] = &["/quit", "/reset", "/searchProvider", "/think"];
 
     /// Regression guard for the exact bug that motivated `SLASH_COMMANDS`:
     /// `/edit-image`, `/gen-image`, `/shells`, and `/subagent` all worked but

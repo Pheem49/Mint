@@ -51,7 +51,7 @@ mod render;
 mod tests;
 
 use commands_integrations::{
-    cmd_browser, cmd_cron, cmd_link, cmd_mcp, cmd_memory, cmd_plugin, cmd_remember, cmd_subagent,
+    cmd_browser, cmd_cron, cmd_link, cmd_mcp, cmd_memory, cmd_remember, cmd_subagent,
 };
 use commands_model::{
     cmd_extra_provider, cmd_image_models_async, cmd_image_provider_async, cmd_models,
@@ -172,7 +172,6 @@ pub enum SlashNavTarget {
     Cron,
     LinkedFolders,
     Skills,
-    Plugins,
     Mcp,
     Veo,
 }
@@ -379,16 +378,6 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
         "/stats" => cmd_stats(config, &req.workspace()),
         "/memory" => cmd_memory(rest),
         "/remember" => cmd_remember(rest, &req.workspace()),
-        "/plugins" | "/plugin" => {
-            if rest.is_empty() {
-                SlashResponse::Navigate {
-                    target: SlashNavTarget::Plugins,
-                    markdown: "🔌 Opened Plugins.".into(),
-                }
-            } else {
-                cmd_plugin(rest, config)
-            }
-        }
         "/skill" | "/learn" => SlashResponse::Navigate {
             target: SlashNavTarget::Skills,
             markdown: "📚 Opened Skills — import there or drop files in `.agents/skills/`.".into(),

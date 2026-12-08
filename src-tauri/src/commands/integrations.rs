@@ -1,6 +1,5 @@
 use crate::commands::workspace::workspace_root;
-use crate::native::integrations::{channel_inventory, list_plugins};
-use crate::native::plugins::execute_plugin;
+use crate::native::integrations::channel_inventory;
 use mint_core::{
     CronJob, CronJobDraft, CronStore, MemoryStore, SubagentDefinition, SubagentDraft,
     delete_subagent as core_delete_subagent, list_subagents as core_list_subagents, load_config,
@@ -151,13 +150,6 @@ pub(crate) fn get_integration_inventory() -> Result<Value, String> {
             .map_err(|error| error.to_string())?
             .keys()
             .collect::<Vec<_>>(),
-        "plugins": list_plugins(&config),
         "channels": channel_inventory(&config)
     }))
-}
-
-#[tauri::command]
-pub(crate) async fn run_native_plugin(name: String, instruction: String) -> Result<String, String> {
-    let config = load_config().map_err(|error| error.to_string())?;
-    execute_plugin(&config, &name, &instruction).await
 }

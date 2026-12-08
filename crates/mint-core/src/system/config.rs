@@ -260,16 +260,16 @@ pub struct CustomProviderHeader {
 }
 
 /// A persistent approval decision for a specific agent-loop tool + subject,
-/// so the same shell command, file path, plugin, or MCP tool doesn't have to
+/// so the same shell command, file path, or MCP tool doesn't have to
 /// be approved interactively every time it recurs.
 ///
 /// `pattern` is matched against a per-tool "subject" string (the exact shell
 /// command for `run_shell`, the file path for `write_file`/`apply_patch`, the
-/// note path for `note_write`, `"{name}: {instruction}"` for `run_plugin`, or
+/// note path for `note_write`, or
 /// `"{server}:{tool}:{arguments}"` for `mcp_tool`) using a simple glob where
 /// `*` matches any run of characters — everything else must match literally.
-/// The instruction/arguments are included so a saved rule never covers a
-/// future call to the same plugin/tool with different, possibly riskier
+/// The arguments are included so a saved rule never covers a
+/// future call to the same tool with different, possibly riskier
 /// input than what the user actually reviewed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -1387,15 +1387,9 @@ fn runtime_extra_defaults() -> BTreeMap<String, Value> {
         "ttsPitch": 1.0,
         "voiceMode": "legacy",
         "geminiLiveModel": "gemini-2.5-flash-native-audio-preview-12-2025",
-        "pluginCalendarEnabled": false,
-        "pluginGmailEnabled": false,
-        "pluginNotionEnabled": false,
-        "pluginSpotifyEnabled": false,
-        "pluginGithubEnabled": false,
         "telegramBotToken": "",
         "enableTelegramBridge": false,
         "discordBotToken": "",
-        "discordApplicationId": "",
         "enableDiscordBridge": false,
         "slackBotToken": "",
         "slackAppToken": "",
@@ -1413,20 +1407,11 @@ fn runtime_extra_defaults() -> BTreeMap<String, Value> {
         "googleSearchCx": "",
         "braveSearchApiKey": "",
         "searxngBaseUrl": "",
-        "googleCalendarClientId": "",
-        "googleCalendarClientSecret": "",
-        "googleCalendarRefreshToken": "",
-        "googleCalendarId": "primary",
         "gmailClientId": "",
         "gmailClientSecret": "",
         "gmailRefreshToken": "",
         "gmailUserId": "me",
-        "notionApiKey": "",
-        "notionDatabaseId": "",
-        "notionPageId": "",
-        "notionTitleProperty": "Name",
         "allowedShellModes": ["readOnly", "test", "mutating", "network"],
-        "allowedNativePlugins": ["dev_tools", "system_metrics", "github"],
         "allowedMcpTools": {},
         "mcpServers": {}
     }))
@@ -1771,10 +1756,6 @@ mod tests {
         assert_eq!(
             config.extra["allowedShellModes"],
             serde_json::json!(["readOnly", "test", "mutating", "network"])
-        );
-        assert_eq!(
-            config.extra["allowedNativePlugins"],
-            serde_json::json!(["dev_tools", "system_metrics", "github"])
         );
         assert_eq!(config.extra["allowedMcpTools"], serde_json::json!({}));
     }

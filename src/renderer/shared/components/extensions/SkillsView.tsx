@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { renderSkillsSvgIcon, renderSkillLogoIcon } from '../../constants/plugins'
+import { renderSkillsSvgIcon, renderSkillLogoIcon } from '../../constants/extensionIcons'
 import { renderFormattedMessage } from '../../utils/markdown'
 import '../../css/management-views.css'
 import type { LearnedSkill } from '../../types'

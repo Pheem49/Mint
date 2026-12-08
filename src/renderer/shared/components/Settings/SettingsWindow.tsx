@@ -5,7 +5,6 @@ import '../../css/settings/general.css'
 import '../../css/settings/profile.css'
 import '../../css/settings/automation.css'
 import '../../css/settings/theme.css'
-import '../../css/settings/plugins.css'
 import '../../css/settings/agents.css'
 import '../../css/settings/shortcuts.css'
 import { getLocalApiBase } from '../../platform'
@@ -21,7 +20,6 @@ import MemoryTab from './MemoryTab'
 import AudioTab from './AudioTab'
 import AutomationTab from './AutomationTab'
 import ThemeTab from './ThemeTab'
-import PluginsTab from './PluginsTab'
 import AgentsTab from './AgentsTab'
 import {
   GEMINI_MODELS,
@@ -52,7 +50,6 @@ type TabType =
   | 'sect-audio'
   | 'sect-automation'
   | 'sect-theme'
-  | 'sect-plugins'
   | 'sect-shortcuts'
   | 'sect-memory'
   | 'sect-agents'
@@ -60,7 +57,7 @@ type TabType =
 interface SettingsNavItem {
   id: TabType
   label: string
-  group: 'Account' | 'Workspace' | 'Appearance' | 'Advanced'
+  group: 'Account' | 'Workspace' | 'Appearance'
   icon: React.ReactNode
 }
 
@@ -140,18 +137,6 @@ const SETTINGS_NAV: SettingsNavItem[] = [
     ),
   },
   {
-    id: 'sect-plugins',
-    label: 'Plugins',
-    group: 'Advanced',
-    icon: (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-        <polyline points="2 17 12 22 22 17"></polyline>
-        <polyline points="2 12 12 17 22 12"></polyline>
-      </svg>
-    ),
-  },
-  {
     id: 'sect-agents',
     label: 'Multi-Agent (Beta)',
     group: 'Workspace',
@@ -166,11 +151,10 @@ const SETTINGS_NAV: SettingsNavItem[] = [
   },
 ]
 
-const SETTINGS_NAV_GROUPS: Array<'Account' | 'Workspace' | 'Appearance' | 'Advanced'> = [
+const SETTINGS_NAV_GROUPS: Array<'Account' | 'Workspace' | 'Appearance'> = [
   'Account',
   'Workspace',
   'Appearance',
-  'Advanced',
 ]
 
 export {
@@ -524,23 +508,6 @@ export default function SettingsWindow() {
     }
   }
 
-  const handleConnectPlugin = async (plugin: string) => {
-    if (!isDesktopApp && plugin === 'discord') {
-      notifySettings('Discord Rich Presence requires the desktop app.', 'error')
-      return
-    }
-    if (plugin === 'discord') {
-      try {
-        await window.api.executeProactiveAction({ type: 'plugin', pluginName: 'discord', target: '' })
-        notifySettings('Discord Rich Presence updated.', 'success')
-      } catch (reason) {
-        notifySettings(String(reason), 'error')
-      }
-      return
-    }
-    notifySettings(`Configure ${plugin} credentials, then invoke the plugin from Mint chat.`, 'info')
-  }
-
   const handleCheckUpdates = async () => {
     if (!isDesktopApp) {
       setUpdateMessage('Desktop updates are only available in the Tauri app.')
@@ -809,17 +776,6 @@ export default function SettingsWindow() {
               config={config}
               updateField={updateField}
               updateFields={updateFields}
-            />
-          )}
-
-          {activeTab === 'sect-plugins' && (
-            <PluginsTab
-              config={config}
-              updateField={updateField}
-              updateFields={updateFields}
-              handleConnectPlugin={handleConnectPlugin}
-              onNotify={notifySettings}
-              onConfirm={requestConfirm}
             />
           )}
 

@@ -197,10 +197,6 @@ fn generic_tool_label(action: &str, input: &serde_json::Value) -> (bool, String)
                 .unwrap_or("");
             (false, format!("[apply_patch] Patching file: {}...", path))
         }
-        "run_plugin" => {
-            let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            (false, format!("[run_plugin] Running plugin: {}...", name))
-        }
         "dispatch_agents" => {
             let tasks_len = input
                 .get("tasks")
@@ -460,18 +456,6 @@ fn tui_approval(
             root,
             permission_rules,
         ),
-        AgentApproval::RunPlugin { name, instruction } => {
-            let subject = format!("{name}: {instruction}");
-            tui_persistable_approval(
-                tui,
-                "run_plugin",
-                &subject,
-                "Run plugin",
-                format!("Plugin: {name}\n\n{instruction}"),
-                root,
-                permission_rules,
-            )
-        }
         AgentApproval::McpTool {
             server,
             tool,
@@ -900,27 +884,6 @@ pub async fn run_code_agent_with_options(
                     print_approval_card("Note Creation", &[("Path", path)]);
                 },
             ),
-            AgentApproval::RunPlugin { name, instruction } => {
-                // Scope the persisted rule to the exact instruction the user
-                // reviewed (matching the write_file/run_shell pattern, which
-                // persist on the literal path/command) so "Always allow"
-                // can't be reused to auto-approve a differently-worded,
-                // possibly far more dangerous instruction to the same plugin.
-                let subject = format!("{name}: {instruction}");
-                confirm_with_persistence(
-                    "run_plugin",
-                    &subject,
-                    root,
-                    &mut permission_rules,
-                    &approve_approval_active,
-                    || {
-                        print_approval_card(
-                            "Plugin Execution",
-                            &[("Plugin", name), ("Detail", instruction)],
-                        );
-                    },
-                )
-            }
             AgentApproval::McpTool {
                 server,
                 tool,

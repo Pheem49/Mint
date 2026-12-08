@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { renderLinkedFoldersSvgIcon, renderFolderIcon } from '../../constants/plugins'
+import { renderLinkedFoldersSvgIcon, renderFolderIcon } from '../../constants/extensionIcons'
 import '../../css/management-views.css'
 import type { LinkedFolder, LinkedFolderDraft, LinkedFolderNote, LinkedFolderStatus } from '../../types'
 

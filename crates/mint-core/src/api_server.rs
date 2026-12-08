@@ -163,7 +163,6 @@ fn is_log_once_get_route(route: &str) -> bool {
             | "/api/video-models"
             | "/api/profile"
             | "/api/auth/session"
-            | "/api/oauth/status"
             | "/api/detect-tools"
             | "/api/cron"
             | "/api/learned-skills"
@@ -1022,56 +1021,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("GET", "/api/oauth/start") => {
-                    routes::profile_oauth::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
-                                ("GET", "/api/oauth/callback") => {
-                    routes::profile_oauth::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
-                                ("GET", "/api/oauth/status") => {
-                    routes::profile_oauth::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
-                ("POST", "/api/oauth/revoke")
-                | ("GET", "/api/provider-auth/status")
+                ("GET", "/api/provider-auth/status")
                 | ("GET", "/api/provider-auth/usage")
                 | ("GET", "/api/provider-auth/analytics")
                 | ("POST", "/api/provider-auth/oauth/start")

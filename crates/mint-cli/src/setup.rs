@@ -13,14 +13,13 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph},
 };
-use std::collections::HashSet;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use crate::terminal_theme::{
     ACCENT, BLUE, MUTED, SELECTION_BACKGROUND, SELECTION_TEXT, SUBTLE, TEXT,
 };
-use mint_core::{MintConfig, load_config, native_plugins, save_config};
+use mint_core::{MintConfig, load_config, save_config};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types & Data Structures
@@ -29,7 +28,6 @@ use mint_core::{MintConfig, load_config, native_plugins, save_config};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupStep {
     Tools,
-    Plugins,
     Launch,
 }
 
@@ -37,8 +35,7 @@ impl SetupStep {
     pub fn index(&self) -> usize {
         match self {
             Self::Tools => 0,
-            Self::Plugins => 1,
-            Self::Launch => 2,
+            Self::Launch => 1,
         }
     }
 }
@@ -48,13 +45,6 @@ pub struct ToolItem {
     pub category: &'static str,
     pub name: &'static str,
     pub key: &'static str,
-    pub description: &'static str,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct PluginItem {
-    pub name: &'static str,
     pub description: &'static str,
     pub enabled: bool,
 }
@@ -78,11 +68,7 @@ pub struct SetupWizard {
     pub tools: Vec<ToolItem>,
     pub tool_cursor: usize,
 
-    // Step 2: Native Plugins
-    pub plugins: Vec<PluginItem>,
-    pub plugin_cursor: usize,
-
-    // Step 3: Launch Target
+    // Step 2: Launch Target
     pub launch_options: Vec<LaunchTargetItem>,
     pub launch_cursor: usize,
 }
@@ -313,13 +299,6 @@ impl SetupWizard {
             },
             ToolItem {
                 category: "Execution & MCP",
-                name: "run_plugin",
-                key: "run_plugin",
-                description: "Execute native Mint plugin operations",
-                enabled: !config.disabled_tools.contains(&"run_plugin".to_string()),
-            },
-            ToolItem {
-                category: "Execution & MCP",
                 name: "mcp_tool",
                 key: "mcp_tool",
                 description: "Invoke configured Model Context Protocol (MCP) tools",
@@ -476,39 +455,6 @@ impl SetupWizard {
             },
         ];
 
-        let all_native = native_plugins();
-        let allowed_plugins: HashSet<String> = config
-            .extra
-            .get("allowedNativePlugins")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                vec![
-                    "dev_tools".to_string(),
-                    "system_metrics".to_string(),
-                    "github".to_string(),
-                ]
-                .into_iter()
-                .collect()
-            });
-
-        let plugins = all_native
-            .into_iter()
-            .map(|p| {
-                let has_all_permission = allowed_plugins.contains("*");
-                let is_enabled = has_all_permission || allowed_plugins.contains(p.name);
-                PluginItem {
-                    name: p.name,
-                    description: p.description,
-                    enabled: is_enabled,
-                }
-            })
-            .collect();
-
         let launch_options = vec![
             LaunchTargetItem {
                 title: "1. CLI Interactive Chat Assistant",
@@ -537,8 +483,6 @@ impl SetupWizard {
             step: SetupStep::Tools,
             tools,
             tool_cursor: 0,
-            plugins,
-            plugin_cursor: 0,
             launch_options,
             launch_cursor: 0,
         }
@@ -556,18 +500,6 @@ impl SetupWizard {
             .map(|o| o.key.to_string())
             .collect();
         self.config.disabled_tools = disabled;
-
-        let enabled_natives: Vec<serde_json::Value> = self
-            .plugins
-            .iter()
-            .filter(|o| o.enabled)
-            .map(|o| serde_json::Value::String(o.name.to_string()))
-            .collect();
-
-        self.config.extra.insert(
-            "allowedNativePlugins".to_string(),
-            serde_json::Value::Array(enabled_natives),
-        );
 
         save_config(&self.config)?;
         Ok(())
@@ -592,8 +524,7 @@ impl SetupWizard {
 
         match self.step {
             SetupStep::Tools => self.render_step_1_tools(frame, main_chunks[1]),
-            SetupStep::Plugins => self.render_step_2_plugins(frame, main_chunks[1]),
-            SetupStep::Launch => self.render_step_3_launch(frame, main_chunks[1]),
+            SetupStep::Launch => self.render_step_2_launch(frame, main_chunks[1]),
         }
 
         self.render_footer(frame, main_chunks[2]);
@@ -604,9 +535,7 @@ impl SetupWizard {
         let step_spans = vec![
             Self::step_badge("1. Agent Tools", current_idx == 0, current_idx > 0),
             Span::styled(" ── ", Style::default().fg(MUTED)),
-            Self::step_badge("2. Native Plugins", current_idx == 1, current_idx > 1),
-            Span::styled(" ── ", Style::default().fg(MUTED)),
-            Self::step_badge("3. Launch Target", current_idx == 2, false),
+            Self::step_badge("2. Launch Target", current_idx == 1, false),
         ];
 
         let block = Block::default()
@@ -798,163 +727,6 @@ impl SetupWizard {
             Span::styled(" [ Esc: Cancel ] ", Style::default().fg(MUTED)),
             Span::raw("   "),
             Span::styled(
-                " [ Enter: Next Step (Native Plugins) ➔ ] ",
-                Style::default()
-                    .fg(SELECTION_TEXT)
-                    .bg(SELECTION_BACKGROUND)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]))
-        .alignment(Alignment::Right);
-        frame.render_widget(action_hint, chunks[2]);
-    }
-
-    fn render_step_2_plugins(&mut self, frame: &mut ratatui::Frame, area: Rect) {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(SUBTLE))
-            .title(Span::styled(
-                " Step 2: Native Plugins Access ",
-                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-            ));
-
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .margin(1)
-            .constraints([
-                Constraint::Length(2), // Subtitle
-                Constraint::Min(8),    // Plugins list
-                Constraint::Length(2), // Action hint
-            ])
-            .split(inner);
-
-        let subtitle = Paragraph::new(
-            "Select which native host plugins are allowed to run.\nPlugins provide extended local access like system diagnostics and developer tools."
-        ).style(Style::default().fg(MUTED));
-        frame.render_widget(subtitle, chunks[0]);
-
-        let mut list_items = Vec::new();
-        let list_inner_width = chunks[1].width.saturating_sub(2) as usize;
-
-        for (i, plugin) in self.plugins.iter().enumerate() {
-            let is_cursor = i == self.plugin_cursor;
-            let check_icon = if plugin.enabled { " ◉ " } else { " ○ " };
-            let cursor_prefix = if is_cursor { " › " } else { "   " };
-
-            let mut lines = Vec::new();
-            if is_cursor {
-                let check_style = Style::default()
-                    .fg(if plugin.enabled {
-                        Color::Black
-                    } else {
-                        Color::DarkGray
-                    })
-                    .bg(SELECTION_BACKGROUND)
-                    .add_modifier(Modifier::BOLD);
-
-                let desc_part = format!("  — {}", plugin.description);
-                let full_row_text =
-                    format!("{cursor_prefix}{check_icon}{}{desc_part}", plugin.name);
-                let visual_width = UnicodeWidthStr::width(full_row_text.as_str());
-                let pad_len = list_inner_width.saturating_sub(visual_width);
-
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        cursor_prefix,
-                        Style::default()
-                            .fg(SELECTION_TEXT)
-                            .bg(SELECTION_BACKGROUND)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(check_icon, check_style),
-                    Span::styled(
-                        plugin.name,
-                        Style::default()
-                            .fg(SELECTION_TEXT)
-                            .bg(SELECTION_BACKGROUND)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        desc_part,
-                        Style::default().fg(SELECTION_TEXT).bg(SELECTION_BACKGROUND),
-                    ),
-                    Span::styled(
-                        " ".repeat(pad_len),
-                        Style::default().bg(SELECTION_BACKGROUND),
-                    ),
-                ]));
-                list_items.push(ListItem::new(lines));
-            } else {
-                let name_style = if plugin.enabled {
-                    Style::default().fg(TEXT)
-                } else {
-                    Style::default().fg(MUTED)
-                };
-                let check_color = if plugin.enabled { ACCENT } else { MUTED };
-
-                lines.push(Line::from(vec![
-                    Span::raw(cursor_prefix),
-                    Span::styled(
-                        check_icon,
-                        Style::default()
-                            .fg(check_color)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(plugin.name, name_style),
-                    Span::styled(
-                        format!("  — {}", plugin.description),
-                        Style::default().fg(MUTED),
-                    ),
-                ]));
-                list_items.push(ListItem::new(lines));
-            }
-        }
-
-        let allowed_count = self.plugins.iter().filter(|p| p.enabled).count();
-        let total_count = self.plugins.len();
-
-        let list_block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(TEXT))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Allowed Native Plugins ",
-                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    " [ SELECTING ] ",
-                    Style::default()
-                        .fg(SELECTION_TEXT)
-                        .bg(SELECTION_BACKGROUND)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!(" [Allowed: {allowed_count} / {total_count} plugins] "),
-                    Style::default().fg(TEXT),
-                ),
-                Span::styled(
-                    " [Space: Toggle | a: All | i: Invert] ",
-                    Style::default().fg(MUTED),
-                ),
-            ]));
-
-        let mut list_state = ListState::default();
-        list_state.select(Some(self.plugin_cursor));
-        frame.render_stateful_widget(
-            List::new(list_items).block(list_block),
-            chunks[1],
-            &mut list_state,
-        );
-
-        let action_hint = Paragraph::new(Line::from(vec![
-            Span::styled(" [ ⬅ Back (Esc) ] ", Style::default().fg(MUTED)),
-            Span::raw("   "),
-            Span::styled(
                 " [ Enter: Next Step (Launch Target) ➔ ] ",
                 Style::default()
                     .fg(SELECTION_TEXT)
@@ -966,13 +738,13 @@ impl SetupWizard {
         frame.render_widget(action_hint, chunks[2]);
     }
 
-    fn render_step_3_launch(&self, frame: &mut ratatui::Frame, area: Rect) {
+    fn render_step_2_launch(&self, frame: &mut ratatui::Frame, area: Rect) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(SUBTLE))
             .title(Span::styled(
-                " Step 3: Choose Environment to Launch ",
+                " Step 2: Choose Environment to Launch ",
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ));
 
@@ -1101,9 +873,6 @@ impl SetupWizard {
             SetupStep::Tools => {
                 "Focus: [Agent Tools] · [↑/↓] Navigate · [Space] Toggle · [a] All · [i] Invert · [Enter] Next · [Esc] Cancel"
             }
-            SetupStep::Plugins => {
-                "Focus: [Native Plugins] · [↑/↓] Navigate · [Space] Toggle · [a] All · [i] Invert · [Enter] Next · [Esc] Back"
-            }
             SetupStep::Launch => {
                 "Focus: [Launch Target] · [↑/↓] Select Target · [Enter] Confirm & Execute · [Esc] Back"
             }
@@ -1169,49 +938,11 @@ impl SetupWizard {
                     }
                 }
                 KeyCode::Enter => {
-                    self.step = SetupStep::Plugins;
-                }
-                KeyCode::Esc => {
-                    return Some(None);
-                }
-                _ => {}
-            },
-            SetupStep::Plugins => match key.code {
-                KeyCode::Up => {
-                    if self.plugin_cursor > 0 {
-                        self.plugin_cursor -= 1;
-                    } else if !self.plugins.is_empty() {
-                        self.plugin_cursor = self.plugins.len() - 1;
-                    }
-                }
-                KeyCode::Down => {
-                    if !self.plugins.is_empty() && self.plugin_cursor < self.plugins.len() - 1 {
-                        self.plugin_cursor += 1;
-                    } else {
-                        self.plugin_cursor = 0;
-                    }
-                }
-                KeyCode::Char(' ') => {
-                    if let Some(plugin) = self.plugins.get_mut(self.plugin_cursor) {
-                        plugin.enabled = !plugin.enabled;
-                    }
-                }
-                KeyCode::Char('a') => {
-                    for plugin in &mut self.plugins {
-                        plugin.enabled = true;
-                    }
-                }
-                KeyCode::Char('i') => {
-                    for plugin in &mut self.plugins {
-                        plugin.enabled = !plugin.enabled;
-                    }
-                }
-                KeyCode::Enter => {
                     let _ = self.save_changes();
                     self.step = SetupStep::Launch;
                 }
                 KeyCode::Esc => {
-                    self.step = SetupStep::Tools;
+                    return Some(None);
                 }
                 _ => {}
             },
@@ -1240,7 +971,7 @@ impl SetupWizard {
                     return Some(target_key);
                 }
                 KeyCode::Esc => {
-                    self.step = SetupStep::Plugins;
+                    self.step = SetupStep::Tools;
                 }
                 _ => {}
             },
@@ -1317,7 +1048,7 @@ mod tests {
 
         let wizard = SetupWizard::new(config);
         assert_eq!(wizard.step, SetupStep::Tools);
-        assert_eq!(wizard.tools.len(), 49);
+        assert_eq!(wizard.tools.len(), 48);
 
         // Verify disabled tools match config
         let web_search = wizard.tools.iter().find(|t| t.key == "web_search").unwrap();
@@ -1359,19 +1090,11 @@ mod tests {
         let enter_key = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty());
         let esc_key = crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::empty());
 
-        // Tools -> Plugins
-        wizard.handle_key(enter_key);
-        assert_eq!(wizard.step, SetupStep::Plugins);
-
-        // Plugins -> Launch
+        // Tools -> Launch
         wizard.handle_key(enter_key);
         assert_eq!(wizard.step, SetupStep::Launch);
 
-        // Launch -> Plugins (Esc)
-        wizard.handle_key(esc_key);
-        assert_eq!(wizard.step, SetupStep::Plugins);
-
-        // Plugins -> Tools (Esc)
+        // Launch -> Tools (Esc)
         wizard.handle_key(esc_key);
         assert_eq!(wizard.step, SetupStep::Tools);
     }

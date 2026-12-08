@@ -154,11 +154,10 @@ function isRootOrNewChatRoute(): boolean {
     return false
   }
 
-  // Explicit other panel view (skills, mcp, plugins, etc.)
+  // Explicit other panel view (skills, mcp, etc.)
   if (
     target.includes('skills') ||
     target.includes('mcp') ||
-    target.includes('plugins') ||
     target.includes('picture') ||
     target.includes('image-studio') ||
     target.includes('imagine') ||
@@ -239,7 +238,6 @@ const SkillsView = lazy(() => import('../extensions/SkillsView'))
 const ScheduledTasksView = lazy(() => import('../extensions/ScheduledTasksView'))
 const LinkedFoldersView = lazy(() => import('../extensions/LinkedFoldersView'))
 const McpServersView = lazy(() => import('../extensions/McpServersView'))
-const PluginsView = lazy(() => import('../extensions/PluginsView'))
 const CliSessionsView = lazy(() => import('../extensions/CliSessionsView'))
 const LibraryPage = lazy(() => import('../studio/LibraryPage'))
 const ImageStudioPanel = lazy(() => import('../studio/ImageStudioPanel'))
@@ -258,7 +256,6 @@ function getInitialViewFromUrl(): DashboardView {
 
   if (target.includes('skills')) return 'skills'
   if (target.includes('mcp')) return 'mcp'
-  if (target.includes('plugins')) return 'plugins'
   if (target.includes('picture') || target.includes('library')) return 'pictures'
   if (target.includes('image-studio') || target.includes('imagine')) return 'imagine'
   if (target.includes('veo-studio') || target.includes('veo')) return 'veo'
@@ -269,7 +266,6 @@ function getInitialViewFromUrl(): DashboardView {
 function getCleanPathForView(v: string, activeId?: string): string {
   if (v === 'skills') return '/skills'
   if (v === 'mcp') return '/mcp'
-  if (v === 'plugins') return '/plugins'
   if (v === 'pictures') return '/library'
   if (v === 'imagine') return '/image-studio'
   if (v === 'veo' || v === 'veo_studio') return '/veo-studio'
@@ -298,7 +294,6 @@ function describeApproval(payload: any): string {
     case 'ApplyPatch': return `Edit ${detail?.path}?`
     case 'RunShell': return `Run: ${detail?.command}`
     case 'NoteWrite': return `Save note to ${detail?.path}?`
-    case 'RunPlugin': return `Run plugin: ${detail?.name}?`
     case 'McpTool': return `Use ${detail?.tool} on ${detail?.server}?`
     case 'UserApproval': return detail?.title ?? 'Approval needed'
     case 'AskUser': return detail?.question ?? 'Mint has a question'
@@ -652,8 +647,6 @@ export default function MintDashboard() {
       }
     }
   }
-
-  const handleConnectPlugin = (_plugin: string) => {}
 
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   // A pending `needs_choice` from the shared slash engine — rendered as a chip bar.
@@ -1403,8 +1396,6 @@ export default function MintDashboard() {
         return 'cron'
       case 'skills':
         return 'skills'
-      case 'plugins':
-        return 'plugins'
       case 'mcp':
         return 'mcp'
       case 'veo':
@@ -1965,7 +1956,7 @@ export default function MintDashboard() {
           onUpdateSessionWorkspace={handleUpdateSessionWorkspace}
           onNewChatInProject={stableNewChatInProject}
         />
-        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'mcp' || view === 'plugins' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
+        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
           {proactiveSuggestion && (
             <div className="proactive-bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100 }}>
               <div className="proactive-header">
@@ -2089,17 +2080,6 @@ export default function MintDashboard() {
                 detectTools={detectSystemTools}
                 onReauth={reauthMcpServer}
                 listServerTools={listMcpServerTools}
-              />
-            </Suspense>
-          </div>
-        )}
-        {view === 'plugins' && (
-          <div className="web-view-scroll" style={{ flex: 1, overflowY: 'auto', background: 'transparent' }}>
-            <Suspense fallback={<LazyPanelFallback />}>
-              <PluginsView
-                config={settingsConfig || DEFAULT_CONFIG}
-                updateField={handleUpdateSettingsField}
-                handleConnectPlugin={handleConnectPlugin}
               />
             </Suspense>
           </div>

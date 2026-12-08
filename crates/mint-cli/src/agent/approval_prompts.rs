@@ -674,7 +674,7 @@ pub(super) fn print_approval_card(title: &str, fields: &[(&str, &str)]) {
 }
 
 /// Approval prompt for the persistable `AgentApproval` variants (`run_shell`,
-/// `write_file`, `apply_patch`, `note_write`, `run_plugin`, `mcp_tool`).
+/// `write_file`, `apply_patch`, `note_write`, `mcp_tool`).
 ///
 /// Checks `permission_rules` (in-memory rules from this run, seeded from
 /// disk) first — if `tool`/`subject` already has a saved decision, returns

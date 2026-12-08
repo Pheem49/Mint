@@ -350,7 +350,6 @@ pub fn run() {
             native::windows::resize_desktop_window,
             native::actions::run_desktop_action,
             commands::integrations::get_integration_inventory,
-            commands::integrations::run_native_plugin,
             native::capture::capture_chat_screen,
             native::capture::read_clipboard_image,
             native::capture::capture_translation_frame,

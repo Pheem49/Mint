@@ -1,7 +1,7 @@
 import SelectField from '../ui/SelectField'
 import React, { useState, useEffect, useMemo } from 'react'
 import { DateTime } from 'luxon'
-import { renderScheduledTasksSvgIcon, renderTaskLogoIcon } from '../../constants/plugins'
+import { renderScheduledTasksSvgIcon, renderTaskLogoIcon } from '../../constants/extensionIcons'
 import { renderFormattedMessage } from '../../utils/markdown'
 import '../../css/management-views.css'
 import type { CronJob, CronJobDraft } from '../../types'

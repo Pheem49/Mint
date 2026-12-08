@@ -40,7 +40,7 @@ export function getLocalApiBase(): string {
 // --- Shared slash-command engine (mint_core::slash) -------------------------
 // Mirrors the serde-serialized Rust enums. `kind` is the internal tag.
 
-export type SlashNavTarget = 'cron' | 'linked_folders' | 'skills' | 'plugins' | 'mcp' | 'veo'
+export type SlashNavTarget = 'cron' | 'linked_folders' | 'skills' | 'mcp' | 'veo'
 
 export interface SlashChoice {
   label: string

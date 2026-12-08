@@ -87,12 +87,8 @@ pub fn handle_config(command: ConfigCommand) -> Result<()> {
                         "slack": configured(&config, &["slackBotToken", "slackAppToken"]),
                         "line": configured(&config, &["lineChannelAccessToken", "lineChannelSecret"]),
                         "whatsappCloud": configured(&config, &["whatsappCloudAccessToken", "whatsappPhoneNumberId", "whatsappVerifyToken"]),
+                        "email": configured(&config, &["gmailClientId", "gmailClientSecret", "gmailRefreshToken"]),
                     },
-                    "plugins": {
-                        "gmail": configured(&config, &["gmailClientId", "gmailClientSecret", "gmailRefreshToken"]),
-                        "googleCalendar": configured(&config, &["googleCalendarClientId", "googleCalendarClientSecret", "googleCalendarRefreshToken"]),
-                        "notion": configured(&config, &["notionApiKey"]),
-                    }
                 }))?
             );
         }

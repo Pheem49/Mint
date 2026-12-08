@@ -717,7 +717,7 @@ async fn execute_tool_text(
             .await
         }
         "avatar_signal" => super::avatar::execute(input).await,
-        "run_plugin" | "dispatch_agents" | "dispatch_subagent" | "mcp_tool" | "mcp_list_tools" => {
+        "dispatch_agents" | "dispatch_subagent" | "mcp_tool" | "mcp_list_tools" => {
             super::plugins_mcp::execute(
                 decision.action.as_str(),
                 input,

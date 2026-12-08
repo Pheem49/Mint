@@ -234,10 +234,6 @@ pub enum AgentApproval {
         path: String,
         content: String,
     },
-    RunPlugin {
-        name: String,
-        instruction: String,
-    },
     McpTool {
         server: String,
         tool: String,

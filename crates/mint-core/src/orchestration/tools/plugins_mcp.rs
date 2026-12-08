@@ -307,23 +307,6 @@ pub(in crate::orchestration) async fn execute(
     progress: &mut (dyn FnMut(AgentProgress) + Send),
 ) -> Result<String, OrchestrationError> {
     match action {
-        "run_plugin" => {
-            let name = required(&input.name, "name")?;
-            let instruction = required(&input.instruction, "instruction")?;
-            let approved = approve_cb(&AgentApproval::RunPlugin {
-                name: name.to_owned(),
-                instruction: instruction.to_owned(),
-            })
-            .map_err(OrchestrationError::Agent)?;
-
-            match approved {
-                ApprovalOutcome::Approved => Ok(execute_native_plugin(config, name, instruction)
-                    .await
-                    .map_err(|e| OrchestrationError::Agent(e.to_string()))?),
-                ApprovalOutcome::Denied => Ok(format!("User denied plugin execution: {}", name)),
-                ApprovalOutcome::Intercepted(obs) => Ok(obs),
-            }
-        }
         "dispatch_agents" | "dispatch_subagent" => {
             let tasks: Vec<crate::swarm::SwarmTask> = if !input.tasks.is_empty() {
                 input.tasks.iter().cloned().map(Into::into).collect()

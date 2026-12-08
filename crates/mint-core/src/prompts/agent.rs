@@ -88,7 +88,6 @@ pub(crate) fn base_allowed_actions() -> Vec<&'static str> {
         "read_diagnostics",
         "view_image",
         "note_write",
-        "run_plugin",
         "mcp_tool",
         "mcp_list_tools",
         "run_shell",
@@ -271,21 +270,6 @@ pub fn build_system_prompt(
         input_formats
             .push("- note_write: {\"path\":\"filename.md\",\"fileContent\":\"note content\"}");
     }
-    let run_plugin_str;
-    if allowed_actions.contains(&"run_plugin") {
-        // Names come from `native_plugins()` — same source the native
-        // tool-calling schema (`prompts::tool_catalog`) uses — so the two
-        // prompt paths and the dispatch table stay in lockstep.
-        run_plugin_str = format!(
-            "- run_plugin: {{\"name\":\"{}\",\"instruction\":\"instruction string\"}}",
-            crate::native_plugins()
-                .iter()
-                .map(|p| p.name)
-                .collect::<Vec<_>>()
-                .join("|")
-        );
-        input_formats.push(&run_plugin_str);
-    }
     let mcp_str;
     if allowed_actions.contains(&"mcp_tool") {
         let servers = if let Some(pin) = pinned_mcp_server {
@@ -403,7 +387,7 @@ pub fn build_system_prompt(
     }
     if plan_mode {
         rules.push(
-            "0p. PLAN MODE IS ACTIVE: you may only investigate (read files, search, inspect diagnostics, etc.). Mutating tools such as write_file, apply_patch, and most run_shell/mcp_tool/run_plugin calls are unavailable and will be blocked. Once you have a clear implementation plan, call exit_plan_mode with the full plan; the user will approve or reject it. Do not attempt to edit files or run mutating commands before that approval.",
+            "0p. PLAN MODE IS ACTIVE: you may only investigate (read files, search, inspect diagnostics, etc.). Mutating tools such as write_file, apply_patch, and most run_shell/mcp_tool calls are unavailable and will be blocked. Once you have a clear implementation plan, call exit_plan_mode with the full plan; the user will approve or reject it. Do not attempt to edit files or run mutating commands before that approval.",
         );
     } else {
         rules.push(
@@ -496,9 +480,6 @@ pub fn build_system_prompt(
     }
     if allowed_actions.contains(&"note_write") {
         rules.push("9. Use note_write to save information to ~/.config/mint/notes/ when asked to remember something.");
-    }
-    if allowed_actions.contains(&"run_plugin") {
-        rules.push("10. Use run_plugin only when the requested native plugin is explicitly allowed by policy.");
     }
     if allowed_actions.contains(&"mcp_tool") && allowed_actions.contains(&"video_trim") {
         rules.push("10a. Video editing has two paths — pick based on complexity. Use the native video_*/timeline_*/subtitle_* tools for simple, single-step operations (trim, resize, merge, extract audio, remove silence, one-off caption burn) — they're faster and need no extra process. Use mcp_tool with the \"fablemint\" server (call mcp_list_tools/fablecut_docs first if unsure of its tools) for anything needing a multi-clip timeline, transitions, keyframes, chroma key, speed ramps, or iterative edits the user wants to watch live in the browser.");

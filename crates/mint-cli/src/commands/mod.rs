@@ -80,12 +80,6 @@ pub enum Command {
         #[command(subcommand)]
         command: FilesCommand,
     },
-    /// Manage built-in plugins & integrations (Gmail, Calendar, Notion, Spotify, GitHub, Discord).
-    #[command(alias = "plugin")]
-    Plugins {
-        #[command(subcommand)]
-        command: Option<crate::plugins_cli::PluginsSubcommand>,
-    },
     /// Index and search native local text knowledge.
     Knowledge {
         #[command(subcommand)]
@@ -420,7 +414,6 @@ pub async fn dispatch(cmd: Command, config: &mut MintConfig, cli: &crate::Cli) -
         Command::Mods { chat, args } => crate::mods_cli::run(&chat, &args).await,
         Command::Hooks { command } => integrations::handle_hooks(command),
         Command::Gmail { command } => integrations::handle_gmail(command).await,
-        Command::Plugins { command } => integrations::handle_plugins(command).await,
 
         Command::Learn { path, list, delete } => knowledge::handle_learn(path, list, delete),
         Command::Symbols { root, limit } => knowledge::handle_symbols(root, limit),

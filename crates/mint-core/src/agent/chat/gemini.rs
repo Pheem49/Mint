@@ -308,7 +308,6 @@ pub(super) fn gemini_agent_generation_config(config: &MintConfig) -> Value {
         "read_diagnostics",
         "view_image",
         "note_write",
-        "run_plugin",
         "mcp_tool",
         "run_shell",
         "verify",
@@ -361,8 +360,8 @@ pub(super) fn gemini_agent_generation_config(config: &MintConfig) -> Value {
                         "server": { "type": "STRING", "description": "MCP server name" },
                         "tool": { "type": "STRING", "description": "MCP tool name" },
                         "notePath": { "type": "STRING", "description": "The file path for note writing" },
-                        "name": { "type": "STRING", "description": "Plugin name" },
-                        "instruction": { "type": "STRING", "description": "Instruction to run the plugin" },
+                        "name": { "type": "STRING", "description": "Skill, subagent, or tool item name" },
+                        "instruction": { "type": "STRING", "description": "Instruction for a delegated task or tool" },
                         "patch": {
                             "type": "OBJECT",
                             "properties": {

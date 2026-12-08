@@ -554,26 +554,3 @@ pub(super) fn cmd_mcp(rest: &str, config: &mut MintConfig) -> SlashResponse {
         _ => error(MCP_USAGE),
     }
 }
-
-pub(super) fn cmd_plugin(rest: &str, config: &mut MintConfig) -> SlashResponse {
-    let (sub, name) = split_sub(rest);
-    match sub.as_str() {
-        "enable" | "disable" if !name.is_empty() => {
-            if !crate::native_plugins().iter().any(|p| p.name == name) {
-                let known = crate::native_plugins()
-                    .iter()
-                    .map(|p| p.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return error(format!("Unknown native plugin `{name}`. Known: {known}"));
-            }
-            let enable = sub == "enable";
-            crate::set_native_plugin_enabled_in(config, &name, enable);
-            applied(format!(
-                "🔌 {} native plugin `{name}`.",
-                if enable { "Enabled" } else { "Disabled" }
-            ))
-        }
-        _ => error("Usage: /plugin enable|disable <name>"),
-    }
-}

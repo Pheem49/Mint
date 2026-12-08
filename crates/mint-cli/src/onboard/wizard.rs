@@ -726,13 +726,6 @@ impl OnboardWizard {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let app_id = self
-                .config
-                .extra
-                .get("discordApplicationId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
             fields.push(make_text_field(
                 "discord_token",
                 "discord",
@@ -741,15 +734,6 @@ impl OnboardWizard {
                 "Bot token from Discord Developer Portal",
                 token,
                 true,
-            ));
-            fields.push(make_text_field(
-                "discord_app_id",
-                "discord",
-                "Discord Bridge",
-                "Application ID",
-                "Client ID from OAuth2 General",
-                app_id,
-                false,
             ));
         }
 
@@ -1362,12 +1346,6 @@ impl OnboardWizard {
                     self.config.extra.insert(
                         "enableDiscordBridge".to_string(),
                         serde_json::Value::Bool(true),
-                    );
-                }
-                "discord_app_id" => {
-                    self.config.extra.insert(
-                        "discordApplicationId".to_string(),
-                        serde_json::Value::String(chosen_val),
                     );
                 }
                 "slack_bot_token" => {

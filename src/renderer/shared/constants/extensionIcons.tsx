@@ -229,151 +229,6 @@ export function renderMcpSvgIcon(name: string, customIcon?: string) {
   )
 }
 
-export interface BuiltinPluginDefinition {
-  key: string
-  name: string
-  desc: string
-  icon: string
-  enabledField: string
-  hasCredentials: boolean
-  isOAuth?: boolean
-  oauthProvider?: string
-  fields?: Array<{ label: string; field: string; type: string; placeholder: string }>
-  /**
-   * The `mint_core::native_plugins()` name this maps to (the agent's
-   * `run_plugin` gate). `undefined` for entries with no agent-callable backend
-   * (Discord RPC). May differ from `key` — the UI calls it `calendar`, the agent
-   * `google_calendar`. Keep the enable logic in sync with
-   * `crates/mint-core/src/integrations/plugins.rs::native_plugin_enable_flag`.
-   */
-  nativeName?: string
-}
-
-export const BUILTIN_PLUGINS_LIST: BuiltinPluginDefinition[] = [
-  {
-    key: 'spotify',
-    name: 'Spotify',
-    desc: 'Control playback with AI. Requires playerctl locally or Spotify OAuth.',
-    icon: '🎵',
-    enabledField: 'pluginSpotifyEnabled',
-    nativeName: 'spotify',
-    hasCredentials: true,
-    isOAuth: true,
-    oauthProvider: 'spotify',
-    fields: [
-      { label: 'Spotify Client ID', field: 'spotifyClientId', type: 'text', placeholder: 'Enter Spotify Client ID...' },
-      { label: 'Spotify Client Secret', field: 'spotifyClientSecret', type: 'password', placeholder: 'Enter Spotify Client Secret...' },
-    ]
-  },
-  {
-    key: 'discord',
-    name: 'Discord RPC',
-    desc: 'Show "Using Mint Assistant" status in your local Discord client.',
-    icon: '💬',
-    enabledField: 'pluginDiscordEnabled',
-    hasCredentials: false
-  },
-  {
-    key: 'gmail',
-    name: 'Gmail',
-    desc: 'Read, summarize, draft, and send emails via Google OAuth / API credentials.',
-    icon: '📧',
-    enabledField: 'pluginGmailEnabled',
-    nativeName: 'gmail',
-    hasCredentials: true,
-    isOAuth: true,
-    oauthProvider: 'google',
-    fields: [
-      { label: 'Google Client ID', field: 'gmailClientId', type: 'text', placeholder: 'your_client_id.apps.googleusercontent.com' },
-      { label: 'Google Client Secret', field: 'gmailClientSecret', type: 'password', placeholder: 'your_client_secret' },
-      { label: 'Gmail Refresh Token', field: 'gmailRefreshToken', type: 'password', placeholder: 'your_refresh_token' },
-    ]
-  },
-  {
-    key: 'calendar',
-    name: 'Google Calendar',
-    desc: 'Read schedule, check availability, and create calendar events.',
-    icon: '📅',
-    enabledField: 'pluginCalendarEnabled',
-    nativeName: 'google_calendar',
-    hasCredentials: true,
-    isOAuth: true,
-    oauthProvider: 'google',
-    fields: [
-      { label: 'Google Client ID', field: 'googleCalendarClientId', type: 'text', placeholder: 'your_client_id.apps.googleusercontent.com' },
-      { label: 'Google Client Secret', field: 'googleCalendarClientSecret', type: 'password', placeholder: 'your_client_secret' },
-      { label: 'Google Refresh Token', field: 'googleCalendarRefreshToken', type: 'password', placeholder: 'your_refresh_token' },
-    ]
-  },
-  {
-    key: 'notion',
-    name: 'Notion',
-    desc: 'Search pages, query databases, and create notes in Notion.',
-    icon: '📝',
-    enabledField: 'pluginNotionEnabled',
-    nativeName: 'notion',
-    hasCredentials: true,
-    isOAuth: true,
-    oauthProvider: 'notion',
-    fields: [
-      { label: 'Notion Integration API Key', field: 'notionApiKey', type: 'password', placeholder: 'secret_...' },
-      { label: 'Default Database ID', field: 'notionDatabaseId', type: 'text', placeholder: '32-character database ID' },
-    ]
-  },
-  {
-    key: 'github',
-    name: 'GitHub',
-    desc: 'Access repositories, pull requests, and issues via GitHub OAuth.',
-    icon: '🐱',
-    enabledField: 'pluginGithubEnabled',
-    nativeName: 'github',
-    hasCredentials: true,
-    isOAuth: true,
-    oauthProvider: 'github',
-    fields: [
-      { label: 'GitHub Client ID', field: 'githubClientId', type: 'text', placeholder: 'Ov23...' },
-      { label: 'GitHub Client Secret', field: 'githubClientSecret', type: 'password', placeholder: 'your_github_client_secret' },
-      { label: 'GitHub Personal Access Token (Optional)', field: 'githubToken', type: 'password', placeholder: 'ghp_...' },
-    ]
-  },
-  {
-    key: 'dev_tools',
-    name: 'Dev Tools',
-    desc: 'Read git status, log, and branch info from the workspace.',
-    icon: '🛠️',
-    enabledField: 'pluginDevToolsEnabled',
-    hasCredentials: false,
-    nativeName: 'dev_tools',
-  },
-  {
-    key: 'docker',
-    name: 'Docker',
-    desc: 'List, start, stop, or restart local Docker containers.',
-    icon: '🐳',
-    enabledField: 'pluginDockerEnabled',
-    hasCredentials: false,
-    nativeName: 'docker',
-  },
-  {
-    key: 'obsidian',
-    name: 'Local Notes',
-    desc: 'List, read, or append Markdown notes in your notes folder.',
-    icon: '🗒️',
-    enabledField: 'pluginObsidianEnabled',
-    hasCredentials: false,
-    nativeName: 'obsidian',
-  },
-  {
-    key: 'system_metrics',
-    name: 'System Metrics',
-    desc: 'Read native RAM, CPU, and uptime metrics.',
-    icon: '📊',
-    enabledField: 'pluginSystemMetricsEnabled',
-    hasCredentials: false,
-    nativeName: 'system_metrics',
-  },
-]
-
 export function renderSkillsSvgIcon(size = 20, color = 'currentColor') {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -389,16 +244,6 @@ export function renderMcpHubSvgIcon(size = 20, color = 'currentColor') {
       <path d="M12 2v8M18 10V4M6 10V4" />
       <path d="M4 10h16v3a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4v-3z" />
       <line x1="12" y1="17" x2="12" y2="22" />
-    </svg>
-  )
-}
-
-export function renderPluginsSvgIcon(size = 20, color = 'currentColor') {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-      <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-      <line x1="12" y1="22.08" x2="12" y2="12" />
     </svg>
   )
 }
@@ -419,58 +264,6 @@ export function renderLinkedFoldersSvgIcon(size = 20, color = 'currentColor') {
       <path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07l-1.5 1.5" />
       <path d="M14 11a5 5 0 0 0-7.07 0l-2.83 2.83a5 5 0 0 0 7.07 7.07l1.5-1.5" />
     </svg>
-  )
-}
-
-// A fixed palette (not derived from --accent) so items sitting side by side
-// in the same grid are visually distinguishable from each other — a single
-// accent-tinted color for every card would defeat the point of an identity
-// icon. Kept in the same rgba(color, 0.15)/0.3-border/solid-text shape as
-// `.management-badge` so a monogram sits comfortably next to those badges.
-const MONOGRAM_PALETTE: { bg: string; border: string; text: string }[] = [
-  { bg: 'rgba(16, 185, 129, 0.15)', border: 'rgba(16, 185, 129, 0.3)', text: '#34d399' },
-  { bg: 'rgba(59, 130, 246, 0.15)', border: 'rgba(59, 130, 246, 0.3)', text: '#60a5fa' },
-  { bg: 'rgba(168, 85, 247, 0.15)', border: 'rgba(168, 85, 247, 0.3)', text: '#c084fc' },
-  { bg: 'rgba(236, 72, 153, 0.15)', border: 'rgba(236, 72, 153, 0.3)', text: '#f472b6' },
-  { bg: 'rgba(245, 158, 11, 0.15)', border: 'rgba(245, 158, 11, 0.3)', text: '#fbbf24' },
-  { bg: 'rgba(14, 165, 233, 0.15)', border: 'rgba(14, 165, 233, 0.3)', text: '#38bdf8' },
-  { bg: 'rgba(244, 63, 94, 0.15)', border: 'rgba(244, 63, 94, 0.3)', text: '#fb7185' },
-]
-
-function hashString(str: string): number {
-  let hash = 0
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i)
-    hash |= 0
-  }
-  return Math.abs(hash)
-}
-
-/**
- * A colored monogram (first letter, deterministic color from the name) for
- * items that have no real brand logo to show — a user-named skill or linked
- * folder, unlike a Gmail/GitHub plugin. Same visual slot as
- * `renderMcpSvgIcon`: drop it into a `.management-card-icon` box.
- */
-export function renderMonogramIcon(name: string, size = 38) {
-  const clean = (name || '').trim()
-  const letter = (clean[0] || '?').toUpperCase()
-  const palette = MONOGRAM_PALETTE[hashString(clean) % MONOGRAM_PALETTE.length]
-  return (
-    <div
-      className="management-card-icon"
-      style={{
-        width: size,
-        height: size,
-        background: palette.bg,
-        borderColor: palette.border,
-        color: palette.text,
-        fontWeight: 700,
-        fontSize: size * 0.42,
-      }}
-    >
-      {letter}
-    </div>
   )
 }
 
@@ -517,13 +310,7 @@ export function renderFolderIcon(size = 38) {
  * instead of a per-name monogram whose colors don't relate to each other.
  */
 export function renderSkillLogoIcon(size = 38) {
-  return renderLogoTile(
-    <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.92)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-      <path d="M6 12v5c3 3 9 3 12 0v-5" />
-    </svg>,
-    size
-  )
+  return renderLogoTile(renderSkillsSvgIcon(size * 0.56, 'rgba(255, 255, 255, 0.92)'), size)
 }
 
 /**
@@ -531,12 +318,5 @@ export function renderSkillLogoIcon(size = 38) {
  * glyph matching `renderScheduledTasksSvgIcon` in the page header.
  */
 export function renderTaskLogoIcon(size = 38) {
-  return renderLogoTile(
-    <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.92)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="13" r="8" />
-      <polyline points="12 9 12 13 15 15" />
-      <path d="M9 2h6M5 5l-1.5-1.5M19 5l1.5-1.5" />
-    </svg>,
-    size
-  )
+  return renderLogoTile(renderScheduledTasksSvgIcon(size * 0.56, 'rgba(255, 255, 255, 0.92)'), size)
 }

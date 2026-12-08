@@ -1589,9 +1589,7 @@ export function installTauriAdapters() {
   }
   const executeAction = async (action: any, approved = false) => {
     const { invoke } = await import('@tauri-apps/api/core')
-    return action.type === 'plugin'
-      ? invoke('run_native_plugin', { name: action.pluginName, instruction: action.target || '' })
-      : invoke('run_desktop_action', { action: { ...action, approved } })
+    return invoke('run_desktop_action', { action: { ...action, approved } })
   }
 
   window.settingsApi = {

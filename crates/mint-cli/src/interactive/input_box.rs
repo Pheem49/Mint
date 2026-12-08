@@ -97,7 +97,7 @@ pub struct MentionCandidate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MentionKind {
     Context,
-    Plugin,
+    Mcp,
     File,
     Folder,
 }
@@ -106,7 +106,7 @@ impl MentionKind {
     pub fn badge(&self) -> (&'static str, &'static str) {
         match self {
             MentionKind::Context => ("[Context]", crate::terminal_theme::ANSI_BLUE),
-            MentionKind::Plugin => ("[Plugin]", "\x1b[32m"),
+            MentionKind::Mcp => ("[MCP]", "\x1b[32m"),
             MentionKind::File => ("[File]", "\x1b[33m"),
             MentionKind::Folder => ("[Folder]", "\x1b[34m"),
         }
@@ -125,7 +125,7 @@ pub fn collect_mention_candidates_with_recents(
     let prefix = query.strip_prefix('@').unwrap_or(query).to_lowercase();
     let mut candidates = Vec::new();
 
-    // 1. Configured MCP servers (Plugins on top)
+    // 1. Configured MCP servers (on top)
     if let Ok(servers) = mint_core::list_mcp_servers() {
         for (name, srv) in servers {
             if srv.disabled {
@@ -135,7 +135,7 @@ pub fn collect_mention_candidates_with_recents(
                 candidates.push(MentionCandidate {
                     label: format!("@{name}"),
                     description: "Restrict this turn to this MCP server".to_string(),
-                    kind: MentionKind::Plugin,
+                    kind: MentionKind::Mcp,
                 });
             }
         }
@@ -2004,19 +2004,17 @@ mod tests {
     }
 
     #[test]
-    fn mention_candidates_order_plugins_before_builtins() {
+    fn mention_candidates_order_mcp_servers_before_builtins() {
         let temp_dir = std::env::current_dir().unwrap();
         let candidates = collect_mention_candidates("@", &temp_dir);
-        let first_plugin_idx = candidates
-            .iter()
-            .position(|c| c.kind == MentionKind::Plugin);
+        let first_mcp_idx = candidates.iter().position(|c| c.kind == MentionKind::Mcp);
         let first_context_idx = candidates
             .iter()
             .position(|c| c.kind == MentionKind::Context);
-        if let (Some(p_idx), Some(c_idx)) = (first_plugin_idx, first_context_idx) {
+        if let (Some(m_idx), Some(c_idx)) = (first_mcp_idx, first_context_idx) {
             assert!(
-                p_idx < c_idx,
-                "Plugins should appear before Builtin Contexts"
+                m_idx < c_idx,
+                "MCP servers should appear before Builtin Contexts"
             );
         }
     }

@@ -140,7 +140,7 @@ pub enum McpError {
     InvalidEnvironment,
     #[error("MCP server '{0}' is not configured")]
     MissingServer(String),
-    #[error("MCP server '{0}' is disabled. Re-enable it in Settings > Plugins to use it.")]
+    #[error("MCP server '{0}' is disabled. Re-enable it in MCP Servers (or via /mcp) to use it.")]
     Disabled(String),
     #[error(
         "MCP tool '{server}/{tool}' is not allowed by policy. To allow it, please run: /mcp allow {server} {tool} (or /mcp allow {server} * to allow all tools on this server)"

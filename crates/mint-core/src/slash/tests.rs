@@ -340,32 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn plugin_enable_disable_flips_native_gate() {
-        let mut cfg = MintConfig::default();
-
-        match execute(&req("/plugin enable docker"), &mut cfg) {
-            SlashResponse::Applied { effects, .. } => {
-                assert!(effects.contains(&SlashEffect::ConfigChanged));
-            }
-            other => panic!("expected Applied, got {:?}", serde_json::to_value(other)),
-        }
-        assert!(crate::native_plugin_enabled(&cfg, "docker"));
-        execute(&req("/plugin disable docker"), &mut cfg);
-        assert!(!crate::native_plugin_enabled(&cfg, "docker"));
-
-        // `/plugins` with no args still opens the GUI view.
-        assert!(matches!(
-            execute(&req("/plugins"), &mut cfg),
-            SlashResponse::Navigate { .. }
-        ));
-        // Unknown plugin name is rejected without touching config.
-        assert!(matches!(
-            execute(&req("/plugin enable nope"), &mut cfg),
-            SlashResponse::Message { .. }
-        ));
-    }
-
-    #[test]
     fn code_forwards_in_agent_mode() {
         let mut cfg = MintConfig::default();
         match execute(&req("/code fix the parser"), &mut cfg) {

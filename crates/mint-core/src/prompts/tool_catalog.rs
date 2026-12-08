@@ -570,28 +570,6 @@ fn all_tools() -> Vec<ToolSpec> {
             ),
         ),
         tool(
-            "run_plugin",
-            "Run a native plugin the user has explicitly enabled.",
-            schema(
-                json!({
-                    "name": {
-                        "type": "string",
-                        // Derived from `native_plugins()` so the schema, the
-                        // legacy prompt hint, and the actual dispatch table can
-                        // never drift. Runtime still rejects any plugin the user
-                        // hasn't enabled (`allowedNativePlugins` / per-plugin
-                        // toggle), so listing all of them here is safe.
-                        "enum": crate::native_plugins()
-                            .iter()
-                            .map(|p| p.name)
-                            .collect::<Vec<_>>()
-                    },
-                    "instruction": { "type": "string" }
-                }),
-                &["name", "instruction"],
-            ),
-        ),
-        tool(
             "mcp_tool",
             "Call a tool on a configured MCP server.",
             schema(

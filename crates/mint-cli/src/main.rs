@@ -18,7 +18,6 @@ mod interactive;
 mod markdown;
 mod mcp;
 mod onboard;
-mod plugins_cli;
 mod setup;
 mod skills;
 mod subagent_wizard;

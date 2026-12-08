@@ -93,7 +93,7 @@ Use `/help` to explore commands. See the [usage guide](docs/USAGE.md) for more.
   Hugging Face, and OpenAI-compatible endpoints.
 - **Remember and reuse:** keep conversation memory, search local knowledge,
   and install or create reusable agent skills.
-- **Connect and customize:** add MCP servers, ecosystem plugins, and Mint Mods
+- **Connect and customize:** add MCP servers and Mint Mods
   for custom panels, commands, and tool guards.
 - **Automate other tasks:** schedule work, run headless browser automation, analyze screenshots,
   generate images, or connect optional video-editing and avatar integrations.
@@ -160,7 +160,7 @@ exposing it beyond your machine. See
 ## Documentation
 
 - [Installation](docs/INSTALLATION.md) — dependencies, source builds, and first-run help.
-- [Usage and commands](docs/USAGE.md) — CLI, screenshots, skills, plugins, and MCP.
+- [Usage and commands](docs/USAGE.md) — CLI, screenshots, skills, and MCP.
 - [Configuration](docs/CONFIGURATION.md) — providers, local settings, safety, and privacy.
 - [Gateway and VPS](docs/GATEWAY.md) — messaging bridges, cron, and systemd operation.
 - [Mint Mods](docs/mods/README.md) — custom panels, commands, authoring, and testing.

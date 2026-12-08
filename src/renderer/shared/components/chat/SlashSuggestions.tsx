@@ -49,7 +49,7 @@ const CATEGORY_LABEL: Record<(typeof CATEGORY_ORDER)[number], string> = {
 interface ContextItem {
   label: string
   desc: string
-  kind: 'context' | 'plugin'
+  kind: 'context' | 'mcp'
 }
 
 const BUILTIN_CONTEXTS: ContextItem[] = [
@@ -138,8 +138,8 @@ const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function Slas
       .filter(([, srv]) => srv?.disabled !== true)
       .map(([name]) => ({
         label: `@${name}`,
-        desc: 'Restrict this message to this MCP server / plugin',
-        kind: 'plugin' as const,
+        desc: 'Restrict this message to this MCP server',
+        kind: 'mcp' as const,
       }))
     return [...mcp, ...BUILTIN_CONTEXTS].filter((c) => c.label.toLowerCase().includes(q))
   }, [mode, message, mcpServers])
@@ -335,7 +335,7 @@ const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function Slas
 
         {mode === 'at' &&
           atMatches.map((item, idx) =>
-            row(item, idx, item.label, item.desc, item.kind === 'plugin' ? '[Plugin]' : '[Context]'),
+            row(item, idx, item.label, item.desc, item.kind === 'mcp' ? '[MCP]' : '[Context]'),
           )}
       </div>
       <div className="slash-suggestions-hint">↑↓ select · Tab complete · Enter send · Esc close</div>

@@ -56,8 +56,6 @@ pub use integrations::bridge_health;
 pub use integrations::hooks;
 pub use integrations::mcp;
 pub use integrations::mcp_result;
-pub use integrations::oauth;
-pub use integrations::plugins;
 pub use integrations::webhooks;
 
 pub use search::files;
@@ -183,10 +181,6 @@ pub use orchestration::{
 pub use pictures::{
     PictureEntry, PictureError, delete_saved_picture, list_saved_pictures, parse_data_uri,
     save_chat_images, save_sent_image,
-};
-pub use plugins::{
-    NativePlugin, PluginError, execute_native_plugin, native_plugin_enabled, native_plugins,
-    set_native_plugin_enabled_in,
 };
 pub use repo_map::{RepoMapSummary, generate_repo_map};
 pub use safety::{

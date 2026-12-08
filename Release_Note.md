@@ -28,6 +28,13 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 - **Prevent Browser Password-Manager Autofill in Settings (`SettingsWindow.tsx`, `ApiKeyInput.tsx`, `ProviderAuthSelector.tsx`)**:
   - Added `type="search"` + `autoComplete="off"` on the Settings navigation search box and `autoComplete="new-password"` + password-manager ignore attributes on API Key and OAuth Client Secret inputs so browsers no longer autofill saved email/passwords into Settings fields.
 
+## Removal of Redundant Plugins System & Discord RPC (CLI, Desktop & Web)
+- **Consolidated Integrations Around MCP Servers (`crates/mint-core`, `crates/mint-cli`, `src-tauri`, `src/renderer`)**:
+  - Removed the legacy built-in Plugins subsystem (`plugins.rs`, `oauth.rs`, `plugins_cli.rs`, `PluginsView.tsx`, `PluginsTab.tsx`, `oauthManager.ts`, `nativePlugins.ts`), the `run_plugin` agent tool, `/api/oauth/*` endpoints, `mint plugins`, `/plugins`, `/plugin enable|disable`, and Desktop Discord Rich Presence (`discord_rpc.rs`).
+  - Removed Plugins navigation entries from the sidebar **More** popover, account menu, and **Settings** across Desktop UI and Web UI, and streamlined `mint setup` into a 2-step flow (Tools → Launch).
+  - Extracted shared SVG extension icons into `src/renderer/shared/constants/extensionIcons.tsx` for Skills, MCP Servers, Scheduled Tasks, and Linked Folders.
+  - Preserved the Gateway Email Bridge by moving Gmail OAuth token refresh and header sanitization directly into `crates/mint-core/src/integrations/channels.rs` (`mint gmail auth` continues to work unchanged).
+
 ## Version Bump to `v1.18.3` (Workspace-Wide)
 - Updated all workspace and app manifests from `1.18.2` to `1.18.3` across `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `apps/mint-companion/package.json`, `apps/mint-companion/src-tauri/tauri.conf.json`, `BUILD_AND_RELEASE.md`, `PRODUCT.md`, and CLI TUI labels (`wizard.rs`, `setup.rs`).
 
