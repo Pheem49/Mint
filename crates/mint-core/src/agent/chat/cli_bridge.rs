@@ -291,6 +291,7 @@ pub(crate) enum CliStreamChunk {
     ParentConversation(String),
     SubagentSpawn(SubagentSpawnEvent),
     ParentSystemMessage,
+    FatalError(String),
 }
 
 #[derive(Debug, Clone)]
@@ -1121,6 +1122,168 @@ fn summarize_cli_tool_result(
     }
 }
 
+fn extract_error_text(val: &Value) -> Option<String> {
+    for candidate in [
+        val.get("error").and_then(Value::as_str),
+        val.get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str),
+        val.get("message").and_then(Value::as_str),
+        val.get("result").and_then(Value::as_str),
+    ] {
+        if let Some(text) = candidate.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(text.to_string());
+        }
+    }
+    None
+}
+
+fn extract_cli_json_error(provider: &str, val: &Value) -> Option<String> {
+    match provider {
+        "gemini" => {
+            if let Some(ev) = val.get("event").and_then(Value::as_str) {
+                if ev.eq_ignore_ascii_case("error") {
+                    return extract_error_text(val)
+                        .or_else(|| Some("CLI reported an error".to_string()));
+                }
+                if ev.eq_ignore_ascii_case("result") {
+                    let is_err = val.get("is_error").and_then(Value::as_bool) == Some(true)
+                        || val
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| {
+                                s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
+                            })
+                        || val
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty());
+                    if is_err {
+                        return extract_error_text(val)
+                            .or_else(|| Some("CLI returned an error result".to_string()));
+                    }
+                }
+                if ev == "step_update" {
+                    if let Some(step) = val.get("step_update") {
+                        let is_agent_response = step.get("step_type").and_then(Value::as_str)
+                            == Some("agent_response");
+                        let failed_state = step
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| {
+                                s.eq_ignore_ascii_case("ERROR") || s.eq_ignore_ascii_case("FAILED")
+                            });
+                        if is_agent_response && failed_state {
+                            return extract_error_text(step)
+                                .or_else(|| Some("CLI agent response failed".to_string()));
+                        }
+                    }
+                }
+            }
+            match val.get("type").and_then(Value::as_str) {
+                Some("error") => {
+                    return extract_error_text(val)
+                        .or_else(|| Some("CLI reported an error".to_string()));
+                }
+                Some("result") => {
+                    let is_err = val.get("is_error").and_then(Value::as_bool) == Some(true)
+                        || val
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| {
+                                s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
+                            });
+                    if is_err {
+                        return extract_error_text(val)
+                            .or_else(|| Some("CLI returned an error result".to_string()));
+                    }
+                }
+                _ => {}
+            }
+            None
+        }
+        "anthropic" => match val.get("type").and_then(Value::as_str) {
+            Some("error") => {
+                extract_error_text(val).or_else(|| Some("Claude CLI reported an error".to_string()))
+            }
+            Some("result") if val.get("is_error").and_then(Value::as_bool) == Some(true) => {
+                extract_error_text(val)
+                    .or_else(|| Some("Claude CLI returned an error result".to_string()))
+            }
+            _ => None,
+        },
+        "openai" => match val.get("type").and_then(Value::as_str) {
+            Some("error") | Some("turn.failed") => {
+                extract_error_text(val).or_else(|| Some("Codex CLI turn failed".to_string()))
+            }
+            _ => None,
+        },
+        "opencode" => match val.get("type").and_then(Value::as_str) {
+            Some("error") => extract_error_text(val)
+                .or_else(|| Some("OpenCode CLI reported an error".to_string())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn format_cli_failure_error(
+    binary: &str,
+    exit_code: Option<i32>,
+    fatal_error: Option<&str>,
+    stderr: &str,
+    last_plain_stdout: Option<&str>,
+) -> String {
+    let detail = fatal_error
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let trimmed = stderr.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        })
+        .or_else(|| last_plain_stdout.map(str::trim).filter(|s| !s.is_empty()))
+        .map(str::to_string)
+        .unwrap_or_else(|| match exit_code {
+            Some(code) => format!("exited with status {code}"),
+            None => "exited unsuccessfully".to_string(),
+        });
+
+    let lower = detail.to_ascii_lowercase();
+    let is_auth_error = lower.contains("oauth session expired")
+        || lower.contains("failed to authenticate")
+        || lower.contains("authentication failed")
+        || lower.contains("not logged in")
+        || lower.contains("unauthenticated")
+        || lower.contains("unauthorized")
+        || lower.contains("token expired")
+        || lower.contains("login required");
+
+    let hint = if is_auth_error {
+        let bin_name = Path::new(binary)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(binary)
+            .to_ascii_lowercase();
+        match bin_name.as_str() {
+            "agy" => {
+                " (Sign in again in Antigravity or run 'agy' in a terminal; if another IDE/CLI session refreshed the token concurrently, retrying usually works.)"
+            }
+            "claude" => " (Run 'claude login' in a terminal to sign in again.)",
+            "codex" => " (Run 'codex login' in a terminal to sign in again.)",
+            "gemini" => " (Run 'gemini' in a terminal to sign in again.)",
+            _ => " (Sign in to the CLI again and retry.)",
+        }
+    } else {
+        ""
+    };
+
+    format!("CLI '{binary}' failed: {detail}{hint}")
+}
+
 /// Parses a single stdout line from a provider CLI into zero or more typed
 /// [`CliStreamChunk`] events (text deltas and normalized external tool lifecycle).
 pub(crate) fn extract_cli_stream_events(
@@ -1135,6 +1298,10 @@ pub(crate) fn extract_cli_stream_events(
     let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
         return vec![CliStreamChunk::TextDelta(format!("{trimmed}\n"))];
     };
+
+    if let Some(err) = extract_cli_json_error(provider, &val) {
+        return vec![CliStreamChunk::FatalError(err)];
+    }
 
     let mut events = Vec::new();
 
@@ -1839,17 +2006,30 @@ where
             buf
         });
 
-        let mut emitted_any = false;
+        let mut emitted_structured_text_since_error = false;
+        let mut fatal_error: Option<String> = None;
+        let mut last_plain_stdout: Option<String> = None;
         let mut usage_tokens = CliUsageTokens::default();
         let mut tool_tracker =
             CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
-                usage_tokens.update_from_json(&val);
+            let trimmed = line.trim();
+            let parsed_json = serde_json::from_str::<Value>(trimmed).ok();
+            if let Some(ref val) = parsed_json {
+                usage_tokens.update_from_json(val);
+            } else if !trimmed.is_empty() {
+                last_plain_stdout = Some(trimmed.to_string());
             }
             for chunk in extract_cli_stream_events(&provider_owned, &line, &mut tool_tracker) {
-                if matches!(chunk, CliStreamChunk::TextDelta(_)) {
-                    emitted_any = true;
+                match &chunk {
+                    CliStreamChunk::FatalError(err) => {
+                        fatal_error = Some(err.clone());
+                        emitted_structured_text_since_error = false;
+                    }
+                    CliStreamChunk::TextDelta(_) if parsed_json.is_some() => {
+                        emitted_structured_text_since_error = true;
+                    }
+                    _ => {}
                 }
                 let _ = tx.send(chunk);
             }
@@ -1862,13 +2042,25 @@ where
         }
         let stderr_text = stderr_handle.join().unwrap_or_default();
 
-        if !status.success() && !emitted_any {
-            let detail = if stderr_text.trim().is_empty() {
-                format!("exited with status {status}")
-            } else {
-                stderr_text.trim().to_string()
-            };
-            return Err(format!("CLI '{binary_for_task}' failed: {detail}"));
+        if !status.success() {
+            return Err(format_cli_failure_error(
+                &binary_for_task,
+                status.code(),
+                fatal_error.as_deref(),
+                &stderr_text,
+                last_plain_stdout.as_deref(),
+            ));
+        }
+        if let Some(err) = fatal_error.as_deref() {
+            if !emitted_structured_text_since_error {
+                return Err(format_cli_failure_error(
+                    &binary_for_task,
+                    status.code(),
+                    Some(err),
+                    &stderr_text,
+                    last_plain_stdout.as_deref(),
+                ));
+            }
         }
         Ok(usage_tokens)
     });
@@ -1976,6 +2168,7 @@ where
                             }
                         }
                     }
+                    CliStreamChunk::FatalError(_) => {}
                 }
             }
             _ = subagent_poll.tick(), if subagent_watcher.has_active() => {
@@ -2999,5 +3192,101 @@ mod tests {
         if bin == "agy" {
             assert!(gem_plan.windows(2).any(|w| w == ["--mode", "plan"]));
         }
+    }
+
+    #[test]
+    fn extracts_structured_cli_fatal_errors_without_breaking_tool_failures() {
+        let mut tracker = CliToolTracker::default();
+
+        // agy event:error
+        let agy_err = extract_cli_stream_events(
+            "gemini",
+            r#"{"event":"error","error":"Failed to authenticate: OAuth session expired and could not be refreshed"}"#,
+            &mut tracker,
+        );
+        assert_eq!(
+            agy_err,
+            vec![CliStreamChunk::FatalError(
+                "Failed to authenticate: OAuth session expired and could not be refreshed"
+                    .to_string()
+            )]
+        );
+
+        // agy event:result with status=error
+        let agy_res_err = extract_cli_stream_events(
+            "gemini",
+            r#"{"event":"result","status":"error","message":"Rate limit exceeded"}"#,
+            &mut tracker,
+        );
+        assert_eq!(
+            agy_res_err,
+            vec![CliStreamChunk::FatalError("Rate limit exceeded".to_string())]
+        );
+
+        // agy failed tool step is NOT a turn-fatal CLI error
+        let agy_tool_fail = extract_cli_stream_events(
+            "gemini",
+            r#"{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"tool","tool_name":"run_command","error":"git push failed"}}"#,
+            &mut tracker,
+        );
+        assert!(
+            !agy_tool_fail
+                .iter()
+                .any(|ev| matches!(ev, CliStreamChunk::FatalError(_)))
+        );
+
+        // claude result with is_error:true
+        let claude_err = extract_cli_stream_events(
+            "anthropic",
+            r#"{"type":"result","is_error":true,"result":"Not logged in"}"#,
+            &mut tracker,
+        );
+        assert_eq!(
+            claude_err,
+            vec![CliStreamChunk::FatalError("Not logged in".to_string())]
+        );
+
+        // codex turn.failed
+        let codex_err = extract_cli_stream_events(
+            "openai",
+            r#"{"type":"turn.failed","error":{"message":"Authentication failed"}}"#,
+            &mut tracker,
+        );
+        assert_eq!(
+            codex_err,
+            vec![CliStreamChunk::FatalError(
+                "Authentication failed".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn format_cli_failure_error_prioritizes_sources_and_adds_auth_hints() {
+        let auth_from_stdout = format_cli_failure_error(
+            "agy",
+            Some(1),
+            None,
+            "",
+            Some("Failed to authenticate: OAuth session expired and could not be refreshed"),
+        );
+        assert!(auth_from_stdout.contains("CLI 'agy' failed: Failed to authenticate: OAuth session expired"));
+        assert!(auth_from_stdout.contains("Antigravity"));
+
+        let claude_auth = format_cli_failure_error(
+            "/usr/local/bin/claude",
+            Some(1),
+            Some("Not logged in"),
+            "stderr ignored when fatal_error present",
+            None,
+        );
+        assert!(claude_auth.contains("Not logged in"));
+        assert!(claude_auth.contains("claude login"));
+        assert!(!claude_auth.contains("stderr ignored"));
+
+        let non_auth = format_cli_failure_error("codex", Some(2), None, "network timeout", None);
+        assert_eq!(non_auth, "CLI 'codex' failed: network timeout");
+
+        let bare_exit = format_cli_failure_error("agy", Some(137), None, "", None);
+        assert_eq!(bare_exit, "CLI 'agy' failed: exited with status 137");
     }
 }
