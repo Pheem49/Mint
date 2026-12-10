@@ -37,7 +37,6 @@ import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
-import { SubagentInspectorPanel } from '../activity/SubagentInspectorPanel'
 import { VirtualChatHistory, type VirtualChatHistoryHandle } from './VirtualChatHistory'
 import type { ArtifactFile } from '../../utils/artifacts'
 import { resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
@@ -46,7 +45,6 @@ import { shouldShowSessionDivider, formatSessionDividerLabel, createTrimmedImage
 import { useVoiceInput } from '@/voiceInput'
 import VoicePill from './VoicePill'
 import { useGeminiLiveVoice } from '../../utils/useGeminiLiveVoice'
-import GeminiLiveOverlay from './GeminiLiveOverlay'
 import { isSupportedDocument, SUPPORTED_DOCUMENT_ACCEPT } from '../../utils/documentTypes'
 import ModelSelectorPopover from './ModelSelectorPopover'
 import { worktreeTasksPlatform } from '../../platform'
@@ -68,6 +66,8 @@ import { catalogPlatform, conversationPlatform, runtimePlatform } from '../../pl
 const ArtifactPreviewPanel = lazy(() => import('../workspace/ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
 const RewindModal = lazy(() => import('./RewindModal').then(m => ({ default: m.RewindModal })))
 const CodeReviewPage = lazy(() => import('../workspace/CodeReviewPage'))
+const SubagentInspectorPanel = lazy(() => import('../activity/SubagentInspectorPanel').then(m => ({ default: m.SubagentInspectorPanel })))
+const GeminiLiveOverlay = lazy(() => import('./GeminiLiveOverlay'))
 
 export function shouldProbeOllamaModels(status?: RuntimeStatus | null, settingsConfig?: any): boolean {
   return status?.activeProvider === 'ollama' || Boolean(settingsConfig?.ollamaHost || settingsConfig?.ollamaModel)
@@ -571,15 +571,21 @@ export default function ChatPanel({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const isNearBottomRef = useRef(true)
   const scrollFrameRef = useRef<number | null>(null)
+  const scrollUiFrameRef = useRef<number | null>(null)
 
   const handleChatScroll = useCallback(() => {
-    const el = chatContainerRef.current
-    if (!el) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    const nearBottom = distanceFromBottom <= 240
-    setShowScrollToBottom(!nearBottom)
-    isNearBottomRef.current = nearBottom
-    setStickyPromptIndex(virtualHistoryRef.current?.getTopPassedIndex() ?? null)
+    if (scrollUiFrameRef.current !== null) return
+    scrollUiFrameRef.current = window.requestAnimationFrame(() => {
+      scrollUiFrameRef.current = null
+      const el = chatContainerRef.current
+      if (!el) return
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      const nearBottom = distanceFromBottom <= 240
+      setShowScrollToBottom((prev) => (prev === !nearBottom ? prev : !nearBottom))
+      isNearBottomRef.current = nearBottom
+      const topPassed = virtualHistoryRef.current?.getTopPassedIndex() ?? null
+      setStickyPromptIndex((prev) => (prev === topPassed ? prev : topPassed))
+    })
   }, [])
 
   const scheduleScrollToLatest = useCallback(() => {
@@ -607,6 +613,7 @@ export default function ChatPanel({
 
   useEffect(() => () => {
     if (scrollFrameRef.current !== null) window.cancelAnimationFrame(scrollFrameRef.current)
+    if (scrollUiFrameRef.current !== null) window.cancelAnimationFrame(scrollUiFrameRef.current)
   }, [])
 
   useEffect(() => {
@@ -1474,6 +1481,80 @@ export default function ChatPanel({
         ? liveUserText.replace(/\s+/g, ' ').trim()
         : ''
 
+  const renderChatRow = useCallback((index: number) => {
+    const interaction = visibleInteractions[index]
+    return (
+      <Fragment key={interaction.id}>
+        {index > 0 && shouldShowSessionDivider(visibleInteractions[index - 1].createdAt, interaction.createdAt) && (
+          <div className="system-event-divider">
+            <div className="system-event-line" />
+            <div className="system-event-pill">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+              </svg>
+              <span>{formatSessionDividerLabel(interaction.createdAt)}</span>
+            </div>
+            <div className="system-event-line" />
+          </div>
+        )}
+        <ChatMessageItem
+          interaction={interaction}
+          copiedId={copiedId}
+          onEditMessage={handleEditMessage}
+          onResendFrom={onResendFrom}
+          speakingText={speakingText}
+          agentActivitySnapshots={agentActivitySnapshots}
+          openActivityIds={openActivityIds}
+          thinkingExpanded={thinkingExpanded}
+          onThinkingExpandedChange={onThinkingExpandedChange}
+          handleCopyMessage={handleCopyMessage}
+          speak={speak}
+          toggleActivity={toggleActivity}
+          chatId={chatId}
+          workspacePath={workspacePath}
+          onReferenceFile={handleReferenceFile}
+          customProviders={settingsConfig?.customProviders}
+          onOpenArtifact={openArtifact}
+          onOpenReview={openAllConversationReview}
+          onRewindRequest={handleRewindRequest}
+          onRewindError={handleRewindError}
+          activeSubagentName={
+            inspectedSubagent?.turnId === String(interaction.id)
+              ? inspectedSubagent.subagentName
+              : null
+          }
+          onInspectSubagent={handleInspectSubagent}
+          attachedImages={attachedImagesByInteractionId.get(Number(interaction.id))}
+        />
+      </Fragment>
+    )
+  }, [
+    visibleInteractions,
+    copiedId,
+    handleEditMessage,
+    onResendFrom,
+    speakingText,
+    agentActivitySnapshots,
+    openActivityIds,
+    thinkingExpanded,
+    onThinkingExpandedChange,
+    handleCopyMessage,
+    speak,
+    toggleActivity,
+    chatId,
+    workspacePath,
+    handleReferenceFile,
+    settingsConfig?.customProviders,
+    openArtifact,
+    openAllConversationReview,
+    handleRewindRequest,
+    handleRewindError,
+    inspectedSubagent,
+    handleInspectSubagent,
+    attachedImagesByInteractionId,
+  ])
+
   const liveTurn = sending || pendingApproval ? (
     <>
       {sending && (
@@ -1783,55 +1864,7 @@ export default function ChatPanel({
         )}
         <VirtualChatHistory key={chatId} ref={virtualHistoryRef} items={visibleInteractions}
           scrollRef={chatContainerRef} hasOlder={hasOlder}
-          renderRow={(index) => {
-            const interaction = visibleInteractions[index]
-            return (
-              <Fragment key={interaction.id}>
-                {index > 0 && shouldShowSessionDivider(visibleInteractions[index - 1].createdAt, interaction.createdAt) && (
-                  <div className="system-event-divider">
-                    <div className="system-event-line" />
-                    <div className="system-event-pill">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <circle cx="12" cy="12" r="9" />
-                        <polyline points="12 7 12 12 15.5 14" />
-                      </svg>
-                      <span>{formatSessionDividerLabel(interaction.createdAt)}</span>
-                    </div>
-                    <div className="system-event-line" />
-                  </div>
-                )}
-                <ChatMessageItem
-                  interaction={interaction}
-                  copiedId={copiedId}
-                  onEditMessage={handleEditMessage}
-                  onResendFrom={onResendFrom}
-                  speakingText={speakingText}
-                  agentActivitySnapshots={agentActivitySnapshots}
-                  openActivityIds={openActivityIds}
-                  thinkingExpanded={thinkingExpanded}
-                  onThinkingExpandedChange={onThinkingExpandedChange}
-                  handleCopyMessage={handleCopyMessage}
-                  speak={speak}
-                  toggleActivity={toggleActivity}
-                  chatId={chatId}
-                  workspacePath={workspacePath}
-                  onReferenceFile={handleReferenceFile}
-                  customProviders={settingsConfig?.customProviders}
-                  onOpenArtifact={openArtifact}
-                  onOpenReview={openAllConversationReview}
-                  onRewindRequest={handleRewindRequest}
-                  onRewindError={handleRewindError}
-                  activeSubagentName={
-                    inspectedSubagent?.turnId === String(interaction.id)
-                      ? inspectedSubagent.subagentName
-                      : null
-                  }
-                  onInspectSubagent={handleInspectSubagent}
-                  attachedImages={attachedImagesByInteractionId.get(Number(interaction.id))}
-                />
-              </Fragment>
-            )
-          }}
+          renderRow={renderChatRow}
           tail={liveTurn} />
         {showScrollToBottom && (
           <button
@@ -2287,39 +2320,41 @@ export default function ChatPanel({
         const useSidePanel = Boolean(tools?.onOpenLive)
         if (useSidePanel && !tools?.livePanelTarget) return null
         const liveNode = (
-          <GeminiLiveOverlay
-            variant={useSidePanel ? 'panel' : 'overlay'}
-            status={
-              geminiLive.errorMessage
-                ? 'error'
-                : !geminiLive.isRecording
-                ? 'connecting'
-                : geminiLive.isPaused
-                ? 'paused'
-                : geminiLive.isSpeaking
-                ? 'speaking'
-                : geminiLive.voiceAwaitingResponse
-                ? 'thinking'
-                : 'listening'
-            }
-            userTranscript={geminiLive.userTranscript}
-            assistantTranscript={geminiLive.assistantTranscript}
-            isPaused={geminiLive.isPaused}
-            analyserRef={geminiLive.analyserRef}
-            onTogglePause={geminiLive.togglePause}
-            onEndCall={() => {
-              geminiLive.setVoiceMode(false)
-              tools?.onCloseLive?.()
-            }}
-            voice={settingsConfig?.geminiLiveVoice || 'Puck'}
-            voices={GEMINI_LIVE_VOICES}
-            pendingApproval={pendingApproval}
-            onApproval={onApproval}
-            onChangeVoice={async (voiceName) => {
-              await onSetGeminiLiveVoice(voiceName)
-              geminiLive.restart()
-            }}
-          />
+          <Suspense fallback={null}>
+            <GeminiLiveOverlay
+              variant={useSidePanel ? 'panel' : 'overlay'}
+              status={
+                geminiLive.errorMessage
+                  ? 'error'
+                  : !geminiLive.isRecording
+                  ? 'connecting'
+                  : geminiLive.isPaused
+                  ? 'paused'
+                  : geminiLive.isSpeaking
+                  ? 'speaking'
+                  : geminiLive.voiceAwaitingResponse
+                  ? 'thinking'
+                  : 'listening'
+              }
+              userTranscript={geminiLive.userTranscript}
+              assistantTranscript={geminiLive.assistantTranscript}
+              isPaused={geminiLive.isPaused}
+              analyserRef={geminiLive.analyserRef}
+              onTogglePause={geminiLive.togglePause}
+              onEndCall={() => {
+                geminiLive.setVoiceMode(false)
+                tools?.onCloseLive?.()
+              }}
+              voice={settingsConfig?.geminiLiveVoice || 'Puck'}
+              voices={GEMINI_LIVE_VOICES}
+              pendingApproval={pendingApproval}
+              onApproval={onApproval}
+              onChangeVoice={async (voiceName) => {
+                await onSetGeminiLiveVoice(voiceName)
+                geminiLive.restart()
+              }}
+            />
+          </Suspense>
         )
         return useSidePanel && tools?.livePanelTarget
           ? createPortal(liveNode, tools.livePanelTarget)

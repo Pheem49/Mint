@@ -866,7 +866,7 @@ export function ArtifactPreviewPanel({
           <WorkspaceMediaPreview key={artifact.url || mediaUrl} kind={artifactType} url={artifact.url || mediaUrl} fallbackUrl={artifact.fallbackUrl || mediaFallbackUrl} path={filePath} root={sourceWorkspace} mimeType={artifact.mimeType} />
         ) : activeTab === 'code' ? (
           <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
-            <ChatCodeBlock code={content} language={language} />
+            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers />
           </div>
         ) : artifactType === 'html' ? (
           <div
@@ -1051,7 +1051,7 @@ export function ArtifactPreviewPanel({
           </div>
         ) : (
           <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
-            <ChatCodeBlock code={content} language={language} />
+            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers />
           </div>
         )}
       </div>

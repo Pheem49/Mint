@@ -25,10 +25,11 @@ const {
 } = catalogPlatform
 
 import ChatPanel, { type ConversationActions, type ConversationViewModel } from '../chat/ChatPanel'
-import ScreenCaptureDialog from '../studio/ScreenCaptureDialog'
 import DashboardSidebar, { type DashboardView } from './DashboardSidebar'
-import DesktopTitlebar from './DesktopTitlebar'
 import ErrorNotice from './ErrorNotice'
+
+const ScreenCaptureDialog = lazy(() => import('../studio/ScreenCaptureDialog'))
+const DesktopTitlebar = lazy(() => import('./DesktopTitlebar'))
 import type { ToolSurface } from '../workspace/ToolSurfacePage'
 import SessionSources from '../workspace/SessionSources'
 import { shouldPollSessionSources, useSessionSources } from '../../utils/useSessionSources'
@@ -1857,42 +1858,46 @@ export default function MintDashboard() {
   return (
     <div className={`app-container ${startupReady ? '' : 'is-loading'}`}>
       {screenCaptureOpen && (
-        <ScreenCaptureDialog
-          onClose={() => setScreenCaptureOpen(false)}
-          onAttach={attachScreenCapture}
-          capture={() => captureScreenForChat(isDesktopApp)}
-          onLiveTranslate={isDesktopApp ? () => { void startLiveTranslation() } : undefined}
-        />
+        <Suspense fallback={null}>
+          <ScreenCaptureDialog
+            onClose={() => setScreenCaptureOpen(false)}
+            onAttach={attachScreenCapture}
+            capture={() => captureScreenForChat(isDesktopApp)}
+            onLiveTranslate={isDesktopApp ? () => { void startLiveTranslation() } : undefined}
+          />
+        </Suspense>
       )}
       {isDesktopApp && (
-        <DesktopTitlebar
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-          onNewChat={() => clearHistory('New chat')}
-          onOpenWorkspace={() => selectWorkspace(undefined, true)}
-          onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
-          onOpenTerminal={openTerminalSurface}
-          onOpenBrowser={() => openNativeBrowser()}
-          toolsPanelOpen={showToolsPanel}
-          backgroundTaskCount={backgroundTaskCount}
-          onToggleToolsPanel={() => {
-            if (!toolsPanelAllowed) {
-              changeView('chat')
-              setToolsPanelOpen(true)
-            } else {
-              setToolsPanelOpen((open) => !open)
-            }
-          }}
-          onOpenSettings={() => changeView('settings')}
-          onCheckForUpdates={checkForUpdatesFromMenu}
-          onShowAbout={() => showToast('Mint Agent — AI workspace')}
-          workspacePath={workspacePath}
-          workspaceActive={view === 'workspace' && !showToolsPanel}
-          workspaceRevision={workspaceRefreshRevision}
-          sending={sending}
-          onWorkspaceUndoError={showToast}
-          onRefreshWorkspace={() => setWorkspaceRefreshRevision((revision) => revision + 1)}
-        />
+        <Suspense fallback={null}>
+          <DesktopTitlebar
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={toggleSidebar}
+            onNewChat={() => clearHistory('New chat')}
+            onOpenWorkspace={() => selectWorkspace(undefined, true)}
+            onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
+            onOpenTerminal={openTerminalSurface}
+            onOpenBrowser={() => openNativeBrowser()}
+            toolsPanelOpen={showToolsPanel}
+            backgroundTaskCount={backgroundTaskCount}
+            onToggleToolsPanel={() => {
+              if (!toolsPanelAllowed) {
+                changeView('chat')
+                setToolsPanelOpen(true)
+              } else {
+                setToolsPanelOpen((open) => !open)
+              }
+            }}
+            onOpenSettings={() => changeView('settings')}
+            onCheckForUpdates={checkForUpdatesFromMenu}
+            onShowAbout={() => showToast('Mint Agent — AI workspace')}
+            workspacePath={workspacePath}
+            workspaceActive={view === 'workspace' && !showToolsPanel}
+            workspaceRevision={workspaceRefreshRevision}
+            sending={sending}
+            onWorkspaceUndoError={showToast}
+            onRefreshWorkspace={() => setWorkspaceRefreshRevision((revision) => revision + 1)}
+          />
+        </Suspense>
       )}
       {notificationNotice && (
         <section className="mint-notification-notice" role="status" data-kind={notificationNotice.type}>

@@ -1,7 +1,20 @@
+import { lazy, Suspense } from 'react'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { Button } from './button'
-import { VoicePoweredOrb } from './voice-powered-orb'
+import './voice-powered-orb.css'
 import './error-recovery.css'
+
+const OrbFallback = () => (
+  <div className="w-full h-full relative voice-powered-orb" data-fallback="true" aria-hidden="true">
+    <span className="voice-powered-orb__fallback" />
+  </div>
+)
+
+const VoicePoweredOrb = lazy(() =>
+  import('./voice-powered-orb')
+    .then((m) => ({ default: m.VoicePoweredOrb }))
+    .catch(() => ({ default: OrbFallback })),
+)
 
 export interface ErrorRecoveryProps {
   onBackToChat: () => void
@@ -14,7 +27,9 @@ export function ErrorRecovery({ onBackToChat, onRefresh }: ErrorRecoveryProps) {
     <main className="error-recovery" style={{ flex: 1, minHeight: 0, overflowY: 'auto', color: 'var(--text-primary, #f4f4f5)' }}>
       <div className="error-recovery-content">
         <div className="error-recovery-orb" style={{ width: 'min(280px, 60vw, 34vh)', aspectRatio: '1' }}>
-          <VoicePoweredOrb animate={false} enableVoiceControl={false} hue={0} />
+          <Suspense fallback={<OrbFallback />}>
+            <VoicePoweredOrb animate={false} enableVoiceControl={false} hue={0} />
+          </Suspense>
         </div>
         <div className="error-recovery-copy" role="alert">
           <p className="error-recovery-label">APPLICATION ERROR</p>

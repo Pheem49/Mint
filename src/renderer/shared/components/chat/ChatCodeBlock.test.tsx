@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ChatCodeBlock } from './ChatCodeBlock'
 
 describe('ChatCodeBlock', () => {
-  it('hides line numbers for short snippets of 5 lines or fewer', () => {
+  it('hides line numbers and toggle button for short snippets of 5 lines or fewer by default', () => {
     const code5Lines = [
       '# ImageMagick snippet',
       'mkdir -p optimized',
@@ -14,9 +14,10 @@ describe('ChatCodeBlock', () => {
 
     const markup = renderToStaticMarkup(<ChatCodeBlock code={code5Lines} language="bash" />)
     expect(markup).not.toContain('chat-code-line-num')
+    expect(markup).not.toContain('chat-code-toggle-lines-btn')
   })
 
-  it('shows line numbers for longer code blocks with more than 5 lines', () => {
+  it('hides line numbers by default for longer chat blocks while exposing a clear Lines toggle button', () => {
     const code6Lines = [
       'def fn():',
       '    line1 = 1',
@@ -27,7 +28,23 @@ describe('ChatCodeBlock', () => {
     ].join('\n')
 
     const markup = renderToStaticMarkup(<ChatCodeBlock code={code6Lines} language="python" />)
-    expect(markup).toContain('chat-code-line-num')
+    expect(markup).not.toContain('chat-code-line-num')
     expect(markup).toContain('chat-code-toggle-lines-btn')
+    expect(markup).toContain('aria-pressed="false"')
+    expect(markup).toContain('Show line numbers')
+    expect(markup).toContain('Lines')
+    expect(markup).not.toContain('>#<')
+  })
+
+  it('shows line numbers by default when defaultShowLineNumbers is enabled (e.g. file previews)', () => {
+    const code3Lines = ['const a = 1', 'const b = 2', 'export default a + b'].join('\n')
+
+    const markup = renderToStaticMarkup(
+      <ChatCodeBlock code={code3Lines} language="typescript" defaultShowLineNumbers />,
+    )
+    expect(markup).toContain('chat-code-line-num')
+    expect(markup).toContain('chat-code-toggle-lines-btn is-active')
+    expect(markup).toContain('aria-pressed="true"')
+    expect(markup).toContain('Hide line numbers')
   })
 })

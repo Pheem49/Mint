@@ -2,10 +2,11 @@ import '../../../src/css/tool-surfaces.css'
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode, DragEvent as ReactDragEvent } from 'react'
 import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
-import TerminalDock from './TerminalDock'
 import type { FileChange } from '../../types'
 import { ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, Layers, ChevronLeft, ChevronRight } from 'lucide-react'
 import { WORKSPACE_FILE_MIME, parseWorkspaceFileDrag, setWorkspaceDragData, type WorkspaceFileDrag } from '../../utils/workspaceDrag'
+
+const TerminalDock = lazy(() => import('./TerminalDock'))
 
 const ArtifactPreviewPanel = lazy(() => import('./ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
 const CodeReviewPage = lazy(() => import('./CodeReviewPage'))
@@ -841,15 +842,16 @@ export default function ToolSurfacePage({
           </Suspense>
         )}
         {surfaces.filter((surface): surface is Extract<ToolSurface, { kind: 'terminal' }> => surface.kind === 'terminal').map((surface) => (
-          <TerminalDock
-            key={surface.id}
-            visible={Boolean(active && surface.id === active.id)}
-            page
-            size={terminalSize}
-            cwd={workspacePath}
-            onClose={() => onClose(surface.id)}
-            onResize={onResizeTerminal}
-          />
+          <Suspense key={surface.id} fallback={null}>
+            <TerminalDock
+              visible={Boolean(active && surface.id === active.id)}
+              page
+              size={terminalSize}
+              cwd={workspacePath}
+              onClose={() => onClose(surface.id)}
+              onResize={onResizeTerminal}
+            />
+          </Suspense>
         ))}
       </div>
     </section>

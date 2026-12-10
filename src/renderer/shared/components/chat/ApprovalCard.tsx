@@ -3,10 +3,13 @@
  * Claude Desktop styled interactive Choice Cards for tool & action approvals.
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
-import React, { useState, useEffect } from 'react'
+import React, { lazy, Suspense, useState, useEffect } from 'react'
 import { renderApprovalDetails, renderDiff } from '../../utils/approval'
 import { FormattedMessage } from '../../utils/markdown'
-import { DiffReviewModal } from './DiffReviewModal'
+
+const DiffReviewModal = lazy(() =>
+  import('./DiffReviewModal').then((m) => ({ default: m.DiffReviewModal })),
+)
 
 interface Props {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -397,21 +400,23 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
       </div>
 
       {showDiffModal && diffText && (
-        <DiffReviewModal
-          isOpen={showDiffModal}
-          onClose={() => setShowDiffModal(false)}
-          filePath={targetFilePath}
-          diffText={diffText}
-          isDangerous={details.isDangerous}
-          onApprove={() => {
-            setShowDiffModal(false)
-            onApproval(true)
-          }}
-          onReject={() => {
-            setShowDiffModal(false)
-            onApproval(false)
-          }}
-        />
+        <Suspense fallback={null}>
+          <DiffReviewModal
+            isOpen={showDiffModal}
+            onClose={() => setShowDiffModal(false)}
+            filePath={targetFilePath}
+            diffText={diffText}
+            isDangerous={details.isDangerous}
+            onApprove={() => {
+              setShowDiffModal(false)
+              onApproval(true)
+            }}
+            onReject={() => {
+              setShowDiffModal(false)
+              onApproval(false)
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )
