@@ -296,7 +296,7 @@ pub fn spawn_auto_memory_update(
         if run_profile
             && let Err(e) = auto_extract_and_update_memory(&config, &user_text, &ai_text).await
         {
-            eprintln!("Auto memory update failed: {:?}", e);
+            crate::log_background_warning(format!("Auto memory update failed: {:?}", e));
         }
         // Second, independent background pass: pull any durable fact/preference/
         // decision the user just stated into the structured `facts` table so it
@@ -316,7 +316,7 @@ pub fn spawn_auto_memory_update(
         )
         .await
         {
-            eprintln!("Auto fact extraction failed: {:?}", e);
+            crate::log_background_warning(format!("Auto fact extraction failed: {:?}", e));
         }
     });
 }

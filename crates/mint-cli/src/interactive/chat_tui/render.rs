@@ -33,12 +33,19 @@ pub(super) struct PromptJumpTarget {
     pub(super) max_scroll: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ActivityToggleTarget {
+    pub(super) area: Rect,
+    pub(super) group_key: usize,
+}
+
 #[derive(Default)]
 pub(super) struct RenderAreas {
     pub(super) transcript: Option<Rect>,
     pub(super) back_to_bottom: Option<Rect>,
     pub(super) sticky_prompt: Option<PromptJumpTarget>,
     pub(super) visible_prompt_jumps: Vec<PromptJumpTarget>,
+    pub(super) visible_activity_toggles: Vec<ActivityToggleTarget>,
     pub(super) composer: Option<Rect>,
     pub(super) watermark: Option<Rect>,
 }
@@ -64,12 +71,6 @@ impl ChatViewState {
             tick,
         ));
         let status_height = (status_lines.len() as u16).min(8);
-        fn accent_logo_line(text: &str) -> Line<'static> {
-            Line::styled(
-                text.to_owned(),
-                Style::default().fg(crate::terminal_theme::ACCENT),
-            )
-        }
 
         fn format_tool_status_line(line: &str) -> Line<'static> {
             if line.trim_start().starts_with('│') {
@@ -289,7 +290,7 @@ impl ChatViewState {
             Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(6),
+                    Constraint::Length(0),
                     Constraint::Min(1),
                     Constraint::Length(dialog_status_height),
                     Constraint::Length(dialog_height),
@@ -299,23 +300,24 @@ impl ChatViewState {
             Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(6),
+                    Constraint::Length(0),
                     Constraint::Min(3),
                     Constraint::Length(status_height),
                     Constraint::Length(thought_height),
                 ])
                 .split(main_area)
         } else {
+            let footer_height = if main_area.height >= 14 { 2 } else { 1 };
             Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(6),
+                    Constraint::Length(0),
                     Constraint::Min(3),
                     Constraint::Length(status_height),
                     Constraint::Length(suggestion_height),
                     Constraint::Length(composer_height),
                     Constraint::Length(swarm_height),
-                    Constraint::Length(1),
+                    Constraint::Length(footer_height),
                 ])
                 .split(main_area)
         };
@@ -338,92 +340,9 @@ impl ChatViewState {
             .min(rows[1].height.saturating_sub(2));
         rows[1].height = rows[1].height.saturating_sub(band_height);
         let mod_band_area = Rect::new(rows[1].x, rows[1].bottom(), rows[1].width, band_height);
-        let line1_text = format!(
-            "[Mint] v{} | Active AI: {}",
-            env!("CARGO_PKG_VERSION"),
-            self.provider
-        );
-        let now = chrono::Local::now();
-        let buddhist_year = now.format("%Y").to_string().parse::<i32>().unwrap_or(2026) + 543;
-        let line2_text = format!(
-            "{}/{:02}/{} {:02}:{:02} • {}",
-            now.format("%d"),
-            now.format("%m"),
-            buddhist_year,
-            now.format("%H"),
-            now.format("%M"),
-            self.model
-        );
-        let content_width = line1_text.chars().count().max(line2_text.chars().count());
-        let box_width = (content_width + 4) as u16;
 
-        let header_columns = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Length(37),
-                Constraint::Length(box_width),
-                Constraint::Min(0),
-            ])
-            .split(rows[0]);
-        let logo = Text::from(vec![
-            accent_logo_line(" __  __ _       _    ___ _    ___"),
-            accent_logo_line(r"|  \/  (_)_ __ | |_ / __| |  |_ _|"),
-            accent_logo_line(r"| |\/| | | '_ \|  _| (__| |__ | |"),
-            accent_logo_line(r"|_|  |_|_|_| |_|\___|\___|\___|___|"),
-        ]);
-        frame.render_widget(Paragraph::new(logo), header_columns[0]);
-
-        let details = Text::from(vec![
-            Line::from(vec![
-                Span::raw(" "),
-                Span::styled(
-                    "[Mint] ",
-                    Style::default()
-                        .fg(crate::terminal_theme::ACCENT)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!(
-                        "v{} | Active AI: {}",
-                        env!("CARGO_PKG_VERSION"),
-                        self.provider
-                    ),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            Line::from(vec![
-                Span::raw(" "),
-                Span::styled(
-                    line2_text,
-                    Style::default().fg(crate::terminal_theme::MUTED),
-                ),
-            ]),
-        ]);
-        let details_area = ratatui::layout::Rect {
-            y: rows[0].y,
-            height: 4,
-            ..header_columns[1]
-        };
-        frame.render_widget(
-            Paragraph::new(details).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
-            ),
-            details_area,
-        );
-        let help_area = ratatui::layout::Rect {
-            y: rows[0].y + 4,
-            height: 1,
-            ..rows[0]
-        };
-        frame.render_widget(
-            Paragraph::new("Type naturally or /help. F7: Mods. F6: Classic CLI. Ctrl+D exits."),
-            help_area,
-        );
-
-        let (transcript_text, user_anchors) = self.transcript_text_with_user_anchors(rows[1].width);
+        let (transcript_text, user_anchors, activity_anchors) =
+            self.render_transcript_text_with_anchors(rows[1].width);
         let transcript = TranscriptLayout::new(transcript_text, rows[1].width);
         let total = transcript.height;
         let max_scroll = total.saturating_sub(rows[1].height as usize);
@@ -467,7 +386,7 @@ impl ChatViewState {
                     let bg = Style::default()
                         .fg(crate::terminal_theme::TEXT)
                         .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND);
-                    let prefix = " You › ";
+                    let prefix = " › ";
                     let suffix = " ↑ ";
                     let prefix_w = UnicodeWidthStr::width(prefix);
                     let suffix_w = UnicodeWidthStr::width(suffix);
@@ -479,9 +398,8 @@ impl ChatViewState {
                         Span::styled(
                             prefix,
                             Style::default()
-                                .fg(crate::terminal_theme::BLUE)
-                                .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)
-                                .add_modifier(Modifier::BOLD),
+                                .fg(crate::terminal_theme::MUTED)
+                                .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND),
                         ),
                         Span::styled(clipped, bg),
                         Span::styled(" ".repeat(pad), bg),
@@ -534,24 +452,69 @@ impl ChatViewState {
                 }
             }
         }
-        if self.transcript.is_empty() && self.dialog.is_none() && self.thought_modal.is_none() {
-            let watermark_height = WATERMARK_HEIGHT.min(rows[1].height);
-            let watermark_width = WATERMARK_WIDTH.min(rows[1].width);
-            let watermark_area = Rect::new(
-                rows[1].x + rows[1].width.saturating_sub(watermark_width) / 2,
-                rows[1].y + rows[1].height.saturating_sub(WATERMARK_HEIGHT) / 2,
-                watermark_width,
-                watermark_height,
-            );
-            let watermark = mint_m_watermark(
-                self.watermark_animating.then_some(self.watermark_frame),
-                watermark_height as usize,
-            );
-            frame.render_widget(
-                Paragraph::new(watermark).alignment(ratatui::layout::Alignment::Center),
-                watermark_area,
-            );
+        let mut visible_activity_toggles = Vec::new();
+        if self.dialog.is_none() && self.thought_modal.is_none() && rows[1].height > 0 {
+            let sticky_rows = usize::from(sticky_prompt.is_some());
+            let view_start = scroll + sticky_rows;
+            let view_end = scroll + rows[1].height as usize;
+            let bar_width = rows[1].width.saturating_sub(1).max(1);
+            for anchor in &activity_anchors {
+                let start_row = transcript
+                    .row_starts
+                    .get(anchor.line)
+                    .copied()
+                    .unwrap_or(0);
+                let end_row = transcript
+                    .row_starts
+                    .get(anchor.line + 1)
+                    .copied()
+                    .unwrap_or(total)
+                    .max(start_row + 1);
+                if end_row <= view_start || start_row >= view_end {
+                    continue;
+                }
+                let clipped_start = start_row.max(view_start);
+                let clipped_end = end_row.min(view_end);
+                if clipped_end > clipped_start {
+                    let y = rows[1].y + (clipped_start - scroll) as u16;
+                    let h = (clipped_end - clipped_start) as u16;
+                    visible_activity_toggles.push(ActivityToggleTarget {
+                        area: Rect::new(rows[1].x, y, bar_width, h),
+                        group_key: anchor.group_key,
+                    });
+                }
+            }
         }
+        let empty_watermark_area = if self.transcript.is_empty()
+            && self.dialog.is_none()
+            && self.thought_modal.is_none()
+        {
+            let banner_rows = (total as u16).min(rows[1].height);
+            let avail_h = rows[1].height.saturating_sub(banner_rows);
+            let watermark_height = WATERMARK_HEIGHT.min(avail_h);
+            let watermark_width = WATERMARK_WIDTH.min(rows[1].width);
+            if watermark_height > 0 && watermark_width > 0 {
+                let area = Rect::new(
+                    rows[1].x + rows[1].width.saturating_sub(watermark_width) / 2,
+                    rows[1].y + banner_rows + avail_h.saturating_sub(watermark_height) / 2,
+                    watermark_width,
+                    watermark_height,
+                );
+                let watermark = mint_m_watermark(
+                    self.watermark_animating.then_some(self.watermark_frame),
+                    watermark_height as usize,
+                );
+                frame.render_widget(
+                    Paragraph::new(watermark).alignment(ratatui::layout::Alignment::Center),
+                    area,
+                );
+                Some(area)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if max_scroll > 0 {
             // Paragraph scroll ranges from 0 to content - viewport, while
             // Ratatui's scrollbar position ranges from 0 to content - 1.
@@ -563,7 +526,13 @@ impl ChatViewState {
                 .viewport_content_length(rows[1].height as usize)
                 .position(scrollbar_position);
             frame.render_stateful_widget(
-                Scrollbar::new(ScrollbarOrientation::VerticalRight),
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .begin_symbol(None)
+                    .end_symbol(None)
+                    .track_symbol(Some("│"))
+                    .track_style(Style::default().fg(crate::terminal_theme::SUBTLE))
+                    .thumb_symbol("┃")
+                    .thumb_style(Style::default().fg(crate::terminal_theme::MUTED)),
                 rows[1],
                 &mut bar,
             );
@@ -581,11 +550,12 @@ impl ChatViewState {
                 width,
                 1,
             );
+            frame.render_widget(ratatui::widgets::Clear, area);
             frame.render_widget(
                 Paragraph::new(BACK_TO_BOTTOM_LABEL).style(
                     Style::default()
-                        .fg(crate::terminal_theme::ACCENT)
-                        .bg(crate::terminal_theme::PANEL_BACKGROUND)
+                        .fg(crate::terminal_theme::BLUE)
+                        .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)
                         .add_modifier(Modifier::BOLD),
                 ),
                 area,
@@ -1726,7 +1696,18 @@ impl ChatViewState {
                     Span::styled(path_text, Style::default().fg(crate::terminal_theme::MUTED)),
                 ])
             };
-            frame.render_widget(Paragraph::new(footer), rows[6]);
+            let footer_lines = if rows[6].height >= 2 {
+                vec![
+                    footer,
+                    Line::styled(
+                        " ? /help · F7 mods · F6 classic · Ctrl+T thought · Ctrl+D exit",
+                        Style::default().fg(crate::terminal_theme::MUTED),
+                    ),
+                ]
+            } else {
+                vec![footer]
+            };
+            frame.render_widget(Paragraph::new(footer_lines), rows[6]);
 
             if !self.selection_mode {
                 let row_start = self.cursor.saturating_sub(cursor_col);
@@ -1797,24 +1778,9 @@ impl ChatViewState {
             back_to_bottom: back_to_bottom_area,
             sticky_prompt,
             visible_prompt_jumps,
+            visible_activity_toggles,
             composer: rows.get(4).copied(),
-            watermark: if self.transcript.is_empty()
-                && self.dialog.is_none()
-                && self.thought_modal.is_none()
-            {
-                Some(Rect::new(
-                    rows[1].x
-                        + rows[1]
-                            .width
-                            .saturating_sub(WATERMARK_WIDTH.min(rows[1].width))
-                            / 2,
-                    rows[1].y + rows[1].height.saturating_sub(WATERMARK_HEIGHT) / 2,
-                    WATERMARK_WIDTH.min(rows[1].width),
-                    WATERMARK_HEIGHT.min(rows[1].height),
-                ))
-            } else {
-                None
-            },
+            watermark: empty_watermark_area,
         }
     }
 }

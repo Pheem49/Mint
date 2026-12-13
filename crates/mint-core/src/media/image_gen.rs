@@ -132,8 +132,8 @@ pub async fn generate_images(
             Err(ImageGenError::MissingOpenAiKey)
                 if !config.api_key.trim().is_empty() || std::env::var("GEMINI_API_KEY").is_ok() =>
             {
-                eprintln!(
-                    "[Mint Warning] OpenAI API key missing for DALL-E, falling back to NanoBanana (Gemini)"
+                crate::log_background_warning(
+                    "[Mint Warning] OpenAI API key missing for DALL-E, falling back to NanoBanana (Gemini)",
                 );
                 call_nanobanana(&client, config, request).await
             }

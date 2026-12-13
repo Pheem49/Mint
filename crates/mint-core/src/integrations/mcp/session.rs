@@ -796,7 +796,9 @@ impl McpStdioSession {
             reader_connected.store(false, Ordering::Release);
             if let Err(payload) = result {
                 let message = crate::channels::panic_payload_message(&payload);
-                eprintln!("[mint] MCP stdout reader thread panicked: {message}");
+                crate::log_background_warning(format!(
+                    "[mint] MCP stdout reader thread panicked: {message}"
+                ));
             }
         });
 

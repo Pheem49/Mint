@@ -14,7 +14,7 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{
-        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+        Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
         Wrap,
     },
 };
@@ -60,7 +60,7 @@ pub(crate) use self::{
 };
 use self::{
     dialog::{resume_picker_lines, theme_picker_lines},
-    render::{PromptJumpTarget, RenderAreas, mod_layout},
+    render::{ActivityToggleTarget, PromptJumpTarget, RenderAreas, mod_layout},
     selection::{
         CopyMethod, MouseSelection, ScreenPoint, TextClipboard, TranscriptSelection,
         apply_mouse_selection, input_index_at, selected_cells_match, selected_screen_text,
@@ -96,6 +96,7 @@ const BACK_TO_BOTTOM_LABEL: &str = " ↓ Back to bottom · End ";
 pub(crate) struct ChatTui {
     terminal: Terminal<CrosstermBackend<io::Stdout>>,
     active: bool,
+    stderr_guard: Option<mint_core::StderrDiagnosticsGuard>,
     mouse_selection: MouseSelection,
     transcript_selection: Option<TranscriptSelection>,
     transcript_area: Option<Rect>,
@@ -104,6 +105,7 @@ pub(crate) struct ChatTui {
     back_to_bottom_area: Option<Rect>,
     sticky_prompt_jump: Option<PromptJumpTarget>,
     visible_prompt_jumps: Vec<PromptJumpTarget>,
+    visible_activity_toggles: Vec<ActivityToggleTarget>,
     composer_area: Option<Rect>,
     watermark_area: Option<Rect>,
     clipboard: TextClipboard,
@@ -221,6 +223,23 @@ fn activate_visible_prompt_jump(
     }
 }
 
+fn activate_activity_toggle(
+    state: &mut ChatViewState,
+    targets: &[ActivityToggleTarget],
+    point: ScreenPoint,
+) -> bool {
+    if let Some(target) = targets
+        .iter()
+        .copied()
+        .find(|t| t.area.contains(Position::new(point.column, point.row)))
+    {
+        state.toggle_activity_group(target.group_key);
+        true
+    } else {
+        false
+    }
+}
+
 fn setup_terminal_output<W: Write>(stdout: &mut W) -> io::Result<()> {
     crossterm::execute!(
         stdout,
@@ -281,6 +300,7 @@ impl ChatTui {
                 Ok(Self {
                     terminal,
                     active: true,
+                    stderr_guard: Some(mint_core::suppress_stderr_diagnostics()),
                     mouse_selection: MouseSelection::default(),
                     transcript_selection: None,
                     transcript_area: None,
@@ -289,6 +309,7 @@ impl ChatTui {
                     back_to_bottom_area: None,
                     sticky_prompt_jump: None,
                     visible_prompt_jumps: Vec::new(),
+                    visible_activity_toggles: Vec::new(),
                     composer_area: None,
                     watermark_area: None,
                     clipboard: TextClipboard::default(),
@@ -345,6 +366,7 @@ impl ChatTui {
         self.back_to_bottom_area = areas.back_to_bottom;
         self.sticky_prompt_jump = areas.sticky_prompt;
         self.visible_prompt_jumps = areas.visible_prompt_jumps;
+        self.visible_activity_toggles = areas.visible_activity_toggles;
         self.composer_area = areas.composer;
         self.watermark_area = areas.watermark;
         if invalidated {
@@ -385,7 +407,7 @@ impl ChatTui {
                         && state.thought_modal.is_none()
                         && !state.transcript.is_empty()
                     {
-                        let text = state.transcript_text(area.width);
+                        let text = state.render_transcript_text_with_anchors(area.width).0;
                         let layout = TranscriptLayout::new(text, area.width);
                         let max = layout.height.saturating_sub(area.height as usize);
                         let offset = max.saturating_sub(state.scroll_from_bottom.min(max));
@@ -417,7 +439,9 @@ impl ChatTui {
                 }
                 if !self.mouse_selection.finish(point) {
                     self.transcript_selection = None;
-                    if activate_visible_prompt_jump(state, &self.visible_prompt_jumps, point) {
+                    if activate_activity_toggle(state, &self.visible_activity_toggles, point)
+                        || activate_visible_prompt_jump(state, &self.visible_prompt_jumps, point)
+                    {
                         self.clear_mouse_selection();
                     }
                     return Ok(true);
@@ -471,8 +495,22 @@ impl ChatTui {
                 self.clear_mouse_selection();
                 Ok(true)
             }
+            MouseEventKind::Moved => {
+                let hovered = self
+                    .visible_activity_toggles
+                    .iter()
+                    .find(|t| t.area.contains(Position::new(point.column, point.row)))
+                    .map(|t| t.group_key);
+                if state.hovered_activity_group != hovered {
+                    state.hovered_activity_group = hovered;
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 self.clear_mouse_selection();
+                state.hovered_activity_group = None;
                 Ok(false)
             }
             _ => Ok(false),
@@ -654,6 +692,10 @@ impl ChatTui {
                 state.push_notice(notice);
                 redraw = true;
             }
+            for notice in mint_core::take_linked_folder_notices() {
+                state.push_notice(notice);
+                redraw = true;
+            }
             let wt_count =
                 mint_core::orchestration::worktree_tasks::active_count_for(&state.current_dir);
             let mut wt_changed = false;
@@ -725,10 +767,12 @@ impl ChatTui {
             }
 
             let input_event = event::read()?;
-            if matches!(
-                &input_event,
-                event::Event::Mouse(m) if m.kind == event::MouseEventKind::Moved
-            ) {
+            if let event::Event::Mouse(m) = input_event
+                && m.kind == event::MouseEventKind::Moved
+            {
+                if self.handle_selection_mouse(m, &mut state)? {
+                    redraw = true;
+                }
                 continue;
             }
             redraw = true;
@@ -1618,6 +1662,7 @@ impl ChatTui {
         }
         let _ = self.terminal.show_cursor();
         restore_terminal();
+        self.stderr_guard = None;
         self.active = false;
     }
     pub fn resume(&mut self) -> Result<()> {
@@ -1635,6 +1680,7 @@ impl ChatTui {
             restore_terminal();
             return Err(error.into());
         }
+        self.stderr_guard = Some(mint_core::suppress_stderr_diagnostics());
         self.active = true;
         Ok(())
     }

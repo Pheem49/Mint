@@ -274,7 +274,9 @@ pub async fn translate_subtitles(
 
         match crate::chat::send_chat_with_fallback(config, &chat_req).await {
             Ok((res, _)) => return Ok(res.text),
-            Err(e) => eprintln!("[mint-subtitle] LLM translation error: {e}, falling back..."),
+            Err(e) => crate::log_background_warning(format!(
+                "[mint-subtitle] LLM translation error: {e}, falling back..."
+            )),
         }
     }
 

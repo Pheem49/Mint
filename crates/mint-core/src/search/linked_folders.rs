@@ -20,7 +20,10 @@ fn spawn_folder_refresh(folder: LinkedFolder, config: MintConfig) {
     }
     std::thread::spawn(move || {
         if let Err(error) = index::refresh(&folder, &config) {
-            eprintln!("Linked-folder index failed for {}: {error}", folder.name);
+            crate::log_background_warning(format!(
+                "Linked-folder index failed for {}: {error}",
+                folder.name
+            ));
         }
         INDEXING_FOLDERS.lock().unwrap().remove(&key);
     });
@@ -466,7 +469,7 @@ pub fn spawn_linked_folder_note(
         return;
     }
     if let Err(error) = index::queue_job(&format!("turn-{source_turn_id}"), &user_text, &ai_text) {
-        eprintln!("Linked-folder note queue failed: {error}");
+        crate::log_background_warning(format!("Linked-folder note queue failed: {error}"));
         return;
     }
     resume_linked_folder_jobs(config);
@@ -510,7 +513,7 @@ fn resume_linked_folder_jobs(config: MintConfig) {
                 Ok(Some(job)) => job,
                 Ok(None) => break,
                 Err(error) => {
-                    eprintln!("Linked-folder job claim failed: {error}");
+                    crate::log_background_warning(format!("Linked-folder job claim failed: {error}"));
                     break;
                 }
             };
@@ -520,7 +523,7 @@ fn resume_linked_folder_jobs(config: MintConfig) {
                     let _ = index::finish_job(&id, if saved { "saved" } else { "skipped" }, None);
                 }
                 Err(error) => {
-                    eprintln!("Linked-folder note write failed: {error}");
+                    crate::log_background_warning(format!("Linked-folder note write failed: {error}"));
                     if attempts < 2 {
                         let _ = index::retry_job(&id, &error.to_string(), 30 * (attempts + 1));
                         tokio::time::sleep(std::time::Duration::from_secs(

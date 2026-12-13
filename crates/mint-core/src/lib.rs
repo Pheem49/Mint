@@ -351,6 +351,45 @@ pub fn take_linked_folder_notices() -> Vec<String> {
     std::mem::take(&mut *LINKED_FOLDER_NOTICES.lock().unwrap())
 }
 
+static STDERR_DIAGNOSTICS_SUPPRESSED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// RAII guard returned by [`suppress_stderr_diagnostics`]. While at least one
+/// guard is alive (for example, while the full-screen TUI owns the terminal),
+/// [`log_background_warning`] suppresses raw `stderr` writes so background
+/// tasks cannot bleed onto the alternate screen and corrupt the TUI layout.
+#[derive(Debug)]
+pub struct StderrDiagnosticsGuard {
+    _private: (),
+}
+
+impl Drop for StderrDiagnosticsGuard {
+    fn drop(&mut self) {
+        STDERR_DIAGNOSTICS_SUPPRESSED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// Suppresses [`log_background_warning`] writes to `stderr` until the returned
+/// guard is dropped. Supports nested guards safely.
+#[must_use]
+pub fn suppress_stderr_diagnostics() -> StderrDiagnosticsGuard {
+    STDERR_DIAGNOSTICS_SUPPRESSED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    StderrDiagnosticsGuard { _private: () }
+}
+
+/// Returns whether background `stderr` diagnostics are currently suppressed.
+pub fn stderr_diagnostics_suppressed() -> bool {
+    STDERR_DIAGNOSTICS_SUPPRESSED.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
+/// Logs a non-fatal background diagnostic message to `stderr` unless a
+/// full-screen UI currently holds a [`StderrDiagnosticsGuard`].
+pub fn log_background_warning(message: impl std::fmt::Display) {
+    if !stderr_diagnostics_suppressed() {
+        eprintln!("{message}");
+    }
+}
+
 #[cfg(test)]
 mod linked_folder_notice_tests {
     use super::*;
@@ -371,5 +410,20 @@ mod linked_folder_notice_tests {
 
         // Draining empties the queue.
         assert!(take_linked_folder_notices().is_empty());
+    }
+
+    #[test]
+    fn stderr_diagnostics_guard_nests_and_restores_on_drop() {
+        assert!(!stderr_diagnostics_suppressed());
+        {
+            let _outer = suppress_stderr_diagnostics();
+            assert!(stderr_diagnostics_suppressed());
+            {
+                let _inner = suppress_stderr_diagnostics();
+                assert!(stderr_diagnostics_suppressed());
+            }
+            assert!(stderr_diagnostics_suppressed());
+        }
+        assert!(!stderr_diagnostics_suppressed());
     }
 }

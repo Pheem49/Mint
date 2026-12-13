@@ -186,7 +186,7 @@ where
         Ok(r) => return Ok((r, None)),
         Err(e) if !is_recoverable(&e) => return Err(e),
         Err(e) => {
-            eprintln!("Ollama stream chat failed, falling back: {:?}", e);
+            crate::log_background_warning(format!("Ollama stream chat failed, falling back: {:?}", e));
             e
         }
     };

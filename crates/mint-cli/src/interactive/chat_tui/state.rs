@@ -15,6 +15,19 @@ pub(super) struct UserPromptAnchor {
     pub(super) preview: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ActivityToggleAnchor {
+    pub(super) line: usize,
+    pub(super) group_key: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct TurnActivityGroup {
+    pub(super) key: usize,
+    pub(super) entry_indices: Vec<usize>,
+    pub(super) summary_label: String,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SwarmAgentUiState {
     pub label: String,
@@ -83,6 +96,8 @@ pub(crate) struct ChatViewState {
     pub(super) active_plan_entry: Option<usize>,
     pub(super) pending_post_assistant_notices: Vec<String>,
     pub(super) last_assistant_tick: Option<std::time::Instant>,
+    pub(super) expanded_activity_groups: std::collections::BTreeSet<usize>,
+    pub(super) hovered_activity_group: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -1599,6 +1614,8 @@ impl ChatViewState {
         self.thoughts.clear();
         self.thought_modal = None;
         self.tool_viewer = None;
+        self.expanded_activity_groups.clear();
+        self.hovered_activity_group = None;
         self.scroll_from_bottom = 0;
         self.selection_mode = false;
     }
@@ -1762,23 +1779,472 @@ impl ChatViewState {
     pub(super) fn notice_visibility_changed_since_draw(&self, painted_visible: bool) -> bool {
         painted_visible != self.active_notice().is_some()
     }
-    pub(super) fn transcript_text(&self, width: u16) -> Text<'static> {
-        self.transcript_text_with_user_anchors(width).0
+
+    pub(super) fn toggle_activity_group(&mut self, group_key: usize) {
+        if !self.expanded_activity_groups.remove(&group_key) {
+            self.expanded_activity_groups.insert(group_key);
+        }
     }
 
-    pub(super) fn transcript_text_with_user_anchors(
+    fn entry_first_plain_line(entry: &TranscriptEntry) -> &str {
+        entry
+            .plain_lines
+            .first()
+            .map(String::as_str)
+            .unwrap_or(entry.text.as_str())
+    }
+
+    fn is_run_summary_notice(plain: &str) -> bool {
+        let trimmed = plain.trim_start();
+        trimmed.starts_with("✓ Verified in ")
+            || trimmed.starts_with("✓ Completed in ")
+            || trimmed.starts_with("✓ Done in ")
+            || trimmed.starts_with("? Unverified in ")
+            || trimmed.starts_with("⚠ Unverified in ")
+            || trimmed.starts_with("⚠ Completed with ")
+            || trimmed.starts_with("○ Blocked in ")
+            || trimmed.starts_with("↺ Rolled back in ")
+            || trimmed.starts_with("✗ Failed in ")
+    }
+
+    fn is_collapsible_activity_entry(&self, entry_index: usize) -> bool {
+        let Some(entry) = self.transcript.get(entry_index) else {
+            return false;
+        };
+        if entry.role != TranscriptRole::Notice {
+            return false;
+        }
+        let plain = Self::entry_first_plain_line(entry);
+        let trimmed = plain.trim_start();
+        trimmed.starts_with("Thought · ")
+            || Self::is_run_summary_notice(plain)
+            || trimmed.contains("Switched provider:")
+            || trimmed.starts_with("Retrying ")
+            || trimmed.starts_with("Auto-compact")
+            || trimmed.starts_with("Context compacted")
+            || self.tools.iter().any(|tool| tool.entry == entry_index)
+    }
+
+    fn build_activity_summary_label(&self, entry_indices: &[usize]) -> String {
+        let mut duration: Option<String> = None;
+        let mut thought_duration: Option<String> = None;
+        let mut tool_count = 0usize;
+        let mut status_badge: Option<&'static str> = None;
+
+        for &idx in entry_indices {
+            if self.tools.iter().any(|tool| tool.entry == idx) {
+                tool_count += 1;
+                continue;
+            }
+            let text = Self::entry_first_plain_line(&self.transcript[idx]).trim();
+            if let Some(rest) = text.strip_prefix("Thought · ") {
+                let elapsed = rest.split(" (").next().unwrap_or(rest).trim();
+                if !elapsed.is_empty() && elapsed != "time unavailable" {
+                    thought_duration = Some(elapsed.to_owned());
+                } else if thought_duration.is_none() {
+                    thought_duration = Some(String::new());
+                }
+            } else if Self::is_run_summary_notice(text) {
+                if text.starts_with("✓ Verified in ") {
+                    status_badge = Some("✓ Verified");
+                } else if text.starts_with("✓ Completed in ") || text.starts_with("✓ Done in ") {
+                    status_badge = Some("✓ Completed");
+                } else if text.starts_with("? Unverified") || text.starts_with("⚠ Unverified") {
+                    status_badge = Some("? Unverified");
+                } else if text.starts_with("⚠ Completed with ") {
+                    status_badge = Some("⚠ Completed");
+                } else if text.starts_with("○ Blocked") {
+                    status_badge = Some("○ Blocked");
+                } else if text.starts_with("↺ Rolled back") {
+                    status_badge = Some("↺ Rolled back");
+                } else if text.starts_with("✗ ") {
+                    status_badge = Some("✗ Failed");
+                }
+                if let Some(after_in) = text.split(" in ").nth(1) {
+                    let dur = after_in.split(['•', '·', ' ']).next().unwrap_or("").trim();
+                    if !dur.is_empty() {
+                        duration = Some(dur.to_owned());
+                    }
+                }
+            }
+        }
+
+        let mut parts = Vec::new();
+        if let Some(dur) = duration {
+            parts.push(format!("Worked for {dur}"));
+        } else if let Some(ref td) = thought_duration {
+            if td.is_empty() {
+                parts.push("Thought".to_owned());
+            } else {
+                parts.push(format!("Thought for {td}"));
+            }
+        }
+        if thought_duration.is_some() && parts.first().is_some_and(|p| p.starts_with("Worked")) {
+            if let Some(td) = thought_duration.filter(|s| !s.is_empty()) {
+                parts.push(format!("Thought {td}"));
+            } else {
+                parts.push("Thought".to_owned());
+            }
+        }
+        if tool_count > 0 {
+            let noun = if tool_count == 1 { "tool" } else { "tools" };
+            parts.push(format!("{tool_count} {noun}"));
+        }
+        if let Some(badge) = status_badge {
+            parts.push(badge.to_owned());
+        }
+        if parts.is_empty() {
+            "Turn activity".to_owned()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    pub(super) fn compute_turn_activity_groups(&self) -> Vec<TurnActivityGroup> {
+        let mut groups = Vec::new();
+        let live_thought_active = self.live_thought().is_some();
+        let mut i = 0usize;
+        while i < self.transcript.len() {
+            if !self.is_collapsible_activity_entry(i) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            let mut indices = Vec::new();
+            while i < self.transcript.len() && self.is_collapsible_activity_entry(i) {
+                indices.push(i);
+                i += 1;
+            }
+            // Only collapse once the turn has a completed Assistant reply right after it
+            // and no tool/thought in this group is still running.
+            let followed_by_completed_assistant = i < self.transcript.len()
+                && self.transcript[i].role == TranscriptRole::Assistant
+                && self.active_assistant_entry != Some(i)
+                && !live_thought_active
+                && !indices.iter().any(|&entry_idx| {
+                    self.tools
+                        .iter()
+                        .any(|tool| tool.entry == entry_idx && tool.running())
+                });
+            if followed_by_completed_assistant && !indices.is_empty() {
+                let summary_label = self.build_activity_summary_label(&indices);
+                groups.push(TurnActivityGroup {
+                    key: start,
+                    entry_indices: indices,
+                    summary_label,
+                });
+            }
+        }
+        groups
+    }
+
+    fn parse_thought_inline_spans(line: &str, base: Style, bold: Style) -> Vec<Span<'static>> {
+        let mut spans = Vec::new();
+        let mut rest = line;
+        while let Some(start) = rest.find("**") {
+            let before = &rest[..start];
+            if !before.is_empty() {
+                spans.push(Span::styled(before.to_owned(), base));
+            }
+            let after_open = &rest[start + 2..];
+            if let Some(end) = after_open.find("**") {
+                let inner = &after_open[..end];
+                if !inner.is_empty() {
+                    spans.push(Span::styled(inner.to_owned(), bold));
+                }
+                rest = &after_open[end + 2..];
+            } else {
+                spans.push(Span::styled(rest[start..].to_owned(), base));
+                rest = "";
+                break;
+            }
+        }
+        if !rest.is_empty() {
+            spans.push(Span::styled(rest.to_owned(), base));
+        }
+        spans
+    }
+
+    fn render_thought_excerpt_lines(text: &str, width: u16, max_lines: usize) -> Vec<Line<'static>> {
+        let rail = Span::styled("  │ ", Style::default().fg(crate::terminal_theme::SUBTLE));
+        let body_style = Style::default().fg(crate::terminal_theme::MUTED);
+        let bold_style = Style::default()
+            .fg(crate::terminal_theme::MUTED)
+            .add_modifier(Modifier::BOLD);
+        let inner_width = (width as usize).saturating_sub(5).max(16);
+
+        let mut all_lines: Vec<Line<'static>> = Vec::new();
+        for raw in text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()) {
+            let trimmed = raw.trim();
+            if let Some(heading) = trimmed
+                .strip_prefix("**")
+                .and_then(|s| s.strip_suffix("**"))
+                .filter(|s| !s.is_empty() && !s.contains("**"))
+            {
+                for wrapped in textwrap::wrap(heading, inner_width) {
+                    all_lines.push(Line::from(vec![
+                        rail.clone(),
+                        Span::styled(wrapped.into_owned(), bold_style),
+                    ]));
+                }
+            } else {
+                for wrapped in textwrap::wrap(trimmed, inner_width) {
+                    let mut spans = vec![rail.clone()];
+                    spans.extend(Self::parse_thought_inline_spans(
+                        wrapped.as_ref(),
+                        body_style,
+                        bold_style,
+                    ));
+                    all_lines.push(Line::from(spans));
+                }
+            }
+        }
+
+        if all_lines.len() > max_lines {
+            let hidden = all_lines.len() - max_lines;
+            all_lines.truncate(max_lines);
+            all_lines.push(Line::from(vec![
+                rail,
+                Span::styled(
+                    format!("… +{hidden} more lines (Ctrl+T to view full thought)"),
+                    Style::default().fg(crate::terminal_theme::SUBTLE),
+                ),
+            ]));
+        }
+        all_lines
+    }
+
+    pub(super) fn banner_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let line1_text = format!(
+            "[Mint] v{} | Active AI: {}",
+            env!("CARGO_PKG_VERSION"),
+            self.provider
+        );
+        let now = chrono::Local::now();
+        let buddhist_year = now.format("%Y").to_string().parse::<i32>().unwrap_or(2026) + 543;
+        let line2_text = format!(
+            "{}/{:02}/{} {:02}:{:02} • {}",
+            now.format("%d"),
+            now.format("%m"),
+            buddhist_year,
+            now.format("%H"),
+            now.format("%M"),
+            self.model
+        );
+        let content_width = line1_text.chars().count().max(line2_text.chars().count());
+        let box_width = content_width + 4;
+        let logo_rows = [
+            " __  __ _       _    ___ _    ___",
+            r"|  \/  (_)_ __ | |_ / __| |  |_ _|",
+            r"| |\/| | | '_ \|  _| (__| |__ | |",
+            r"|_|  |_|_|_| |_|\___|\___|\___|___|",
+        ];
+        let border_style = Style::default().fg(crate::terminal_theme::MUTED);
+        let accent_style = Style::default()
+            .fg(crate::terminal_theme::ACCENT)
+            .add_modifier(Modifier::BOLD);
+
+        if (width as usize) >= 37 + box_width {
+            let horiz = "─".repeat(content_width + 2);
+            let pad1 = content_width.saturating_sub(line1_text.chars().count());
+            let pad2 = content_width.saturating_sub(line2_text.chars().count());
+            let logo_pad = |row: &str| " ".repeat(37usize.saturating_sub(row.chars().count()));
+            vec![
+                Line::from(vec![
+                    Span::styled(logo_rows[0], accent_style),
+                    Span::raw(logo_pad(logo_rows[0])),
+                    Span::styled(format!("╭{horiz}╮"), border_style),
+                ]),
+                Line::from(vec![
+                    Span::styled(logo_rows[1], accent_style),
+                    Span::raw(logo_pad(logo_rows[1])),
+                    Span::styled("│ ", border_style),
+                    Span::styled("[Mint] ", accent_style),
+                    Span::styled(
+                        format!(
+                            "v{} | Active AI: {}",
+                            env!("CARGO_PKG_VERSION"),
+                            self.provider
+                        ),
+                        Style::default()
+                            .fg(crate::terminal_theme::TEXT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(" ".repeat(pad1)),
+                    Span::styled(" │", border_style),
+                ]),
+                Line::from(vec![
+                    Span::styled(logo_rows[2], accent_style),
+                    Span::raw(logo_pad(logo_rows[2])),
+                    Span::styled("│ ", border_style),
+                    Span::styled(line2_text, border_style),
+                    Span::raw(" ".repeat(pad2)),
+                    Span::styled(" │", border_style),
+                ]),
+                Line::from(vec![
+                    Span::styled(logo_rows[3], accent_style),
+                    Span::raw(logo_pad(logo_rows[3])),
+                    Span::styled(format!("╰{horiz}╯"), border_style),
+                ]),
+                Line::default(),
+            ]
+        } else {
+            vec![
+                Line::from(vec![
+                    Span::styled("[Mint] ", accent_style),
+                    Span::styled(
+                        format!(
+                            "v{} | Active AI: {}",
+                            env!("CARGO_PKG_VERSION"),
+                            self.provider
+                        ),
+                        Style::default()
+                            .fg(crate::terminal_theme::TEXT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]),
+                Line::from(Span::styled(line2_text, border_style)),
+                Line::default(),
+            ]
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn transcript_text(&self, width: u16) -> Text<'static> {
+        self.build_transcript_text_with_anchors(width, false).0
+    }
+
+    pub(super) fn render_transcript_text_with_anchors(
         &self,
         width: u16,
-    ) -> (Text<'static>, Vec<UserPromptAnchor>) {
+    ) -> (
+        Text<'static>,
+        Vec<UserPromptAnchor>,
+        Vec<ActivityToggleAnchor>,
+    ) {
+        self.build_transcript_text_with_anchors(width, true)
+    }
+
+    fn build_transcript_text_with_anchors(
+        &self,
+        width: u16,
+        include_banner: bool,
+    ) -> (
+        Text<'static>,
+        Vec<UserPromptAnchor>,
+        Vec<ActivityToggleAnchor>,
+    ) {
         let mut lines = Vec::new();
         let mut user_anchors = Vec::new();
+        let mut activity_anchors = Vec::new();
+        if include_banner {
+            lines.extend(self.banner_lines(width));
+        }
+
+        let groups = self.compute_turn_activity_groups();
+        let mut group_by_start: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        let mut grouped_entries: std::collections::HashSet<usize> =
+            std::collections::HashSet::new();
+        for (group_idx, group) in groups.iter().enumerate() {
+            group_by_start.insert(group.key, group_idx);
+            for &entry_idx in &group.entry_indices {
+                grouped_entries.insert(entry_idx);
+            }
+        }
+
+        // Map each "Thought · ..." entry in transcript order to its corresponding
+        // ThinkingSegment so expanded inline groups can display the thought excerpt.
+        let mut thought_entry_to_segment: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        let mut thought_cursor = 0usize;
+        for (idx, entry) in self.transcript.iter().enumerate() {
+            if entry.role == TranscriptRole::Notice
+                && entry.text.starts_with("Thought · ")
+                && thought_cursor < self.thoughts.len()
+            {
+                thought_entry_to_segment.insert(idx, thought_cursor);
+                thought_cursor += 1;
+            }
+        }
+
         let selected_start = self.selection_anchor.min(self.selection_head);
         let selected_end = self.selection_anchor.max(self.selection_head);
         let mut line_index = 0usize;
+        let tokens = crate::terminal_theme::theme_tokens(self.theme);
+
         for (entry_index, entry) in self.transcript.iter().enumerate() {
+            if let Some(&group_idx) = group_by_start.get(&entry_index) {
+                let group = &groups[group_idx];
+                let expanded = self.expanded_activity_groups.contains(&group.key);
+                let hovered = self.hovered_activity_group == Some(group.key);
+                let header_line_idx = lines.len();
+                let (caret, style) = if expanded {
+                    (
+                        "▾ ",
+                        Style::default()
+                            .fg(crate::terminal_theme::BLUE)
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else if hovered {
+                    (
+                        "▸ ",
+                        Style::default()
+                            .fg(crate::terminal_theme::BLUE)
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    ("▸ ", Style::default().fg(crate::terminal_theme::MUTED))
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(caret, style),
+                    Span::styled(group.summary_label.clone(), style),
+                ]));
+                activity_anchors.push(ActivityToggleAnchor {
+                    line: header_line_idx,
+                    group_key: group.key,
+                });
+                if expanded {
+                    for (member_pos, &member_idx) in group.entry_indices.iter().enumerate() {
+                        if member_pos > 0 {
+                            lines.push(Line::default());
+                        }
+                        if let Some(tool) = self.tools.iter().find(|t| t.entry == member_idx) {
+                            for tool_line in tool.lines_with_theme(width.saturating_sub(2), tokens) {
+                                let mut spans = vec![Span::raw("  ")];
+                                spans.extend(tool_line.spans);
+                                lines.push(Line::from(spans));
+                            }
+                            continue;
+                        }
+                        if let Some(&seg_idx) = thought_entry_to_segment.get(&member_idx)
+                            && let Some(segment) = self.thoughts.get(seg_idx)
+                        {
+                            lines.extend(Self::render_thought_excerpt_lines(
+                                &segment.text,
+                                width,
+                                12,
+                            ));
+                            continue;
+                        }
+                        let member = &self.transcript[member_idx];
+                        for member_line in member.lines_for_width(width.saturating_sub(2)).iter() {
+                            let mut spans = vec![Span::raw("  ")];
+                            spans.extend(member_line.spans.clone());
+                            lines.push(Line::from(spans));
+                        }
+                    }
+                    lines.push(Line::default());
+                }
+                continue;
+            }
+            if grouped_entries.contains(&entry_index) {
+                continue;
+            }
+
             let role_header = match entry.role {
                 TranscriptRole::User => None,
-                TranscriptRole::Assistant => Some(("Mint", crate::terminal_theme::ACCENT)),
+                TranscriptRole::Assistant => None,
                 TranscriptRole::Notice => None,
                 TranscriptRole::Command => Some(("Command", crate::terminal_theme::ACCENT)),
                 TranscriptRole::ReleaseNotes | TranscriptRole::Plan => None,
@@ -1801,7 +2267,6 @@ impl ChatViewState {
                 lines.push(header);
                 line_index += 1;
             }
-            let tokens = crate::terminal_theme::theme_tokens(self.theme);
             let tool_lines = self
                 .tools
                 .iter()
@@ -1825,9 +2290,18 @@ impl ChatViewState {
                     sel_line.spans.insert(
                         0,
                         Span::styled(
-                            "You › ",
+                            "› ",
+                            Style::default().fg(crate::terminal_theme::MUTED),
+                        ),
+                    );
+                }
+                if entry.role == TranscriptRole::Assistant && content_index == 0 {
+                    sel_line.spans.insert(
+                        0,
+                        Span::styled(
+                            "● ",
                             Style::default()
-                                .fg(crate::terminal_theme::BLUE)
+                                .fg(crate::terminal_theme::ACCENT)
                                 .add_modifier(Modifier::BOLD),
                         ),
                     );
@@ -1884,7 +2358,7 @@ impl ChatViewState {
             lines.push(Line::styled("", style));
             line_index += 1;
         }
-        (Text::from(lines), user_anchors)
+        (Text::from(lines), user_anchors, activity_anchors)
     }
     pub(super) fn plain_transcript_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
@@ -1892,7 +2366,7 @@ impl ChatViewState {
             if entry.role == TranscriptRole::User {
                 let mut content = entry.plain_lines.iter();
                 lines.push(format!(
-                    "You › {}",
+                    "› {}",
                     content.next().map_or("", String::as_str)
                 ));
                 lines.extend(content.cloned());
@@ -1901,7 +2375,7 @@ impl ChatViewState {
             }
             if let Some(header) = match entry.role {
                 TranscriptRole::User => None,
-                TranscriptRole::Assistant => Some("Mint ›"),
+                TranscriptRole::Assistant => None,
                 TranscriptRole::Notice => None,
                 TranscriptRole::Command => Some("Command ›"),
                 TranscriptRole::ReleaseNotes | TranscriptRole::Plan => None,

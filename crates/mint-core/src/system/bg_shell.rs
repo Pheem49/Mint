@@ -642,7 +642,9 @@ fn spawn_tracked(
             }));
             if let Err(payload) = result {
                 let message = crate::channels::panic_payload_message(&payload);
-                eprintln!("[mint] bg_shell job reaper thread panicked: {message}");
+                crate::log_background_warning(format!(
+                    "[mint] bg_shell job reaper thread panicked: {message}"
+                ));
                 let mut status = job.status.lock().unwrap();
                 if matches!(*status, JobStatus::Running | JobStatus::Stopping) {
                     *job.ended_ms.lock().unwrap() = Some(chrono::Utc::now().timestamp_millis());
@@ -744,7 +746,9 @@ pub(crate) fn promote_timed_out(
             }));
             if let Err(payload) = result {
                 let message = crate::channels::panic_payload_message(&payload);
-                eprintln!("[mint] bg_shell job reaper thread panicked: {message}");
+                crate::log_background_warning(format!(
+                    "[mint] bg_shell job reaper thread panicked: {message}"
+                ));
                 let mut status = job.status.lock().unwrap();
                 if matches!(*status, JobStatus::Running | JobStatus::Stopping) {
                     *job.ended_ms.lock().unwrap() = Some(chrono::Utc::now().timestamp_millis());

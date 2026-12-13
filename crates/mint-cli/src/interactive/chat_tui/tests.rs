@@ -423,13 +423,13 @@ mod dialog_tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         let first: String = (0..58).map(|x| buffer[(x, 0)].symbol()).collect();
-        assert!(first.contains("You › ok เข้าใจละ"));
+        assert!(first.contains("› ok เข้าใจละ"));
         assert_eq!(
             buffer[(1, 1)].bg,
             Color::Reset,
             "short messages should occupy one shaded row"
         );
-        assert_eq!(state.plain_transcript_lines(), vec!["You › ok เข้าใจละ", ""]);
+        assert_eq!(state.plain_transcript_lines(), vec!["› ok เข้าใจละ", ""]);
     }
 
     #[test]
@@ -466,8 +466,8 @@ mod dialog_tests {
             let rows: Vec<String> = (0..40)
                 .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
                 .collect();
-            let start = rows.iter().position(|row| row.contains("You ›")).unwrap();
-            let end = rows.iter().position(|row| row.contains("Mint ›")).unwrap();
+            let start = rows.iter().position(|row| row.contains("› hello")).unwrap();
+            let end = rows.iter().position(|row| row.contains("● Reply")).unwrap();
             let padding = if width >= 80 { 2 } else { 1 };
             for y in start..end - 1 {
                 for x in padding..width - padding {
@@ -525,7 +525,7 @@ mod dialog_tests {
         state.selection_head = 1;
         assert_eq!(
             state.selected_text(),
-            format!("You › {}\nข้อความของฉัน", "hello ".repeat(24))
+            format!("› {}\nข้อความของฉัน", "hello ".repeat(24))
         );
     }
 
@@ -3572,7 +3572,7 @@ mod swarm_panel_tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(screen.contains("You › Turn 2: deploy now?"));
+        assert!(screen.contains("› Turn 2: deploy now?"));
         assert!(screen.contains("↑"));
 
         // Click sticky bar -> jumps up so Turn 2 prompt is at top of viewport.
@@ -3612,6 +3612,194 @@ mod swarm_panel_tests {
         assert!(
             state.scroll_from_bottom > prev_scroll_from_bottom,
             "clicking visible Turn 2 prompt must scroll further up toward Turn 1"
+        );
+    }
+
+    #[test]
+    fn banner_scrolls_away_and_footer_shows_muted_shortcuts() {
+        let mut state = ChatViewState::default();
+        state.provider = "Google Gemini".into();
+        state.model = "gemini-3.5-flash-lite".into();
+
+        // Empty transcript: banner is visible at top, footer shows shortcut hint.
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let empty_screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(empty_screen.contains("Active AI: Google Gemini"));
+        assert!(empty_screen.contains("? /help · F7 mods"));
+
+        // Long conversation: banner scrolls out of view instead of pinning at top.
+        state.push_user("Long conversation start".to_string());
+        let long_body = (1..=35)
+            .map(|n| format!("Reply line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        state.push_assistant(long_body);
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let scrolled_screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            !scrolled_screen.contains("Active AI: Google Gemini"),
+            "banner must scroll away when conversation fills the viewport"
+        );
+        assert!(scrolled_screen.contains("Reply line 35"));
+    }
+
+    #[test]
+    fn collapsible_turn_activity_header_toggles_inline_on_click() {
+        let mut state = ChatViewState::default();
+        state.push_user("Check latency".to_string());
+        state.thoughts.push(ThinkingSegment {
+            id: Some("t1".into()),
+            text: "**Checking Google Drive latency**\nInspecting rclone cache flags".into(),
+            elapsed: std::time::Duration::from_millis(6400),
+            elapsed_known: true,
+            updated_at: None,
+        });
+        state.push_notice("Thought · 6.4s (Ctrl+T to view)");
+        state.push_notice("⚠ Switched provider: gemini returned HTTP 503 — continuing with openai.");
+        // Use ANSI-colored summary matching `crate::agent::run_summary_lines`.
+        state.push_notice("  \x1b[32m✓ Verified\x1b[0m \x1b[2min 6.9s · 0 tools · 0 files changed\x1b[0m");
+        state.push_assistant("Latency mainly depends on initial metadata fetch.");
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let collapsed: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(collapsed.contains("▸ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
+        assert!(collapsed.contains("● Latency mainly depends on initial metadata fetch."));
+        assert!(
+            !collapsed.contains("Checking Google Drive latency"),
+            "thought body should be hidden while collapsed"
+        );
+        assert_eq!(areas.visible_activity_toggles.len(), 1);
+
+        // Hovering over the ▸ header highlights it in blue while still collapsed.
+        let toggle = areas.visible_activity_toggles[0];
+        state.hovered_activity_group = Some(toggle.group_key);
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let hovered_cell = &terminal.backend().buffer()[(toggle.area.x, toggle.area.y)];
+        assert_eq!(hovered_cell.fg, crate::terminal_theme::BLUE);
+        state.hovered_activity_group = None;
+
+        // Click the ▸ header -> expands inline.
+        let toggle = areas.visible_activity_toggles[0];
+        let click = ScreenPoint {
+            column: toggle.area.x + 2,
+            row: toggle.area.y,
+        };
+        assert!(activate_activity_toggle(
+            &mut state,
+            &areas.visible_activity_toggles,
+            click
+        ));
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let expanded: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(expanded.contains("▾ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
+        assert!(expanded.contains("│ Checking Google Drive latency"));
+        assert!(expanded.contains("Switched provider: gemini returned HTTP 503"));
+        assert!(
+            !expanded.contains("**Checking Google Drive latency**"),
+            "markdown bold markers should be stripped when rendering thought headings"
+        );
+        assert!(expanded.contains("✓ Verified in 6.9s · 0 tools · 0 files changed"));
+
+        // Click again -> collapses back to one line.
+        let toggle = areas.visible_activity_toggles[0];
+        let click = ScreenPoint {
+            column: toggle.area.x + 2,
+            row: toggle.area.y,
+        };
+        assert!(activate_activity_toggle(
+            &mut state,
+            &areas.visible_activity_toggles,
+            click
+        ));
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let recollapsed: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(recollapsed.contains("▸ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
+        assert!(!recollapsed.contains("Checking Google Drive latency"));
+    }
+
+    #[test]
+    fn back_to_bottom_pill_renders_with_opaque_background() {
+        let mut state = ChatViewState::default();
+        state.push_user("Start".to_string());
+        let long_body = (1..=35)
+            .map(|n| format!("Line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        state.push_assistant(long_body);
+        state.scroll_from_bottom = 10;
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let pill = areas
+            .back_to_bottom
+            .expect("expected back-to-bottom pill when scrolled up");
+        let cell = &terminal.backend().buffer()[(pill.x + 1, pill.y)];
+        assert_eq!(
+            cell.bg,
+            crate::terminal_theme::USER_MESSAGE_BACKGROUND,
+            "pill background must remain opaque in Auto theme"
         );
     }
 }

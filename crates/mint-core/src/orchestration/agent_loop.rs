@@ -580,7 +580,7 @@ where
                 if let Some(reason) = &response.fallback_reason {
                     progress(AgentProgress::Thought {
                         thought: format!(
-                            "⚠️ Switched provider: {reason} — continuing with {}.",
+                            "⚠ Switched provider: {reason} — continuing with {}.",
                             response.provider
                         ),
                     });

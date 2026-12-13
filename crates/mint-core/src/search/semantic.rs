@@ -198,7 +198,9 @@ async fn generate_embeddings(
         }
         Ok(_) => {}
         Err(err) => {
-            eprintln!("FastEmbed local embedding unavailable ({err}), checking fallback providers");
+            crate::log_background_warning(format!(
+                "FastEmbed local embedding unavailable ({err}), checking fallback providers"
+            ));
         }
     }
 
@@ -215,7 +217,7 @@ async fn generate_embeddings(
             match embed_text_gemini(&key, text).await {
                 Ok(v) => gemini_vectors.push(v),
                 Err(e) => {
-                    eprintln!("Gemini embedding fallback failed: {e}");
+                    crate::log_background_warning(format!("Gemini embedding fallback failed: {e}"));
                     success = false;
                     break;
                 }
