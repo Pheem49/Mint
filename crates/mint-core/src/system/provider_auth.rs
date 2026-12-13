@@ -67,7 +67,7 @@ impl ProviderAuthMethod {
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
             "oauth" | "subscription" | "chatgpt" | "google" => Self::OAuth,
-            "cli" | "cli_bridge" | "codex" | "gemini_cli" | "claude_code" => Self::Cli,
+            "cli" | "cli_bridge" | "codex" | "gemini_cli" | "claude_code" | "opencode" => Self::Cli,
             _ => Self::ApiKey,
         }
     }
@@ -349,6 +349,16 @@ pub fn auth_method_for_provider(config: &MintConfig, provider: &str) -> Provider
             ProviderAuthMethod::Cli => ProviderAuthMethod::Cli,
             _ => ProviderAuthMethod::ApiKey,
         },
+        "opencode" => {
+            if config.opencode_auth_method.trim().is_empty() {
+                ProviderAuthMethod::Cli
+            } else {
+                match ProviderAuthMethod::parse(&config.opencode_auth_method) {
+                    ProviderAuthMethod::ApiKey => ProviderAuthMethod::ApiKey,
+                    _ => ProviderAuthMethod::Cli,
+                }
+            }
+        }
         _ => ProviderAuthMethod::ApiKey,
     }
 }
@@ -379,6 +389,13 @@ pub fn provider_is_configured(config: &MintConfig, provider: &str) -> bool {
                     .unwrap_or(false)
         }
         ("anthropic", ProviderAuthMethod::Cli) => is_cli_binary_installed("anthropic"),
+        ("opencode", ProviderAuthMethod::ApiKey) => {
+            !config.opencode_api_key.trim().is_empty()
+                || std::env::var("OPENCODE_API_KEY")
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false)
+        }
+        ("opencode", ProviderAuthMethod::Cli) => is_cli_binary_installed("opencode"),
         _ => false,
     }
 }
@@ -413,22 +430,38 @@ pub(crate) fn find_binary_on_path_pub(binary: &str) -> Option<PathBuf> {
     find_binary_on_path(binary)
 }
 
-fn find_binary_on_path(binary: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            for ext in ["exe", "cmd", "bat"] {
-                let win_candidate = dir.join(format!("{binary}.{ext}"));
-                if win_candidate.is_file() {
-                    return Some(win_candidate);
-                }
+fn find_binary_in_dir(dir: &Path, binary: &str) -> Option<PathBuf> {
+    let candidate = dir.join(binary);
+    if candidate.is_file() {
+        return Some(candidate);
+    }
+    #[cfg(windows)]
+    {
+        for ext in ["exe", "cmd", "bat"] {
+            let win_candidate = dir.join(format!("{binary}.{ext}"));
+            if win_candidate.is_file() {
+                return Some(win_candidate);
             }
         }
+    }
+    None
+}
+
+fn find_binary_on_path(binary: &str) -> Option<PathBuf> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if let Some(found) = find_binary_in_dir(&dir, binary) {
+                return Some(found);
+            }
+        }
+    }
+    // OpenCode's official installer writes to `~/.opencode/bin/opencode`, which
+    // GUI launchers (macOS/Linux Desktop) often omit from `PATH`.
+    if binary == "opencode"
+        && let Some(home) = dirs::home_dir()
+        && let Some(found) = find_binary_in_dir(&home.join(".opencode").join("bin"), binary)
+    {
+        return Some(found);
     }
     None
 }
@@ -462,7 +495,7 @@ pub fn detect_cli_binary(provider: &str) -> DetectedCliInfo {
         };
     };
 
-    let version = Command::new(binary)
+    let version = Command::new(&resolved_path)
         .arg("--version")
         .output()
         .ok()
@@ -1324,8 +1357,7 @@ pub fn provider_auth_status(config: &MintConfig, provider: &str) -> ProviderAuth
     let cli = detect_cli_binary(provider);
     let supported_methods = match provider {
         "gemini" => vec!["api_key".into(), "oauth".into(), "cli".into()],
-        "openai" | "anthropic" => vec!["api_key".into(), "cli".into()],
-        "opencode" => vec!["cli".into()],
+        "openai" | "anthropic" | "opencode" => vec!["api_key".into(), "cli".into()],
         _ => vec!["api_key".into()],
     };
     let stored = if supported_methods.iter().any(|m| m == "oauth") {
@@ -1351,6 +1383,12 @@ pub fn provider_auth_status(config: &MintConfig, provider: &str) -> ProviderAuth
         "anthropic" => {
             !config.anthropic_api_key.trim().is_empty()
                 || std::env::var("ANTHROPIC_API_KEY")
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false)
+        }
+        "opencode" => {
+            !config.opencode_api_key.trim().is_empty()
+                || std::env::var("OPENCODE_API_KEY")
                     .map(|v| !v.trim().is_empty())
                     .unwrap_or(false)
         }
@@ -1623,6 +1661,46 @@ pub async fn test_provider_connection(
                 },
             }
         }
+        ("opencode", ProviderAuthMethod::ApiKey) => {
+            let key = if config.opencode_api_key.trim().is_empty() {
+                std::env::var("OPENCODE_API_KEY").unwrap_or_default()
+            } else {
+                config.opencode_api_key.clone()
+            };
+            if key.trim().is_empty() {
+                return ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: "OpenCode Zen API Key is empty.".into(),
+                };
+            }
+            match client
+                .get(crate::chat::OPENCODE_ZEN_MODELS_URL)
+                .bearer_auth(key.trim())
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => ProviderConnectionTestResult {
+                    ok: true,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: "Connected to OpenCode Zen API successfully.".into(),
+                },
+                Ok(resp) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!("OpenCode Zen API returned HTTP {}.", resp.status()),
+                },
+                Err(e) => ProviderConnectionTestResult {
+                    ok: false,
+                    provider: provider.into(),
+                    auth_method: method.as_str().into(),
+                    detail: format!("Connection failed: {e}"),
+                },
+            }
+        }
         (p, ProviderAuthMethod::Cli) => {
             let cli = detect_cli_binary(p);
             if cli.installed {
@@ -1881,7 +1959,35 @@ mod tests {
         );
         assert_eq!(ProviderAuthMethod::parse("cli"), ProviderAuthMethod::Cli);
         assert_eq!(ProviderAuthMethod::parse("codex"), ProviderAuthMethod::Cli);
+        assert_eq!(
+            ProviderAuthMethod::parse("opencode"),
+            ProviderAuthMethod::Cli
+        );
         assert_eq!(ProviderAuthMethod::parse(""), ProviderAuthMethod::ApiKey);
+
+        let mut cfg = MintConfig::default();
+        assert_eq!(
+            auth_method_for_provider(&cfg, "opencode"),
+            ProviderAuthMethod::Cli
+        );
+        let status = provider_auth_status(&cfg, "opencode");
+        assert_eq!(status.provider, "opencode");
+        assert_eq!(status.auth_method, "cli");
+        assert_eq!(
+            status.supported_methods,
+            vec!["api_key".to_string(), "cli".to_string()]
+        );
+
+        cfg.opencode_auth_method = "api_key".into();
+        assert_eq!(
+            auth_method_for_provider(&cfg, "opencode"),
+            ProviderAuthMethod::ApiKey
+        );
+        cfg.opencode_api_key = "zen_test_key".into();
+        let api_status = provider_auth_status(&cfg, "opencode");
+        assert_eq!(api_status.auth_method, "api_key");
+        assert!(api_status.ready);
+        assert!(provider_is_configured(&cfg, "opencode"));
     }
 
     async fn spawn_mock_oauth_server(

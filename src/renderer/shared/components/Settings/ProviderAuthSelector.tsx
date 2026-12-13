@@ -29,7 +29,7 @@ function formatExpiryLabel(expiresAt?: number | null): { text: string; expired: 
 }
 
 export type AuthMethodValue = 'api_key' | 'oauth' | 'cli'
-export type SupportedAuthProvider = 'openai' | 'gemini' | 'anthropic'
+export type SupportedAuthProvider = 'openai' | 'gemini' | 'anthropic' | 'opencode'
 
 interface ProviderAuthSelectorProps {
   provider: SupportedAuthProvider
@@ -49,6 +49,7 @@ const DEFAULT_SUPPORTED_METHODS: Record<SupportedAuthProvider, AuthMethodValue[]
   openai: ['api_key', 'cli'],
   gemini: ['api_key', 'oauth', 'cli'],
   anthropic: ['api_key', 'cli'],
+  opencode: ['api_key', 'cli'],
 }
 
 const LABELS: Record<SupportedAuthProvider, {
@@ -82,6 +83,14 @@ const LABELS: Record<SupportedAuthProvider, {
     cliName: 'Claude Code CLI',
     cliHint: 'Uses locally installed `claude` CLI session (`claude login`) — personal local use only',
     cliBinaryFallback: 'claude',
+  },
+  opencode: {
+    oauthTitle: 'Subscription (OAuth)',
+    oauthSubtitle: 'OpenCode manages provider authentication via `opencode auth`',
+    signInLabel: 'Sign in with OpenCode',
+    cliName: 'OpenCode CLI',
+    cliHint: 'Uses locally installed `opencode` CLI (`opencode auth`) — supports any provider configured in OpenCode',
+    cliBinaryFallback: 'opencode',
   },
 }
 

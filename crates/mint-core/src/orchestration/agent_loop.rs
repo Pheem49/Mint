@@ -788,7 +788,11 @@ where
             } else {
                 for (call_id, mut decision) in decisions {
                     if run_control::cancelled() { turn.interrupt(); return Err(OrchestrationError::Agent("Agent turn canceled by user".into())); }
-                    let promoted_plan_exit = promote_plan_mode_finish_if_needed(plan_mode, &mut decision);
+                    let promoted_plan_exit = promote_plan_mode_finish_if_needed(
+                        plan_mode,
+                        provider_truncated_response(response.stop_reason.as_deref()),
+                        &mut decision,
+                    );
                     let d_thought = decision.thought.trim();
                     if !fast_mode && !d_thought.is_empty() {
                         let already_extended = extended_emitted
@@ -1828,17 +1832,8 @@ pub(super) async fn dispatch_swarm(
                 sub_config.ai_provider = provider.clone();
             }
             if let Some(model) = &run.model {
-                match sub_config.ai_provider.as_str() {
-                    "anthropic" => sub_config.anthropic_model = model.clone(),
-                    "openai" => sub_config.openai_model = model.clone(),
-                    "openrouter" => sub_config.openrouter_model = model.clone(),
-                    "deepseek" => sub_config.deepseek_model = model.clone(),
-                    "huggingface" => sub_config.hf_model = model.clone(),
-                    "local_openai" => sub_config.local_model_name = model.clone(),
-                    "ollama" => sub_config.ollama_model = model.clone(),
-                    "gemini" => sub_config.gemini_model = model.clone(),
-                    _ => {}
-                }
+                let provider = sub_config.ai_provider.clone();
+                sub_config.set_model_for_provider(&provider, model);
             }
 
             let allows_run_shell = run.permissions.allows("run_shell");
@@ -1961,11 +1956,18 @@ pub(super) async fn dispatch_swarm(
 }
 
 /// Promotes a plain-text `finish` reply produced while `plan_mode` is active
-/// (such as from CLI bridges like `agy`, `claude`, or `codex` that don't expose
-/// Mint's `exit_plan_mode` tool) into an `exit_plan_mode` decision so all UIs
-/// render the `Proposed Plan` card and the Approve / Feedback / Keep prompt.
-fn promote_plan_mode_finish_if_needed(plan_mode: bool, decision: &mut AgentDecision) -> bool {
-    if !plan_mode || decision.action != "finish" {
+/// (such as from CLI bridges like `agy`, `claude`, `codex`, or `opencode` that
+/// don't expose Mint's `exit_plan_mode` tool) into an `exit_plan_mode` decision
+/// so all UIs render the `Proposed Plan` card and the Approve / Feedback / Keep
+/// prompt. Skips promotion when the provider cut the reply off at its
+/// output-length limit so incomplete responses keep their truncation notice
+/// instead of being presented as a complete plan for approval.
+fn promote_plan_mode_finish_if_needed(
+    plan_mode: bool,
+    provider_truncated: bool,
+    decision: &mut AgentDecision,
+) -> bool {
+    if !plan_mode || provider_truncated || decision.action != "finish" {
         return false;
     }
     let (inline_thought, cleaned) =
@@ -1999,13 +2001,29 @@ mod plan_mode_promotion_tests {
                 ..AgentInput::default()
             },
         };
-        assert!(!promote_plan_mode_finish_if_needed(false, &mut decision));
+        assert!(!promote_plan_mode_finish_if_needed(false, false, &mut decision));
         assert_eq!(decision.action, "finish");
 
-        assert!(promote_plan_mode_finish_if_needed(true, &mut decision));
+        assert!(promote_plan_mode_finish_if_needed(true, false, &mut decision));
         assert_eq!(decision.action, "exit_plan_mode");
         assert_eq!(decision.input.plan, "## Plan\n1. Update SEO\n2. Verify build");
         assert!(decision.input.summary.is_empty());
+    }
+
+    #[test]
+    fn does_not_promote_truncated_finish_in_plan_mode() {
+        let mut decision = AgentDecision {
+            thought: String::new(),
+            action: "finish".into(),
+            input: AgentInput {
+                summary: "An incomplete draft...\n\n[System note: output-length limit]".into(),
+                ..AgentInput::default()
+            },
+        };
+        assert!(!promote_plan_mode_finish_if_needed(true, true, &mut decision));
+        assert_eq!(decision.action, "finish");
+        assert!(decision.input.summary.contains("output-length limit"));
+        assert!(decision.input.plan.is_empty());
     }
 
     #[test]
@@ -2015,7 +2033,7 @@ mod plan_mode_promotion_tests {
             action: "finish".into(),
             input: AgentInput::default(),
         };
-        assert!(!promote_plan_mode_finish_if_needed(true, &mut empty_finish));
+        assert!(!promote_plan_mode_finish_if_needed(true, false, &mut empty_finish));
         assert_eq!(empty_finish.action, "finish");
 
         let mut read_action = AgentDecision {
@@ -2026,7 +2044,7 @@ mod plan_mode_promotion_tests {
                 ..AgentInput::default()
             },
         };
-        assert!(!promote_plan_mode_finish_if_needed(true, &mut read_action));
+        assert!(!promote_plan_mode_finish_if_needed(true, false, &mut read_action));
         assert_eq!(read_action.action, "read_file");
     }
 }

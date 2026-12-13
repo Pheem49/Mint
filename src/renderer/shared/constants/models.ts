@@ -54,6 +54,12 @@ export const ANTHROPIC_MODELS = [
   'claude-haiku-4.5',
 ] as const
 
+export const OPENCODE_MODELS = [
+  'opencode/big-pickle',
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/mimo-v2.6-flash-free',
+] as const
+
 export const OPENROUTER_MODELS = [
   'openai/gpt-5.6-terra',
   'anthropic/claude-sonnet-5',
@@ -78,7 +84,13 @@ export const OPENROUTER_POPULAR_MODELS = [
 export function isFreeModel(modelId: string): boolean {
   if (!modelId) return false
   const lower = modelId.toLowerCase()
-  return lower.endsWith(':free') || lower.includes(':free')
+  return (
+    lower.endsWith(':free')
+    || lower.includes(':free')
+    || lower.endsWith('-free')
+    || lower === 'big-pickle'
+    || lower === 'opencode/big-pickle'
+  )
 }
 
 export const DEEPSEEK_MODELS = [
@@ -113,6 +125,7 @@ export const OLLAMA_MODELS: string[] = []
 export const PROVIDER_MODELS = {
   gemini: GEMINI_MODELS,
   openai: OPENAI_MODELS,
+  opencode: OPENCODE_MODELS,
   anthropic: ANTHROPIC_MODELS,
   openrouter: OPENROUTER_MODELS,
   deepseek: DEEPSEEK_MODELS,

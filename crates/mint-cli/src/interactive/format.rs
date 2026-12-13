@@ -18,6 +18,12 @@ pub fn format_provider_display_name(provider: &str, config: &mint_core::MintConf
                 "cli" => "OpenAI (Codex CLI)".to_owned(),
                 _ => "OpenAI (API Key)".to_owned(),
             },
+            "opencode" => match mint_core::provider_auth::auth_method_for_provider(config, "opencode") {
+                mint_core::provider_auth::ProviderAuthMethod::ApiKey => {
+                    "OpenCode (API Key)".to_owned()
+                }
+                _ => "OpenCode (OpenCode CLI)".to_owned(),
+            },
             "openrouter" => "OpenRouter".to_owned(),
             "deepseek" => "DeepSeek".to_owned(),
             "huggingface" => "Hugging Face".to_owned(),
@@ -191,6 +197,16 @@ pub fn active_model<'a>(provider: &str, config: &'a mint_core::MintConfig) -> &'
     match provider {
         "anthropic" => &config.anthropic_model,
         "openai" => &config.openai_model,
+        "opencode" => {
+            if config.opencode_model.trim().is_empty()
+                && mint_core::provider_auth::auth_method_for_provider(config, "opencode")
+                    == mint_core::provider_auth::ProviderAuthMethod::ApiKey
+            {
+                "big-pickle"
+            } else {
+                &config.opencode_model
+            }
+        }
         "openrouter" => &config.openrouter_model,
         "deepseek" => &config.deepseek_model,
         "huggingface" => &config.hf_model,
@@ -241,5 +257,25 @@ mod tests {
             format_placeholders("just typing normally"),
             "just typing normally"
         );
+    }
+
+    #[test]
+    fn opencode_display_name_and_active_model_respect_auth_method() {
+        let mut cfg = mint_core::MintConfig::default();
+        assert_eq!(
+            format_provider_display_name("opencode", &cfg),
+            "OpenCode (OpenCode CLI)"
+        );
+        assert_eq!(active_model("opencode", &cfg), "");
+
+        cfg.opencode_auth_method = "api_key".into();
+        assert_eq!(
+            format_provider_display_name("opencode", &cfg),
+            "OpenCode (API Key)"
+        );
+        assert_eq!(active_model("opencode", &cfg), "big-pickle");
+
+        cfg.opencode_model = "claude-sonnet-4-5".into();
+        assert_eq!(active_model("opencode", &cfg), "claude-sonnet-4-5");
     }
 }

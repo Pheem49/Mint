@@ -59,12 +59,34 @@ pub(super) async fn call_openai(
     } else {
         config.openai_model.clone()
     };
+    call_openai_at(
+        client,
+        config,
+        base_url,
+        if local { "not-needed" } else { &api_key },
+        model,
+        &config.ai_provider,
+        request,
+    )
+    .await
+}
+
+pub(super) async fn call_openai_at(
+    client: &Client,
+    config: &MintConfig,
+    base_url: &str,
+    api_key: &str,
+    model: String,
+    provider_label: &str,
+    request: &ChatRequest,
+) -> Result<ProviderReply, ChatError> {
+    let base = base_url.trim_end_matches('/');
     let response: Value = send_openai_style_request(
         client
-            .post(format!("{base_url}/chat/completions"))
-            .bearer_auth(if local { "not-needed" } else { &api_key })
+            .post(format!("{base}/chat/completions"))
+            .bearer_auth(api_key)
             .json(&openai_chat_payload(config, &model, request, false)?),
-        &config.ai_provider,
+        provider_label,
     )
     .await?;
     parse_openai_style_reply(model, &response)
@@ -119,9 +141,34 @@ where
     } else {
         config.openai_model.clone()
     };
+    stream_openai_at(
+        client,
+        config,
+        base_url,
+        if local { "not-needed" } else { &api_key },
+        model,
+        request,
+        on_event,
+    )
+    .await
+}
+
+pub(super) async fn stream_openai_at<F>(
+    client: &Client,
+    config: &MintConfig,
+    base_url: &str,
+    api_key: &str,
+    model: String,
+    request: &ChatRequest,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let base = base_url.trim_end_matches('/');
     let response = client
-        .post(format!("{base_url}/chat/completions"))
-        .bearer_auth(if local { "not-needed" } else { &api_key })
+        .post(format!("{base}/chat/completions"))
+        .bearer_auth(api_key)
         .json(&openai_chat_payload(config, &model, request, true)?)
         .send()
         .await?;

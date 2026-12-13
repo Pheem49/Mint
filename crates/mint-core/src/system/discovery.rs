@@ -73,6 +73,7 @@ pub fn has_configured_provider(config: &MintConfig) -> bool {
         "anthropic" => {
             !config.anthropic_api_key.trim().is_empty() || has_env_key("ANTHROPIC_API_KEY")
         }
+        "opencode" => crate::provider_auth::provider_is_configured(config, "opencode"),
         "openrouter" => {
             !config.openrouter_api_key.trim().is_empty() || has_env_key("OPENROUTER_API_KEY")
         }

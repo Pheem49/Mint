@@ -490,6 +490,7 @@ pub async fn run_interactive_chat_with_session(
     let needs_onboarding = session.config.api_key.is_empty()
         && session.config.anthropic_api_key.is_empty()
         && session.config.openai_api_key.is_empty()
+        && session.config.opencode_api_key.is_empty()
         && session.config.openrouter_api_key.is_empty()
         && session.config.deepseek_api_key.is_empty()
         && session.config.hf_api_key.is_empty()

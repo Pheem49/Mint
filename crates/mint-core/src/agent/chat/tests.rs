@@ -1158,7 +1158,7 @@ fn fallback_provider_order_is_unchanged_without_gemini_configured() {
     };
     assert_eq!(
         fallback_provider_order(&config),
-        config.available_providers()
+        vec!["deepseek", "huggingface", "ollama"]
     );
 }
 

@@ -45,6 +45,25 @@ pub const OPENAI_CODEX_CLI_MODELS: &[&str] = &[
 pub const CLAUDE_CLI_MODELS: &[&str] =
     &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"];
 
+/// Fallback preset models for OpenCode CLI (`opencode run --model ...`) when
+/// `opencode models` cannot be queried live.
+pub const OPENCODE_CLI_MODELS: &[&str] = &[
+    "opencode/big-pickle",
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/mimo-v2.6-flash-free",
+];
+
+/// Fallback preset models for OpenCode Zen API (`https://opencode.ai/zen/v1/models`)
+/// when the live catalog cannot be fetched.
+pub const OPENCODE_API_MODELS: &[&str] = &[
+    "big-pickle",
+    "deepseek-v4.1-flash-free",
+    "mimo-v2.6-flash-free",
+    "claude-sonnet-4-5",
+    "gpt-5.4",
+    "gemini-3.5-flash",
+];
+
 pub const OPENROUTER_MODEL_PRESETS: &[&str] = &[
     "openai/gpt-5.6-terra",
     "anthropic/claude-sonnet-5",
@@ -68,7 +87,10 @@ pub const OPENROUTER_POPULAR_MODELS: &[&str] = &[
 
 pub fn is_free_model(model_id: &str) -> bool {
     let lower = model_id.to_ascii_lowercase();
-    lower.ends_with(":free") || lower.contains(":free")
+    lower.ends_with(":free")
+        || lower.contains(":free")
+        || lower.ends_with("-free")
+        || crate::chat::is_opencode_zen_free_model(model_id)
 }
 
 pub fn popular_models_for_provider(provider: &str) -> &'static [&'static str] {
@@ -124,6 +146,7 @@ pub fn provider_display_name(config: &MintConfig, provider: &str) -> String {
     match provider {
         "gemini" => "Gemini".into(),
         "openai" => "OpenAI".into(),
+        "opencode" => "OpenCode".into(),
         "openrouter" => "OpenRouter".into(),
         "deepseek" => "DeepSeek".into(),
         "anthropic" => "Claude".into(),
@@ -146,6 +169,15 @@ pub fn model_options_for_provider(config: &MintConfig, provider: &str) -> Vec<St
         "gemini" => GEMINI_MODEL_PRESETS,
         "anthropic" => ANTHROPIC_MODEL_PRESETS,
         "openai" => OPENAI_MODEL_PRESETS,
+        "opencode" => {
+            if crate::provider_auth::auth_method_for_provider(config, "opencode")
+                == crate::provider_auth::ProviderAuthMethod::ApiKey
+            {
+                OPENCODE_API_MODELS
+            } else {
+                OPENCODE_CLI_MODELS
+            }
+        }
         "openrouter" => OPENROUTER_MODEL_PRESETS,
         "deepseek" => DEEPSEEK_MODEL_PRESETS,
         "huggingface" => HUGGINGFACE_MODEL_PRESETS,
@@ -177,6 +209,7 @@ pub async fn model_options_for_provider_async(config: &MintConfig, provider: &st
         "gemini" => (&config.api_key, None),
         "anthropic" => (&config.anthropic_api_key, None),
         "openai" => (&config.openai_api_key, None),
+        "opencode" => (&config.opencode_api_key, None),
         "openrouter" => (&config.openrouter_api_key, None),
         "deepseek" => (&config.deepseek_api_key, None),
         "local_openai" => ("", Some(config.local_api_base_url.as_str())),
@@ -252,6 +285,20 @@ pub async fn model_options_for_provider_with_auth_async(
                 return live_claude;
             }
             return CLAUDE_CLI_MODELS.iter().map(|s| s.to_string()).collect();
+        }
+        ("opencode", ProviderAuthMethod::ApiKey) => {
+            let live_zen = crate::chat::fetch_opencode_zen_models_cached(api_key).await;
+            if !live_zen.is_empty() {
+                return live_zen;
+            }
+            return OPENCODE_API_MODELS.iter().map(|s| s.to_string()).collect();
+        }
+        ("opencode", _) => {
+            let live_opencode = fetch_opencode_cli_models_cached().await;
+            if !live_opencode.is_empty() {
+                return live_opencode;
+            }
+            return OPENCODE_CLI_MODELS.iter().map(|s| s.to_string()).collect();
         }
         _ => {}
     }
@@ -553,6 +600,75 @@ pub async fn fetch_agy_models_cached() -> Vec<String> {
     Vec::new()
 }
 
+const OPENCODE_CLI_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const OPENCODE_CLI_MODELS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+static OPENCODE_CLI_MODELS_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// Runs `opencode models` (via the resolved `opencode` binary path so Desktop GUI
+/// launches that omit `~/.opencode/bin` from `PATH` still succeed) and caches the
+/// resulting `provider/model` IDs for 10 minutes.
+pub async fn fetch_opencode_cli_models_cached() -> Vec<String> {
+    if let Ok(guard) = OPENCODE_CLI_MODELS_CACHE.lock()
+        && let Some((ts, ref cached)) = *guard
+        && ts.elapsed() < OPENCODE_CLI_MODELS_CACHE_TTL
+        && !cached.is_empty()
+    {
+        return cached.clone();
+    }
+
+    let Some((_, binary_path)) = crate::provider_auth::resolve_installed_cli_binary("opencode")
+    else {
+        return Vec::new();
+    };
+    let binary_str = binary_path.to_string_lossy().to_string();
+
+    let output = crate::system::cli_probe::run_cli_output_with_timeout(
+        &binary_str,
+        &["models"],
+        OPENCODE_CLI_MODELS_PROBE_TIMEOUT,
+    )
+    .await
+    .ok();
+
+    let models = output
+        .filter(|o| o.status.success())
+        .map(|o| parse_opencode_models_output(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+
+    if !models.is_empty()
+        && let Ok(mut guard) = OPENCODE_CLI_MODELS_CACHE.lock()
+    {
+        *guard = Some((std::time::Instant::now(), models.clone()));
+    }
+    models
+}
+
+/// Parses stdout from `opencode models`, extracting deduplicated `provider/model`
+/// IDs while skipping empty lines or non-model diagnostic lines.
+pub(crate) fn parse_opencode_models_output(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw_line in raw.lines() {
+        let line = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        // `opencode models` emits one `provider/model` identifier per line (no spaces).
+        if line.contains(char::is_whitespace) || !line.contains('/') {
+            continue;
+        }
+        let valid_chars = line.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':' | b'#')
+        });
+        if valid_chars && !out.iter().any(|existing: &String| existing == line) {
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
 /// Parses stdout from `agy models`, stripping spinner `\r` progress lines and
 /// returning the raw model IDs from column 1.
 pub(crate) fn parse_agy_raw_models_output(raw: &str) -> Vec<String> {
@@ -807,5 +923,28 @@ mod tests {
                 .await;
         assert!(!claude_cli.is_empty());
         assert!(claude_cli.iter().any(|m| m.starts_with("claude-")));
+
+        let opencode_cli =
+            model_options_for_provider_with_auth_async(&cfg, "opencode", "", None, Some("cli"))
+                .await;
+        assert!(!opencode_cli.is_empty());
+        assert!(opencode_cli.iter().all(|m| m.contains('/')));
+    }
+
+    #[test]
+    fn parses_opencode_models_output_and_detects_free_models() {
+        let sample = "\nINFO starting service...\nopencode/big-pickle\nopencode/deepseek-v4.1-flash-free\nanthropic/claude-sonnet-4-5\nopencode/big-pickle\nnot a model line\n";
+        assert_eq!(
+            parse_opencode_models_output(sample),
+            vec![
+                "opencode/big-pickle",
+                "opencode/deepseek-v4.1-flash-free",
+                "anthropic/claude-sonnet-4-5",
+            ]
+        );
+        assert!(is_free_model("opencode/deepseek-v4.1-flash-free"));
+        assert!(is_free_model("meta-llama/llama-3.3-70b-instruct:free"));
+        assert!(is_free_model("opencode/big-pickle"));
+        assert!(!is_free_model("anthropic/claude-sonnet-4-5"));
     }
 }

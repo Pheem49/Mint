@@ -167,11 +167,17 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
         ),
         "mode" => {
             let Some(p) = provider else {
-                return error("Usage: `/auth mode <openai|gemini|anthropic> <api_key|oauth|cli>`");
+                return error(
+                    "Usage: `/auth mode <openai|gemini|anthropic|opencode> <api_key|oauth|cli>`",
+                );
             };
             let Some(mode_raw) = arg3 else {
                 let mut opts = vec![SlashChoice {
-                    label: "API Key".into(),
+                    label: if p == "opencode" {
+                        "API Key (OpenCode Zen)".into()
+                    } else {
+                        "API Key".into()
+                    },
                     value: "api_key".into(),
                 }];
                 if p == "gemini" {
@@ -181,7 +187,11 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                     });
                 }
                 opts.push(SlashChoice {
-                    label: "CLI Bridge".into(),
+                    label: if p == "opencode" {
+                        "CLI Bridge (opencode)".into()
+                    } else {
+                        "CLI Bridge".into()
+                    },
                     value: "cli".into(),
                 });
                 return SlashResponse::NeedsChoice {
@@ -198,7 +208,7 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
             }
             if !set_provider_auth_method(config, &p, method) {
                 return error(format!(
-                    "Unsupported provider `{p}`. Supported: `openai`, `gemini`, `anthropic`."
+                    "Unsupported provider `{p}`. Supported: `openai`, `gemini`, `anthropic`, `opencode`."
                 ));
             }
             SlashResponse::Applied {
@@ -268,6 +278,14 @@ fn set_provider_auth_method(
         "anthropic" => {
             config.anthropic_auth_method = method.as_str().to_string();
             true
+        }
+        "opencode" => {
+            if matches!(method, ProviderAuthMethod::ApiKey | ProviderAuthMethod::Cli) {
+                config.opencode_auth_method = method.as_str().to_string();
+                true
+            } else {
+                false
+            }
         }
         _ => false,
     }
@@ -432,5 +450,61 @@ mod tests {
             _ => panic!("expected Message error for `/auth mode openai oauth`"),
         }
         assert_eq!(config.openai_auth_method, "api_key");
+    }
+
+    #[tokio::test]
+    async fn auth_mode_opencode_supports_api_key_and_cli_and_rejects_oauth() {
+        let mut config = MintConfig::default();
+
+        let picker_req = SlashRequest {
+            input: "/auth mode opencode".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        match execute_async(&picker_req, &mut config).await {
+            SlashResponse::NeedsChoice { options, .. } => {
+                let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+                assert_eq!(values, vec!["api_key", "cli"]);
+            }
+            _ => panic!("expected NeedsChoice for `/auth mode opencode`"),
+        }
+
+        let api_key_req = SlashRequest {
+            input: "/auth mode opencode api_key".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        assert!(matches!(
+            execute_async(&api_key_req, &mut config).await,
+            SlashResponse::Applied { .. }
+        ));
+        assert_eq!(config.opencode_auth_method, "api_key");
+
+        let cli_req = SlashRequest {
+            input: "/auth mode opencode cli".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        assert!(matches!(
+            execute_async(&cli_req, &mut config).await,
+            SlashResponse::Applied { .. }
+        ));
+        assert_eq!(config.opencode_auth_method, "cli");
+
+        let oauth_req = SlashRequest {
+            input: "/auth mode opencode oauth".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        match execute_async(&oauth_req, &mut config).await {
+            SlashResponse::Message { markdown } => {
+                assert!(markdown.contains("OAuth mode is not supported"));
+            }
+            _ => panic!("expected error message for `/auth mode opencode oauth`"),
+        }
     }
 }

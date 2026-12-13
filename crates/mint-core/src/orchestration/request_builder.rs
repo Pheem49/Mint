@@ -310,6 +310,7 @@ pub(super) fn resolve_agent_config(
     cfg_clone.ai_provider = agent.provider.clone();
     cfg_clone.gemini_model = agent.model.clone();
     cfg_clone.openai_model = agent.model.clone();
+    cfg_clone.opencode_model = agent.model.clone();
     cfg_clone.anthropic_model = agent.model.clone();
     cfg_clone.openrouter_model = agent.model.clone();
     cfg_clone.deepseek_model = agent.model.clone();
@@ -324,6 +325,7 @@ pub(super) fn resolve_agent_config(
             "gemini" => cfg_clone.api_key = key.clone(),
             "openai" => cfg_clone.openai_api_key = key.clone(),
             "anthropic" => cfg_clone.anthropic_api_key = key.clone(),
+            "opencode" => cfg_clone.opencode_api_key = key.clone(),
             "openrouter" => cfg_clone.openrouter_api_key = key.clone(),
             "deepseek" => cfg_clone.deepseek_api_key = key.clone(),
             "huggingface" => cfg_clone.hf_api_key = key.clone(),

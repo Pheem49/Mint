@@ -12,6 +12,7 @@ import { visibleInteractionsDuringRun } from '../../conversation/syncView'
 import {
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   ANTHROPIC_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
@@ -1040,6 +1041,8 @@ export default function ChatPanel({
         return GEMINI_MODELS
       case 'openai':
         return OPENAI_MODELS
+      case 'opencode':
+        return OPENCODE_MODELS
       case 'openrouter':
         return OPENROUTER_MODELS
       case 'deepseek':
@@ -1072,6 +1075,8 @@ export default function ChatPanel({
         return settingsConfig.geminiModel
       case 'openai':
         return settingsConfig.openaiModel
+      case 'opencode':
+        return settingsConfig.opencodeModel || (settingsConfig.opencodeAuthMethod === 'api_key' ? 'big-pickle' : '')
       case 'openrouter':
         return settingsConfig.openrouterModel
       case 'deepseek':

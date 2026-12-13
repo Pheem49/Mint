@@ -1603,6 +1603,7 @@ export default function MintDashboard() {
     switch (provider) {
       case 'gemini': return config.geminiModel || 'gemini-1.5-flash'
       case 'openai': return config.openaiModel || 'gpt-4o'
+      case 'opencode': return config.opencodeModel || (config.opencodeAuthMethod === 'api_key' ? 'big-pickle' : 'opencode')
       case 'openrouter': return config.openrouterModel || 'anthropic/claude-3.5-sonnet'
       case 'deepseek': return config.deepseekModel || 'deepseek-chat'
       case 'anthropic': return config.anthropicModel || 'claude-3-5-sonnet-20240620'
@@ -1651,6 +1652,8 @@ export default function MintDashboard() {
         config.geminiModel = modelName
       } else if (provider === 'openai') {
         config.openaiModel = modelName
+      } else if (provider === 'opencode') {
+        config.opencodeModel = modelName
       } else if (provider === 'openrouter') {
         config.openrouterModel = modelName
       } else if (provider === 'deepseek') {
@@ -1693,6 +1696,8 @@ export default function MintDashboard() {
         config.geminiModel = modelName
       } else if (provider === 'openai') {
         config.openaiModel = modelName
+      } else if (provider === 'opencode') {
+        config.opencodeModel = modelName
       } else if (provider === 'openrouter') {
         config.openrouterModel = modelName
       } else if (provider === 'deepseek') {

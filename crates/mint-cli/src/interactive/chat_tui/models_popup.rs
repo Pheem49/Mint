@@ -162,6 +162,7 @@ impl ModelsPopupState {
         match provider {
             "gemini" => self.config.gemini_model.clone(),
             "openai" => self.config.openai_model.clone(),
+            "opencode" => self.config.opencode_model.clone(),
             "anthropic" => self.config.anthropic_model.clone(),
             "openrouter" => self.config.openrouter_model.clone(),
             "deepseek" => self.config.deepseek_model.clone(),
@@ -328,12 +329,15 @@ impl ModelsPopupState {
 
     fn target_provider_for_auth_switch(&self) -> Option<String> {
         let tab = self.current_tab();
-        if matches!(tab, "gemini" | "openai" | "anthropic") {
+        if matches!(tab, "gemini" | "openai" | "anthropic" | "opencode") {
             return Some(tab.to_string());
         }
         let rows = self.filtered_rows();
         let row = rows.get(self.selected.min(rows.len().saturating_sub(1)))?;
-        if matches!(row.provider.as_str(), "gemini" | "openai" | "anthropic") {
+        if matches!(
+            row.provider.as_str(),
+            "gemini" | "openai" | "anthropic" | "opencode"
+        ) {
             Some(row.provider.clone())
         } else {
             None
@@ -344,13 +348,14 @@ impl ModelsPopupState {
         let Some(provider) = self.target_provider_for_auth_switch() else {
             self.feedback = Some((
                 false,
-                "Auth mode switch is available for Gemini, OpenAI, and Anthropic.".into(),
+                "Auth mode switch is available for Gemini, OpenAI, Anthropic, and OpenCode."
+                    .into(),
             ));
             return;
         };
         let methods: &[&str] = match provider.as_str() {
             "gemini" => &["api_key", "oauth", "cli"],
-            "openai" | "anthropic" => &["api_key", "cli"],
+            "openai" | "anthropic" | "opencode" => &["api_key", "cli"],
             _ => return,
         };
         let current = auth_method_for_provider(&self.config, &provider).as_str();
@@ -361,6 +366,7 @@ impl ModelsPopupState {
             "gemini" => self.config.gemini_auth_method = next.to_string(),
             "openai" => self.config.openai_auth_method = next.to_string(),
             "anthropic" => self.config.anthropic_auth_method = next.to_string(),
+            "opencode" => self.config.opencode_auth_method = next.to_string(),
             _ => return,
         }
 

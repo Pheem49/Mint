@@ -20,6 +20,7 @@ export function providerLabel(provider: string): string {
   switch (normalized.toLowerCase()) {
     case 'gemini':       return 'Gemini'
     case 'openai':       return 'OpenAI'
+    case 'opencode':     return 'OpenCode'
     case 'openrouter':   return 'OpenRouter'
     case 'deepseek':     return 'DeepSeek'
     case 'anthropic':    return 'Claude'
@@ -55,6 +56,7 @@ export function providerAuthBadge(
     geminiAuthMethod?: string
     openaiAuthMethod?: string
     anthropicAuthMethod?: string
+    opencodeAuthMethod?: string
   } | null,
 ): ProviderAuthBadgeInfo | null {
   const p = (provider || '').trim().toLowerCase()
@@ -81,6 +83,13 @@ export function providerAuthBadge(
       return { method: 'cli', shortLabel: 'Claude CLI', fullLabel: 'Claude Code CLI' }
     }
     return { method: 'api_key', shortLabel: 'API Key', fullLabel: 'API Key' }
+  }
+  if (p === 'opencode') {
+    const mode = (config?.opencodeAuthMethod || 'cli').toLowerCase()
+    if (mode === 'api_key') {
+      return { method: 'api_key', shortLabel: 'API Key', fullLabel: 'API Key' }
+    }
+    return { method: 'cli', shortLabel: 'OpenCode CLI', fullLabel: 'OpenCode CLI' }
   }
   return null
 }

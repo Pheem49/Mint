@@ -150,6 +150,7 @@ impl AuthPopupState {
             "openai" => self.config.openai_auth_method = method.as_str().to_string(),
             "gemini" => self.config.gemini_auth_method = method.as_str().to_string(),
             "anthropic" => self.config.anthropic_auth_method = method.as_str().to_string(),
+            "opencode" => self.config.opencode_auth_method = method.as_str().to_string(),
             _ => return,
         }
         match mint_core::save_config(&self.config) {

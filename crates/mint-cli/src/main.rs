@@ -147,17 +147,7 @@ pub(crate) fn apply_temporary_model_override(config: &mut MintConfig, model_str:
 }
 
 fn apply_model_to_provider(config: &mut MintConfig, provider: &str, model: &str) {
-    match provider {
-        "anthropic" => config.anthropic_model = model.to_string(),
-        "openai" => config.openai_model = model.to_string(),
-        "openrouter" => config.openrouter_model = model.to_string(),
-        "deepseek" => config.deepseek_model = model.to_string(),
-        "huggingface" => config.hf_model = model.to_string(),
-        "local_openai" => config.local_model_name = model.to_string(),
-        "ollama" => config.ollama_model = model.to_string(),
-        "gemini" => config.gemini_model = model.to_string(),
-        _ => {}
-    }
+    config.set_model_for_provider(provider, model);
 }
 
 pub(crate) async fn run_oneshot_agent_task(

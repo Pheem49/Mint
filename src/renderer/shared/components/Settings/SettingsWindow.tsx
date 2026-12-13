@@ -24,6 +24,7 @@ import AgentsTab from './AgentsTab'
 import {
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
   ANTHROPIC_MODELS,
@@ -160,6 +161,7 @@ const SETTINGS_NAV_GROUPS: Array<'Account' | 'Workspace' | 'Appearance'> = [
 export {
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
   ANTHROPIC_MODELS,
@@ -227,6 +229,7 @@ export default function SettingsWindow() {
 
   const [customGemini, setCustomGemini] = useState('')
   const [customOpenAI, setCustomOpenAI] = useState('')
+  const [customOpenCode, setCustomOpenCode] = useState('')
   const [customOpenRouter, setCustomOpenRouter] = useState('')
   const [customDeepSeek, setCustomDeepSeek] = useState('')
   const [customAnthropic, setCustomAnthropic] = useState('')
@@ -238,6 +241,7 @@ export default function SettingsWindow() {
   const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod)
   const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod)
   const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod)
+  const { models: dynamicOpenCodeModels } = useProviderModels('opencode', config.opencodeApiKey, undefined, config.opencodeAuthMethod || 'cli')
   const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey)
   const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey)
   const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl)
@@ -299,6 +303,9 @@ export default function SettingsWindow() {
           }
           if (merged.openaiModel && !OPENAI_MODELS.includes(merged.openaiModel)) {
             setCustomOpenAI(merged.openaiModel)
+          }
+          if (merged.opencodeModel && !OPENCODE_MODELS.includes(merged.opencodeModel)) {
+            setCustomOpenCode(merged.opencodeModel)
           }
           if (merged.openrouterModel && !OPENROUTER_MODELS.includes(merged.openrouterModel)) {
             setCustomOpenRouter(merged.openrouterModel)
@@ -364,6 +371,9 @@ export default function SettingsWindow() {
     if (config.openaiModel === 'custom') {
       finalConfig.openaiModel = customOpenAI || 'gpt-4o'
     }
+    if (config.opencodeModel === 'custom') {
+      finalConfig.opencodeModel = customOpenCode.trim()
+    }
     if (config.openrouterModel === 'custom') {
       finalConfig.openrouterModel = customOpenRouter || 'openai/gpt-4o-mini'
     }
@@ -408,6 +418,8 @@ export default function SettingsWindow() {
           return cfg.geminiModel
         case 'openai':
           return cfg.openaiModel
+        case 'opencode':
+          return cfg.opencodeModel
         case 'openrouter':
           return cfg.openrouterModel
         case 'deepseek':
@@ -701,6 +713,8 @@ export default function SettingsWindow() {
               setCustomGemini={setCustomGemini}
               customOpenAI={customOpenAI}
               setCustomOpenAI={setCustomOpenAI}
+              customOpenCode={customOpenCode}
+              setCustomOpenCode={setCustomOpenCode}
               customOpenRouter={customOpenRouter}
               setCustomOpenRouter={setCustomOpenRouter}
               customDeepSeek={customDeepSeek}
@@ -717,6 +731,7 @@ export default function SettingsWindow() {
               dynamicGeminiModels={dynamicGeminiModels}
               dynamicAnthropicModels={dynamicAnthropicModels}
               dynamicOpenAIModels={dynamicOpenAIModels}
+              dynamicOpenCodeModels={dynamicOpenCodeModels}
               dynamicOpenRouterModels={dynamicOpenRouterModels}
               dynamicDeepSeekModels={dynamicDeepSeekModels}
               dynamicLocalModels={dynamicLocalModels}
@@ -788,6 +803,7 @@ export default function SettingsWindow() {
                 gemini: dynamicGeminiModels,
                 anthropic: dynamicAnthropicModels,
                 openai: dynamicOpenAIModels,
+                opencode: dynamicOpenCodeModels,
                 openrouter: dynamicOpenRouterModels,
                 deepseek: dynamicDeepSeekModels,
                 local_openai: dynamicLocalModels,

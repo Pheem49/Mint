@@ -11,6 +11,8 @@ mod custom;
 mod gemini;
 mod ollama;
 mod openai;
+mod openai_responses;
+mod opencode;
 mod streaming;
 
 #[cfg(test)]
@@ -26,6 +28,12 @@ pub use ollama::{
     parse_parameter_size_millions,
 };
 use openai::*;
+pub use opencode::{
+    OPENCODE_ZEN_DEFAULT_MODEL, OPENCODE_ZEN_MODELS_URL, OpenCodeZenModelInfo,
+    OpenCodeZenProtocol, fetch_opencode_zen_models_cached, is_opencode_zen_free_model,
+    normalize_opencode_zen_model_id, opencode_zen_context_window, resolve_opencode_zen_route,
+};
+use opencode::{call_opencode, stream_opencode_reply};
 
 /// Provider-neutral pieces produced while a model response is still arriving.
 /// Callers never need to know which vendor-specific field carried the data.
@@ -100,6 +108,14 @@ pub enum ChatStreamEvent {
 /// relative order.
 fn fallback_provider_order(config: &MintConfig) -> Vec<String> {
     let mut providers = config.available_providers();
+    // Never silently fall back to an auto-discovered external `opencode` CLI
+    // subprocess unless the user explicitly configured an OpenCode model.
+    if crate::provider_auth::auth_method_for_provider(config, "opencode")
+        == crate::provider_auth::ProviderAuthMethod::Cli
+        && config.opencode_model.trim().is_empty()
+    {
+        providers.retain(|p| p != "opencode");
+    }
     if let Some(pos) = providers.iter().position(|p| p == "gemini") {
         let gemini = providers.remove(pos);
         providers.insert(0, gemini);
@@ -650,6 +666,7 @@ pub async fn send_chat(
         "ollama" => call_ollama(&client, config, request).await?,
         "anthropic" => call_anthropic(&client, config, request).await?,
         "huggingface" => call_huggingface(&client, config, request).await?,
+        "opencode" => call_opencode(&client, config, request).await?,
         p if p.starts_with("custom:") => call_custom_provider(&client, config, request).await?,
         other => return Err(ChatError::UnsupportedProvider(other.into())),
     };
@@ -751,6 +768,7 @@ where
         "ollama" => stream_ollama_reply(&client, config, request, &mut on_event).await?,
         "anthropic" => stream_anthropic_reply(&client, config, request, &mut on_event).await?,
         "huggingface" => stream_huggingface_reply(&client, config, request, &mut on_event).await?,
+        "opencode" => stream_opencode_reply(&client, config, request, &mut on_event).await?,
         p if p.starts_with("custom:") => {
             stream_custom_provider_reply(&client, config, request, &mut on_event).await?
         }
@@ -867,12 +885,14 @@ pub(super) fn require_supported_attachments(
         // `anthropic_message_content`). Unlike literal `"openai"` above, these are
         // separate services/proxies that aren't confirmed to speak the same
         // `input_audio` schema, so audio/video stay unsupported for them.
-        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic"
+        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic" | "opencode"
             if has_audio || has_video =>
         {
             Err(ChatError::UnsupportedAttachments(provider.into()))
         }
-        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic" => Ok(()),
+        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic" | "opencode" => {
+            Ok(())
+        }
         // Custom providers route through `call_custom_provider`, which also uses
         // `openai_chat_payload`, so images are supported the same way; audio/video
         // are not implemented for them yet.

@@ -1285,18 +1285,8 @@ pub(super) fn set_active_provider_model(
     model: Option<&str>,
 ) {
     config.ai_provider = provider.to_string();
-    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
-        match provider {
-            "anthropic" => config.anthropic_model = m.to_string(),
-            "openai" => config.openai_model = m.to_string(),
-            "openrouter" => config.openrouter_model = m.to_string(),
-            "deepseek" => config.deepseek_model = m.to_string(),
-            "huggingface" => config.hf_model = m.to_string(),
-            "local_openai" => config.local_model_name = m.to_string(),
-            "ollama" => config.ollama_model = m.to_string(),
-            "gemini" => config.gemini_model = m.to_string(),
-            _ => {}
-        }
+    if let Some(m) = model {
+        config.set_model_for_provider(provider, m);
     }
 }
 

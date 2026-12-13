@@ -49,7 +49,6 @@ impl TempCliImages {
         Some(path)
     }
 
-    #[cfg(test)]
     fn paths(&self) -> &[PathBuf] {
         &self.paths
     }
@@ -832,6 +831,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                     "Path",
                     "AbsolutePath",
                     "file_path",
+                    "filePath",
                     "File",
                     "target_file",
                 ],
@@ -884,7 +884,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 "read_file".to_string()
             }
         }
-        "list_dir" | "list_directory" | "list_files" | "ls" => {
+        "list_dir" | "list_directory" | "list_files" | "ls" | "list" => {
             copy_first(
                 &src_snapshot,
                 &mut normalized,
@@ -935,7 +935,9 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
         | "edit"
         | "multiedit"
         | "sed_file"
-        | "notebook_edit" => {
+        | "notebook_edit"
+        | "apply_patch"
+        | "patch" => {
             copy_first(
                 &src_snapshot,
                 &mut normalized,
@@ -945,6 +947,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                     "TargetFile",
                     "Path",
                     "file_path",
+                    "filePath",
                     "target_file",
                     "NotebookPath",
                 ],
@@ -961,6 +964,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                     let old_text = chunk
                         .get("TargetContent")
                         .or_else(|| chunk.get("old_string"))
+                        .or_else(|| chunk.get("oldString"))
                         .or_else(|| chunk.get("oldText"))
                         .or_else(|| chunk.get("target"))
                         .and_then(Value::as_str)
@@ -968,6 +972,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                     let new_text = chunk
                         .get("ReplacementContent")
                         .or_else(|| chunk.get("new_string"))
+                        .or_else(|| chunk.get("newString"))
                         .or_else(|| chunk.get("newText"))
                         .or_else(|| chunk.get("replacement"))
                         .and_then(Value::as_str)
@@ -984,6 +989,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                         "Target",
                         "target",
                         "old_string",
+                        "oldString",
                         "oldText",
                         "old_text",
                     ],
@@ -996,6 +1002,7 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                         "Replacement",
                         "replacement",
                         "new_string",
+                        "newString",
                         "newText",
                         "new_text",
                     ],
@@ -1035,7 +1042,14 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                 &src_snapshot,
                 &mut normalized,
                 "path",
-                &["path", "TargetFile", "Path", "file_path", "target_file"],
+                &[
+                    "path",
+                    "TargetFile",
+                    "Path",
+                    "file_path",
+                    "filePath",
+                    "target_file",
+                ],
             );
             copy_first(
                 &src_snapshot,
@@ -1128,6 +1142,9 @@ fn extract_error_text(val: &Value) -> Option<String> {
         val.get("error")
             .and_then(|e| e.get("message"))
             .and_then(Value::as_str),
+        val.pointer("/error/data/message").and_then(Value::as_str),
+        val.pointer("/part/error/message").and_then(Value::as_str),
+        val.pointer("/part/error").and_then(Value::as_str),
         val.get("message").and_then(Value::as_str),
         val.get("result").and_then(Value::as_str),
     ] {
@@ -1275,6 +1292,7 @@ fn format_cli_failure_error(
             "claude" => " (Run 'claude login' in a terminal to sign in again.)",
             "codex" => " (Run 'codex login' in a terminal to sign in again.)",
             "gemini" => " (Run 'gemini' in a terminal to sign in again.)",
+            "opencode" => " (Run 'opencode auth' in a terminal to configure or refresh your provider credentials.)",
             _ => " (Sign in to the CLI again and retry.)",
         }
     } else {
@@ -1886,6 +1904,103 @@ pub(crate) fn extract_cli_stream_events(
                 }
             }
         }
+        "opencode" => {
+            // OpenCode CLI (`opencode run --format json --thinking`):
+            // {"type":"reasoning","part":{"type":"reasoning","text":"...","time":{"start":...,"end":...}}}
+            // {"type":"tool_use","part":{"id":"call_...","tool":"read","state":{"status":"completed","input":{...},"output":"...","time":{"start":...,"end":...}}}}
+            // {"type":"text","part":{"type":"text","text":"..."}}
+            // {"type":"step_start"|"step_finish","part":{...}}
+            match val.get("type").and_then(Value::as_str) {
+                Some("reasoning") => {
+                    if let Some(part) = val.get("part") {
+                        let text = part
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
+                        if !text.is_empty() {
+                            let elapsed_ms = part.get("time").and_then(|t| {
+                                let start = t.get("start").and_then(Value::as_u64)?;
+                                let end = t.get("end").and_then(Value::as_u64)?;
+                                Some(end.saturating_sub(start))
+                            });
+                            events.push(tracker.next_thought_step(
+                                "opencode",
+                                text.to_string(),
+                                elapsed_ms,
+                            ));
+                        }
+                    }
+                    return events;
+                }
+                Some("tool_use") => {
+                    if let Some(part) = val.get("part") {
+                        let call_id = part
+                            .get("id")
+                            .or_else(|| part.get("callID"))
+                            .or_else(|| part.get("partID"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("opencode-tool")
+                            .to_string();
+                        let raw_name = part
+                            .get("tool")
+                            .or_else(|| part.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("cli_tool");
+                        let state = part.get("state");
+                        let status = state
+                            .and_then(|s| s.get("status"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("completed");
+                        let raw_input = state
+                            .and_then(|s| s.get("input"))
+                            .unwrap_or(&Value::Null);
+                        let (action, input) = normalize_cli_tool(raw_name, raw_input);
+
+                        match status.to_ascii_lowercase().as_str() {
+                            "pending" | "running" | "in_progress" => {
+                                if let Some(ev) = tracker.start(call_id, action, input) {
+                                    events.push(ev);
+                                }
+                            }
+                            "completed" | "done" | "error" | "failed" | "cancelled" => {
+                                let success = matches!(
+                                    status.to_ascii_lowercase().as_str(),
+                                    "completed" | "done"
+                                ) && state.and_then(|s| s.get("error")).is_none();
+                                let elapsed_ms = state.and_then(|s| s.get("time")).and_then(|t| {
+                                    let start = t.get("start").and_then(Value::as_u64)?;
+                                    let end = t.get("end").and_then(Value::as_u64)?;
+                                    Some(end.saturating_sub(start))
+                                });
+                                let raw_output = state
+                                    .and_then(|s| s.get("error").and_then(Value::as_str))
+                                    .or_else(|| {
+                                        state.and_then(|s| s.get("output").and_then(Value::as_str))
+                                    });
+                                let result = summarize_cli_tool_result(
+                                    &action, &input, raw_output, success,
+                                );
+                                events.extend(tracker.finish(
+                                    call_id,
+                                    Some(action),
+                                    Some(input),
+                                    result,
+                                    success,
+                                    elapsed_ms,
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    return events;
+                }
+                Some("step_start") | Some("step_finish") => {
+                    return events;
+                }
+                _ => {}
+            }
+        }
         _ => {}
     }
 
@@ -1962,7 +2077,12 @@ where
     F: FnMut(ChatStreamEvent),
 {
     let (prompt, temp_images) = format_cli_prompt(request);
-    let (binary, model, args) = build_cli_command(provider, config, request, &prompt)?;
+    let (binary, model, args) =
+        build_cli_command_with_images(provider, config, request, &prompt, temp_images.paths())?;
+    let resolved_binary = crate::provider_auth::resolve_installed_cli_binary(provider)
+        .filter(|(bin, _)| *bin == binary)
+        .map(|(_, path)| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| binary.clone());
     let workspace = request
         .workspace_path
         .clone()
@@ -1971,7 +2091,7 @@ where
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
-    let binary_for_task = binary.clone();
+    let binary_for_task = resolved_binary;
     let runner = tokio::task::spawn_blocking(move || -> Result<CliUsageTokens, String> {
         let mut cmd = Command::new(&binary_for_task);
         cmd.args(&args)
@@ -2244,6 +2364,40 @@ struct CliUsageTokens {
 
 impl CliUsageTokens {
     fn update_from_json(&mut self, val: &Value) {
+        // OpenCode CLI emits per-step token accounting under `part.tokens`:
+        // {"type":"step_finish","part":{"tokens":{"input":219,"output":21,"reasoning":21,"cache":{"read":13696,"write":0}}}}
+        if let Some(oc_tokens) = val.pointer("/part/tokens") {
+            let cache_read = oc_tokens.pointer("/cache/read").and_then(Value::as_u64);
+            let cache_write = oc_tokens.pointer("/cache/write").and_then(Value::as_u64);
+            if let Some(cr) = cache_read {
+                if cr > 0 || self.cached_tokens.is_none() {
+                    self.cached_tokens = Some(cr.min(u32::MAX as u64) as u32);
+                }
+            }
+            let total_input = [
+                oc_tokens.get("input").and_then(Value::as_u64),
+                cache_read,
+                cache_write,
+            ]
+            .into_iter()
+            .flatten()
+            .reduce(u64::saturating_add);
+            if let Some(i) = total_input {
+                self.input_tokens = Some(i.min(u32::MAX as u64) as u32);
+            }
+            if let Some(o) = oc_tokens.get("output").and_then(Value::as_u64) {
+                let prev = self.output_tokens.unwrap_or(0) as u64;
+                self.output_tokens = Some(prev.saturating_add(o).min(u32::MAX as u64) as u32);
+            }
+            if let Some(r) = oc_tokens.get("reasoning").and_then(Value::as_u64) {
+                if r > 0 {
+                    let prev = self.thinking_tokens.unwrap_or(0) as u64;
+                    self.thinking_tokens = Some(prev.saturating_add(r).min(u32::MAX as u64) as u32);
+                }
+            }
+            return;
+        }
+
         let Some(u) = val
             .pointer("/result/usage")
             .or_else(|| val.pointer("/step_update/usage"))
@@ -2327,11 +2481,22 @@ impl CliUsageTokens {
     }
 }
 
+#[cfg(test)]
 fn build_cli_command(
     provider: &str,
     config: &MintConfig,
     request: &ChatRequest,
     prompt: &str,
+) -> Result<(String, String, Vec<String>), ChatError> {
+    build_cli_command_with_images(provider, config, request, prompt, &[])
+}
+
+fn build_cli_command_with_images(
+    provider: &str,
+    config: &MintConfig,
+    request: &ChatRequest,
+    prompt: &str,
+    temp_image_paths: &[PathBuf],
 ) -> Result<(String, String, Vec<String>), ChatError> {
     match provider {
         "openai" => {
@@ -2417,13 +2582,40 @@ fn build_cli_command(
             Ok(("claude".to_string(), model, args))
         }
         "opencode" => {
-            let args = vec![
+            let model = config.opencode_model.trim().to_string();
+            let display_model = if model.is_empty() {
+                "opencode".to_string()
+            } else {
+                model.clone()
+            };
+            let mut args = vec![
                 "run".to_string(),
                 "--format".to_string(),
                 "json".to_string(),
-                prompt.to_string(),
+                "--archived".to_string(),
             ];
-            Ok(("opencode".to_string(), "opencode".to_string(), args))
+            let (thinking_enabled, _effort) =
+                super::effective_thinking(config, request, &display_model);
+            if thinking_enabled {
+                args.push("--thinking".to_string());
+            }
+            if request.plan_mode {
+                args.push("--agent".to_string());
+                args.push("plan".to_string());
+            } else {
+                args.push("--auto".to_string());
+            }
+            if !model.is_empty() {
+                args.push("--model".to_string());
+                args.push(model);
+            }
+            for img_path in temp_image_paths {
+                args.push("--file".to_string());
+                args.push(img_path.display().to_string());
+            }
+            args.push("--".to_string());
+            args.push(prompt.to_string());
+            Ok(("opencode".to_string(), display_model, args))
         }
         other => Err(ChatError::UnsupportedProvider(other.to_string())),
     }
@@ -3288,5 +3480,161 @@ mod tests {
 
         let bare_exit = format_cli_failure_error("agy", Some(137), None, "", None);
         assert_eq!(bare_exit, "CLI 'agy' failed: exited with status 137");
+
+        let opencode_auth = format_cli_failure_error(
+            "/home/user/.opencode/bin/opencode",
+            Some(1),
+            Some("Unauthorized: invalid token"),
+            "",
+            None,
+        );
+        assert!(opencode_auth.contains("Unauthorized: invalid token"));
+        assert!(opencode_auth.contains("opencode auth"));
+    }
+
+    #[test]
+    fn build_cli_command_opencode_handles_model_plan_thinking_and_images() {
+        let mut cfg = MintConfig::default();
+        cfg.ai_provider = "opencode".into();
+        cfg.opencode_model = "opencode/big-pickle".into();
+        cfg.thinking_enabled = true;
+
+        let req_normal = ChatRequest {
+            message: "hi".into(),
+            plan_mode: false,
+            ..Default::default()
+        };
+        let (bin, model, args) = build_cli_command_with_images(
+            "opencode",
+            &cfg,
+            &req_normal,
+            "hello",
+            &[PathBuf::from("/tmp/img1.png")],
+        )
+        .unwrap();
+        assert_eq!(bin, "opencode");
+        assert_eq!(model, "opencode/big-pickle");
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "--format",
+                "json",
+                "--archived",
+                "--thinking",
+                "--auto",
+                "--model",
+                "opencode/big-pickle",
+                "--file",
+                "/tmp/img1.png",
+                "--",
+                "hello",
+            ]
+        );
+
+        let mut req_plan = ChatRequest {
+            message: "plan".into(),
+            plan_mode: true,
+            thinking_enabled: Some(false),
+            ..Default::default()
+        };
+        cfg.opencode_model.clear();
+        let (_, default_model, plan_args) =
+            build_cli_command("opencode", &cfg, &req_plan, "inspect").unwrap();
+        assert_eq!(default_model, "opencode");
+        assert!(plan_args.windows(2).any(|w| w == ["--agent", "plan"]));
+        assert!(!plan_args.iter().any(|a| a == "--auto"));
+        assert!(!plan_args.iter().any(|a| a == "--thinking"));
+        assert!(!plan_args.iter().any(|a| a == "--model"));
+
+        req_plan.thinking_enabled = Some(true);
+        let (_, _, thinking_args) =
+            build_cli_command("opencode", &cfg, &req_plan, "inspect").unwrap();
+        assert!(thinking_args.iter().any(|a| a == "--thinking"));
+    }
+
+    #[test]
+    fn extract_opencode_stream_events_parses_reasoning_tools_text_usage_and_errors() {
+        let mut tracker = CliToolTracker::with_workspace(None);
+        let mut usage = CliUsageTokens::default();
+
+        // step_start is ignored silently
+        let start_line = r#"{"type":"step_start","timestamp":1797162117670,"sessionID":"ses_1","part":{"id":"prt_1","type":"step-start"}}"#;
+        assert!(extract_cli_stream_events("opencode", start_line, &mut tracker).is_empty());
+
+        // tool_use (completed in one shot, OpenCode v2.5.1 shape)
+        let tool_line = r#"{"type":"tool_use","timestamp":1797162118397,"sessionID":"ses_1","part":{"partID":"prt_2","type":"tool","id":"call_1","tool":"read","state":{"status":"completed","input":{"path":"/repo/Cargo.toml","limit":1},"output":"1: [workspace]","time":{"start":1797162117764,"end":1797162118397}}}}"#;
+        let tool_events = extract_cli_stream_events("opencode", tool_line, &mut tracker);
+        assert_eq!(tool_events.len(), 2);
+        assert!(matches!(
+            &tool_events[0],
+            CliStreamChunk::ToolStart { call_id, action, .. }
+                if call_id == "call_1" && action == "read_file"
+        ));
+        assert!(matches!(
+            &tool_events[1],
+            CliStreamChunk::ToolEnd { call_id, action, success: true, elapsed_ms: Some(633), result, .. }
+                if call_id == "call_1" && action == "read_file" && result.contains("[workspace]")
+        ));
+
+        // tool_use (edit with filePath/oldString/newString normalizes hunks)
+        let edit_line = r#"{"type":"tool_use","part":{"id":"call_2","tool":"edit","state":{"status":"completed","input":{"filePath":"src/lib.rs","oldString":"foo","newString":"bar"},"output":"ok","time":{"start":100,"end":150}}}}"#;
+        let edit_events = extract_cli_stream_events("opencode", edit_line, &mut tracker);
+        assert!(matches!(
+            &edit_events[1],
+            CliStreamChunk::ToolEnd { action, input, elapsed_ms: Some(50), .. }
+                if action == "edit_file"
+                    && input.get("path").and_then(Value::as_str) == Some("src/lib.rs")
+                    && input.get("target").and_then(Value::as_str) == Some("foo")
+                    && input.get("replacement").and_then(Value::as_str) == Some("bar")
+        ));
+
+        // tool_use (error status)
+        let err_tool = r#"{"type":"tool_use","part":{"id":"call_3","tool":"bash","state":{"status":"error","input":{"command":"false"},"error":"exit code 1"}}}"#;
+        let err_tool_events = extract_cli_stream_events("opencode", err_tool, &mut tracker);
+        assert!(matches!(
+            &err_tool_events[1],
+            CliStreamChunk::ToolEnd { action, success: false, result, .. }
+                if action == "run_shell" && result == "exit code 1"
+        ));
+
+        // reasoning block with timing
+        let reasoning_line = r#"{"type":"reasoning","part":{"id":"prt_3","type":"reasoning","text":"Checking Cargo.toml first.","time":{"start":1000,"end":1323}}}"#;
+        let reasoning_events = extract_cli_stream_events("opencode", reasoning_line, &mut tracker);
+        assert!(matches!(
+            &reasoning_events[0],
+            CliStreamChunk::ThoughtStep { thought, elapsed_ms: Some(323), .. }
+                if thought == "Checking Cargo.toml first."
+        ));
+
+        // text delta
+        let text_line = r#"{"type":"text","part":{"id":"prt_4","type":"text","text":"Done!"}}"#;
+        assert_eq!(
+            extract_cli_stream_events("opencode", text_line, &mut tracker),
+            vec![CliStreamChunk::TextDelta("Done!".to_string())]
+        );
+
+        // step_finish token accounting across two steps
+        let step1 = serde_json::from_str::<Value>(
+            r#"{"type":"step_finish","part":{"type":"step-finish","reason":"tool-calls","tokens":{"input":12620,"output":85,"reasoning":0,"cache":{"read":1152,"write":0}}}}"#,
+        )
+        .unwrap();
+        let step2 = serde_json::from_str::<Value>(
+            r#"{"type":"step_finish","part":{"type":"step-finish","reason":"stop","tokens":{"input":219,"output":21,"reasoning":21,"cache":{"read":13696,"write":0}}}}"#,
+        )
+        .unwrap();
+        usage.update_from_json(&step1);
+        usage.update_from_json(&step2);
+        assert_eq!(usage.input_tokens, Some(13915));
+        assert_eq!(usage.cached_tokens, Some(13696));
+        assert_eq!(usage.output_tokens, Some(106));
+        assert_eq!(usage.thinking_tokens, Some(21));
+
+        // fatal error event
+        let err_line = r#"{"type":"error","error":{"data":{"message":"Model not found"}}}"#;
+        assert_eq!(
+            extract_cli_stream_events("opencode", err_line, &mut tracker),
+            vec![CliStreamChunk::FatalError("Model not found".to_string())]
+        );
     }
 }

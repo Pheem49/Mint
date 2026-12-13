@@ -13,6 +13,7 @@ import huggingFaceLogo from '@lobehub/icons-static-svg/icons/huggingface-color.s
 import lmStudioLogo from '@lobehub/icons-static-svg/icons/lmstudio.svg?url'
 import ollamaLogo from '@lobehub/icons-static-svg/icons/ollama.svg?url'
 import openAiLogo from '@lobehub/icons-static-svg/icons/openai.svg?url'
+import openCodeLogo from '@lobehub/icons-static-svg/icons/opencode.svg?url'
 import openRouterLogo from '@lobehub/icons-static-svg/icons/openrouter-color.svg?url'
 
 interface ModelSelectorPopoverProps {
@@ -65,6 +66,7 @@ const providerLogos: Record<string, { src: string; color?: string }> = {
   local_openai: { src: lmStudioLogo, color: '#8b5cf6' },
   ollama: { src: ollamaLogo, color: '#f3f4f6' },
   openai: { src: openAiLogo, color: '#10a37f' },
+  opencode: { src: openCodeLogo, color: '#f8fafc' },
   openrouter: { src: openRouterLogo },
 }
 
@@ -222,6 +224,7 @@ export default function ModelSelectorPopover({
   const { models: dynamicGemini } = useProviderModels('gemini', settingsConfig?.apiKey || '', undefined, settingsConfig?.geminiAuthMethod)
   const { models: dynamicClaude } = useProviderModels('anthropic', settingsConfig?.anthropicApiKey || '', undefined, settingsConfig?.anthropicAuthMethod)
   const { models: dynamicOpenAI } = useProviderModels('openai', settingsConfig?.openaiApiKey || '', undefined, settingsConfig?.openaiAuthMethod)
+  const { models: dynamicOpenCode } = useProviderModels('opencode', settingsConfig?.opencodeApiKey || '', undefined, settingsConfig?.opencodeAuthMethod || 'cli')
   const { models: dynamicOpenRouter } = useProviderModels('openrouter', settingsConfig?.openrouterApiKey || '')
   const { models: dynamicDeepSeek } = useProviderModels('deepseek', settingsConfig?.deepseekApiKey || '')
   const { models: dynamicLocal } = useProviderModels('local_openai', '', settingsConfig?.localApiBaseUrl || '')
@@ -299,6 +302,10 @@ export default function ModelSelectorPopover({
       const badge = providerAuthBadge('openai', settingsConfig)
       addGroup('openai', 'openai', badge ? `OpenAI · ${badge.fullLabel}` : 'OpenAI', dynamicOpenAI)
     }
+    if (availableProviders.includes('opencode')) {
+      const badge = providerAuthBadge('opencode', settingsConfig)
+      addGroup('opencode', 'opencode', badge ? `OpenCode · ${badge.fullLabel}` : 'OpenCode', dynamicOpenCode)
+    }
     if (availableProviders.includes('deepseek')) {
       addGroup('deepseek', 'deepseek', 'DeepSeek', dynamicDeepSeek)
     }
@@ -351,6 +358,7 @@ export default function ModelSelectorPopover({
     dynamicGemini,
     dynamicClaude,
     dynamicOpenAI,
+    dynamicOpenCode,
     dynamicDeepSeek,
     dynamicOpenRouter,
     dynamicLocal,
