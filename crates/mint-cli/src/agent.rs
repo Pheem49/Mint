@@ -385,7 +385,7 @@ fn tui_persistable_approval(
     }
 }
 
-fn tui_approval(
+pub(crate) fn tui_approval(
     tui: &crate::interactive::TuiHandle,
     approval: &AgentApproval,
     root: &Path,

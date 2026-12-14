@@ -57,6 +57,7 @@ impl MemoryStore {
                AND id != ?2
                AND kind = 'conversation'
                AND id NOT LIKE 'cron::%'
+               AND id NOT LIKE 'coop::%'
                AND (SELECT COUNT(*) FROM interaction_memories WHERE interaction_memories.chat_id = chat_sessions.id) = 0",
             params![DEFAULT_CONVERSATION_ID, CHAT_CLI_ID],
         );
@@ -67,6 +68,7 @@ impl MemoryStore {
                     COALESCE(SUM(LENGTH(m.user_text) + LENGTH(m.ai_text)), 0) AS total_bytes
              FROM chat_sessions s
              LEFT JOIN interaction_memories m ON m.chat_id = s.id
+             WHERE s.id NOT LIKE 'coop::%'
              GROUP BY s.id
              ORDER BY CASE WHEN s.id = ?1 THEN 0 ELSE 1 END, s.updated_at DESC",
         )?;

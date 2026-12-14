@@ -98,6 +98,17 @@ pub(crate) struct ChatViewState {
     pub(super) last_assistant_tick: Option<std::time::Instant>,
     pub(super) expanded_activity_groups: std::collections::BTreeSet<usize>,
     pub(super) hovered_activity_group: Option<usize>,
+    pub(crate) active_coop_banner: Option<String>,
+    pub(super) active_coop_entries: std::collections::HashMap<i64, usize>,
+    pub(crate) coop_mentions: Vec<(String, String)>,
+}
+
+pub(crate) fn format_coop_speaker_header(agent_name: &str, agent_role: &str, model: &str) -> String {
+    if model.trim().is_empty() {
+        format!("{agent_name} · {agent_role}")
+    } else {
+        format!("{agent_name} · {agent_role} · {model}")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +122,151 @@ impl TuiHandle {
     pub fn tool_progress(&self, progress: &mint_core::AgentProgress) {
         if let Ok(mut state) = self.state.lock() {
             state.record_tool_progress(progress);
+        }
+    }
+
+    pub fn set_coop_banner(&self, banner: Option<String>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.active_coop_banner = banner;
+            state.active_coop_entries.clear();
+        }
+    }
+
+    pub fn set_coop_mentions(&self, mentions: Vec<(String, String)>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.coop_mentions = mentions;
+        }
+    }
+
+    pub fn push_coop_message(
+        &self,
+        header: String,
+        color_hex: &str,
+        content: String,
+    ) {
+        if let Ok(mut state) = self.state.lock() {
+            let color = super::transcript::parse_hex_color(color_hex);
+            state
+                .transcript
+                .push(TranscriptEntry::new_coop_agent(header, color, content));
+            state.scroll_from_bottom = 0;
+        }
+    }
+
+    pub fn coop_agent_start(
+        &self,
+        message_id: i64,
+        agent_name: &str,
+        agent_role: &str,
+        color_hex: &str,
+        model: &str,
+    ) {
+        if let Ok(mut state) = self.state.lock() {
+            let color = super::transcript::parse_hex_color(color_hex);
+            let header = format_coop_speaker_header(agent_name, agent_role, model);
+            let idx = state.transcript.len();
+            state
+                .transcript
+                .push(TranscriptEntry::new_coop_agent(header, color, "Working…"));
+            state.active_coop_entries.insert(message_id, idx);
+            state.swarm_agents.push(SwarmAgentUiState {
+                label: agent_name.to_string(),
+                profile: agent_role.to_string(),
+                task: model.to_string(),
+                current_action: Some("thinking".to_string()),
+                status: SwarmUiStatus::Running,
+                started_at: std::time::Instant::now(),
+                finished_elapsed_ms: None,
+                summary_preview: None,
+            });
+            state.scroll_from_bottom = 0;
+        }
+    }
+
+    pub fn coop_agent_chunk(&self, message_id: i64, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        if let Ok(mut state) = self.state.lock()
+            && let Some(&idx) = state.active_coop_entries.get(&message_id)
+            && let Some(existing) = state.transcript.get(idx)
+        {
+            let speaker_header = existing.speaker_header.clone();
+            let mut next_text = if existing.text == "Working…" {
+                String::new()
+            } else {
+                existing.text.clone()
+            };
+            next_text.push_str(delta);
+            let mut updated = TranscriptEntry::new(TranscriptRole::Assistant, next_text);
+            updated.speaker_header = speaker_header;
+            state.transcript[idx] = updated;
+        }
+    }
+
+    pub fn coop_agent_progress(&self, agent_name: &str, progress: &mint_core::AgentProgress) {
+        if let Ok(mut state) = self.state.lock()
+            && let Some(row) = state
+                .swarm_agents
+                .iter_mut()
+                .rev()
+                .find(|s| s.label == agent_name && s.status == SwarmUiStatus::Running)
+        {
+            match progress {
+                mint_core::AgentProgress::ToolStart { action, input, .. } => {
+                    row.current_action = Some(format_subagent_tool_action(action, input));
+                }
+                mint_core::AgentProgress::ToolEnd { .. } => {
+                    row.current_action = Some("synthesizing".to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn coop_agent_finish(
+        &self,
+        message_id: i64,
+        agent_name: &str,
+        agent_role: &str,
+        color_hex: &str,
+        model: &str,
+        content: &str,
+        elapsed_ms: u64,
+        failed: bool,
+    ) {
+        if let Ok(mut state) = self.state.lock() {
+            let color = super::transcript::parse_hex_color(color_hex);
+            let header = format_coop_speaker_header(agent_name, agent_role, model);
+            let updated = TranscriptEntry::new_coop_agent(header, color, content);
+            if let Some(idx) = state.active_coop_entries.remove(&message_id)
+                && idx < state.transcript.len()
+            {
+                state.transcript[idx] = updated;
+            } else {
+                state.transcript.push(updated);
+            }
+            if let Some(row) = state
+                .swarm_agents
+                .iter_mut()
+                .rev()
+                .find(|s| s.label == agent_name && s.status == SwarmUiStatus::Running)
+            {
+                row.status = if failed {
+                    SwarmUiStatus::Failed
+                } else {
+                    SwarmUiStatus::Success
+                };
+                row.finished_elapsed_ms = Some(elapsed_ms);
+                row.current_action = None;
+            }
+        }
+    }
+
+    pub fn clear_coop_swarm(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.swarm_agents.clear();
+            state.active_coop_entries.clear();
         }
     }
 
@@ -649,6 +805,7 @@ impl ChatViewState {
                 rendered_lines: lines,
                 plain_lines: plain,
                 rendered_width: default_width,
+                speaker_header: None,
             };
         }
     }
@@ -1685,7 +1842,33 @@ impl ChatViewState {
         self.cursor = self.composer.len();
     }
     pub(super) fn suggestions(&self) -> Vec<(String, String)> {
-        match_composer_suggestions(&self.composer, self.cursor, &self.current_dir)
+        let mut results = Vec::new();
+        if !self.coop_mentions.is_empty() {
+            let cursor = self.cursor.min(self.composer.len());
+            let start = self.composer[..cursor]
+                .iter()
+                .rposition(|c| c.is_whitespace())
+                .map_or(0, |index| index + 1);
+            if self.composer.get(start) == Some(&'@') {
+                let query: String = self.composer[start..cursor]
+                    .iter()
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                for (handle, desc) in &self.coop_mentions {
+                    if handle.to_ascii_lowercase().starts_with(&query)
+                        || desc.to_ascii_lowercase().contains(query.trim_start_matches('@'))
+                    {
+                        results.push((handle.clone(), desc.clone()));
+                    }
+                }
+            }
+        }
+        results.extend(match_composer_suggestions(
+            &self.composer,
+            self.cursor,
+            &self.current_dir,
+        ));
+        results
     }
     pub(super) fn apply_selected_suggestion(&mut self) -> bool {
         let suggestions = self.suggestions();
@@ -2281,6 +2464,25 @@ impl ChatViewState {
             } else {
                 reflowed_entry_lines.as_ref()
             };
+            if entry.role == TranscriptRole::Assistant
+                && let Some((ref badge, color)) = entry.speaker_header
+            {
+                let selected =
+                    self.selection_mode && (selected_start..=selected_end).contains(&line_index);
+                let style = Style::default()
+                    .fg(color)
+                    .add_modifier(Modifier::BOLD)
+                    .add_modifier(if selected {
+                        Modifier::REVERSED
+                    } else {
+                        Modifier::empty()
+                    });
+                lines.push(Line::from(vec![
+                    Span::styled("● ", style),
+                    Span::styled(badge.clone(), style),
+                ]));
+                line_index += 1;
+            }
             let user_start_line = (entry.role == TranscriptRole::User).then_some(lines.len());
             for (content_index, content_line) in content_lines.iter().enumerate() {
                 let selected =
@@ -2295,7 +2497,10 @@ impl ChatViewState {
                         ),
                     );
                 }
-                if entry.role == TranscriptRole::Assistant && content_index == 0 {
+                if entry.role == TranscriptRole::Assistant
+                    && content_index == 0
+                    && entry.speaker_header.is_none()
+                {
                     sel_line.spans.insert(
                         0,
                         Span::styled(
@@ -2382,6 +2587,11 @@ impl ChatViewState {
                 TranscriptRole::System => Some("System ›"),
             } {
                 lines.push(header.to_owned());
+            }
+            if entry.role == TranscriptRole::Assistant
+                && let Some((ref badge, _)) = entry.speaker_header
+            {
+                lines.push(format!("● {badge}"));
             }
             lines.extend(entry.plain_lines.iter().cloned());
             lines.push(String::new());

@@ -53,6 +53,7 @@ pub(crate) use self::{
     memory_popup::{MemoryPopupState, MemoryPopupTab},
     models_popup::ModelsPopupState,
     skill_popup::{SkillPopupState, format_skill_display_path, resolve_skill_summary},
+    state::format_coop_speaker_header,
     state::{ChatViewState, SwarmUiStatus, TuiHandle},
     thought::ThoughtModalState,
     transcript::{TranscriptEntry, TranscriptRole},

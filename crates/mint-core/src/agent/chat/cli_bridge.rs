@@ -2498,6 +2498,8 @@ fn build_cli_command_with_images(
     prompt: &str,
     temp_image_paths: &[PathBuf],
 ) -> Result<(String, String, Vec<String>), ChatError> {
+    let read_only = request.plan_mode
+        || crate::swarm::current_permissions().is_some_and(|p| !p.is_write_capable());
     match provider {
         "openai" => {
             let model = config.openai_model.clone();
@@ -2506,7 +2508,7 @@ fn build_cli_command_with_images(
                 "--json".to_string(),
                 "--skip-git-repo-check".to_string(),
             ];
-            if request.plan_mode {
+            if read_only {
                 args.push("--sandbox".to_string());
                 args.push("read-only".to_string());
             }
@@ -2528,7 +2530,7 @@ fn build_cli_command_with_images(
                     "--output-format".to_string(),
                     "stream-json".to_string(),
                 ];
-                if request.plan_mode {
+                if read_only {
                     args.push("--mode".to_string());
                     args.push("plan".to_string());
                 }
@@ -2571,7 +2573,7 @@ fn build_cli_command_with_images(
                 "stream-json".to_string(),
                 "--verbose".to_string(),
             ];
-            if request.plan_mode {
+            if read_only {
                 args.push("--permission-mode".to_string());
                 args.push("plan".to_string());
             }
@@ -2599,7 +2601,7 @@ fn build_cli_command_with_images(
             if thinking_enabled {
                 args.push("--thinking".to_string());
             }
-            if request.plan_mode {
+            if read_only {
                 args.push("--agent".to_string());
                 args.push("plan".to_string());
             } else {

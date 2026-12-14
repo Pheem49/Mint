@@ -63,7 +63,7 @@ mod request_builder;
 mod stream_retry;
 pub mod worktree_tasks;
 
-pub use agent_loop::orchestrate_agent_loop;
+pub use agent_loop::{orchestrate_agent_loop, scope_system_prompt_override};
 #[allow(unused_imports)]
 use agent_loop::{
     COMPACTION_KEEP_RECENT_STEPS, MAX_OBSERVATION_BYTES, MAX_RETAINED_IMAGE_STEPS, dispatch_swarm,

@@ -457,6 +457,9 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 ("GET" | "POST" | "DELETE", route) if route == "/api/library" || route.starts_with("/api/library/") => {
                     routes::library::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
                 }
+                ("GET" | "POST" | "PUT" | "DELETE", route) if route == "/api/coop" || route.starts_with("/api/coop/") => {
+                    routes::coop::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
+                }
                 ("GET" | "POST", "/api/conversation-sources") => {
                     routes::sources::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
                 }

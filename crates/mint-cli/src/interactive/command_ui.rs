@@ -155,6 +155,11 @@ pub trait CommandUi {
     fn report_error(&mut self, error: &anyhow::Error);
     fn clear_transcript(&mut self) {}
     fn reload_transcript(&mut self, _chat_id: &str, _workspace: &std::path::Path) {}
+    fn set_coop_banner(&mut self, _banner: Option<String>) {}
+    fn set_coop_mentions(&mut self, _mentions: Vec<(String, String)>) {}
+    fn push_coop_message(&mut self, header: &str, _color_hex: &str, content: &str) {
+        self.push_command_output_str(&format!("[{header}]\n{content}"));
+    }
 }
 
 pub trait CommandUiExt {
@@ -369,6 +374,19 @@ impl CommandUi for FullScreenCommandUi<'_> {
         if let Ok(mut state) = self.state.lock() {
             state.reload_transcript(chat_id, workspace);
         }
+    }
+
+    fn set_coop_banner(&mut self, banner: Option<String>) {
+        self.handle.set_coop_banner(banner);
+    }
+
+    fn set_coop_mentions(&mut self, mentions: Vec<(String, String)>) {
+        self.handle.set_coop_mentions(mentions);
+    }
+
+    fn push_coop_message(&mut self, header: &str, color_hex: &str, content: &str) {
+        self.handle
+            .push_coop_message(header.to_string(), color_hex, content.to_string());
     }
 }
 

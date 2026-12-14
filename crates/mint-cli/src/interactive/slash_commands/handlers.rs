@@ -7,6 +7,8 @@ pub(super) async fn handle_legacy_slash_command(
     rest: &str,
 ) -> Option<SlashResult> {
     match cmd {
+        "/co-op" | "/coop" => Some(super::coop::handle_coop_command(session, ui, rest)),
+
         "/help" => {
             let mut lines = Vec::new();
             lines.push(format!(

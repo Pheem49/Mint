@@ -72,6 +72,27 @@ fn record_external_cli_tool(
     });
 }
 
+tokio::task_local! {
+    static CURRENT_SYSTEM_PROMPT_OVERRIDE: Option<String>;
+}
+
+/// Scopes an extra system-prompt instruction (e.g. a Co-op agent persona) for
+/// the duration of `future` so `orchestrate_agent_loop` appends it directly to
+/// `active_system_prompt` without altering its public signature.
+pub async fn scope_system_prompt_override<F: std::future::Future>(
+    prompt: Option<String>,
+    future: F,
+) -> F::Output {
+    CURRENT_SYSTEM_PROMPT_OVERRIDE.scope(prompt, future).await
+}
+
+fn current_system_prompt_override() -> Option<String> {
+    CURRENT_SYSTEM_PROMPT_OVERRIDE
+        .try_with(|p| p.clone())
+        .ok()
+        .flatten()
+}
+
 /// Returns a boxed `dyn Future` trait object rather than being a plain
 /// `async fn` (whose return type would otherwise be an opaque, compiler-
 /// inferred type). This is required, not just a style choice: `execute_tool`
@@ -376,6 +397,14 @@ where
                 active_system_prompt.push_str(&format!(
                     "\n\nYour Current Role & System Instructions:\n{}",
                     agent_instruction
+                ));
+            }
+            if let Some(scoped_prompt) = current_system_prompt_override()
+                && !scoped_prompt.trim().is_empty()
+            {
+                active_system_prompt.push_str(&format!(
+                    "\n\nYour Co-op Persona & Instructions:\n{}",
+                    scoped_prompt.trim()
                 ));
             }
 

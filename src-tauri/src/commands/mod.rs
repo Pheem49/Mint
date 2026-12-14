@@ -2,6 +2,7 @@
 pub(crate) mod approvals;
 pub(crate) mod auth;
 pub(crate) mod conversation;
+pub(crate) mod coop;
 pub(crate) mod integrations;
 pub(crate) mod media;
 pub(crate) mod settings;

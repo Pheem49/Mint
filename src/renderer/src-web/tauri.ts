@@ -1,6 +1,7 @@
 import { createWorkspaceMediaReader } from '../shared/utils/workspaceMedia'
 import { createWorkspaceImageReader } from '../shared/utils/workspaceImage'
 import { createLibraryTransport } from '../shared/library/transport'
+import { createCoopTransport } from '../shared/coop/transport'
 import { createSourcesTransport } from '../shared/conversation/sourcesTransport'
 import { createExternalLinkInterceptor } from '../shared/utils/externalLinks'
 export * from '../shared/types'
@@ -2661,11 +2662,26 @@ export async function modsOperation(operation: import('../shared/mods').ModOpera
 
 export const { listLibrary, getLibraryItem, setLibraryTrashed, removeLibraryItem, readLibraryFile } = createLibraryTransport({ isNative: isTauriRuntime, apiBase: getApiBase, fetch: authFetch })
 
+export const {
+  coopListAgents,
+  coopSaveAgent,
+  coopDeleteAgent,
+  coopImportSubagent,
+  coopListRooms,
+  coopSaveRoom,
+  coopDeleteRoom,
+  coopOpenDm,
+  coopListMessages,
+  coopStreamMessage,
+  coopCancelRun,
+} = createCoopTransport({ isNative: isTauriRuntime, apiBase: getApiBase, fetch: authFetch })
+
 export const { getConversationSources, saveSourceAttachments } = createSourcesTransport({ isNative: isTauriRuntime, apiBase: getApiBase, fetch: authFetch })
 
 // Enforce compile-time check against the shared platform interface
 const _apiCheck: MintPlatformApi = {
   listLibrary, getLibraryItem, setLibraryTrashed, removeLibraryItem, readLibraryFile,
+  coopListAgents, coopSaveAgent, coopDeleteAgent, coopImportSubagent, coopListRooms, coopSaveRoom, coopDeleteRoom, coopOpenDm, coopListMessages, coopStreamMessage, coopCancelRun,
   getConversationSources, saveSourceAttachments,
   modsOperation,
   readMcpArtifact,

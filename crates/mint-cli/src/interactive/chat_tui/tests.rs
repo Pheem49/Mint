@@ -3802,4 +3802,106 @@ mod swarm_panel_tests {
             "pill background must remain opaque in Auto theme"
         );
     }
+
+    #[test]
+    fn coop_concurrent_streaming_renders_separate_speaker_entries_and_banner() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(state.clone());
+        handle.set_coop_banner(Some(
+            "Co-op · #general · Lead · 4 agents (/co-op leave to exit)".to_string(),
+        ));
+
+        handle.coop_agent_start(101, "Forge", "Builder", "#22c55e", "gpt-5");
+        handle.coop_agent_start(102, "Scout", "Research", "#f59e0b", "claude-sonnet");
+
+        handle.coop_agent_chunk(101, "Building ");
+        handle.coop_agent_chunk(102, "Researching ");
+        handle.coop_agent_chunk(101, "API routes.");
+        handle.coop_agent_chunk(102, "schema options.");
+
+        handle.coop_agent_finish(
+            101,
+            "Forge",
+            "Builder",
+            "#22c55e",
+            "gpt-5",
+            "Building API routes.",
+            1200,
+            false,
+        );
+        handle.coop_agent_finish(
+            102,
+            "Scout",
+            "Research",
+            "#f59e0b",
+            "claude-sonnet",
+            "Researching schema options.",
+            1500,
+            false,
+        );
+
+        let locked = state.lock().unwrap();
+        assert_eq!(locked.transcript.len(), 2);
+        assert_eq!(
+            locked.transcript[0].speaker_header.as_ref().map(|(h, _)| h.as_str()),
+            Some("Forge · Builder · gpt-5")
+        );
+        assert_eq!(locked.transcript[0].text, "Building API routes.");
+        assert_eq!(
+            locked.transcript[1].speaker_header.as_ref().map(|(h, _)| h.as_str()),
+            Some("Scout · Research · claude-sonnet")
+        );
+        assert_eq!(locked.transcript[1].text, "Researching schema options.");
+        assert!(locked.active_coop_entries.is_empty());
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                locked.render(f);
+            })
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("Co-op · #general · Lead"));
+        assert!(screen.contains("Forge · Builder · gpt-5"));
+        assert!(screen.contains("Building API routes."));
+        assert!(screen.contains("Scout · Research · claude-sonnet"));
+        assert!(screen.contains("Researching schema options."));
+
+        // Plain transcript lines include the speaker header so selection/copy stays aligned.
+        let plain = locked.plain_transcript_lines();
+        assert_eq!(plain[0], "● Forge · Builder · gpt-5");
+        assert_eq!(plain[1], "Building API routes.");
+    }
+
+    #[test]
+    fn coop_mentions_suggest_teammates_and_all_in_tui_composer() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(state.clone());
+        handle.set_coop_mentions(vec![
+            ("@all".into(), "Ask all teammates".into()),
+            ("@forge".into(), "Forge · Builder".into()),
+            ("@scout".into(), "Scout · Research".into()),
+        ]);
+
+        let mut locked = state.lock().unwrap();
+        locked.set_draft("Hey @fo".into());
+        let matches = locked.suggestions();
+        assert_eq!(
+            matches.first().map(|(tok, _)| tok.as_str()),
+            Some("@forge")
+        );
+
+        locked.set_draft("@".into());
+        let all_matches = locked.suggestions();
+        assert_eq!(
+            all_matches.first().map(|(tok, _)| tok.as_str()),
+            Some("@all")
+        );
+    }
 }

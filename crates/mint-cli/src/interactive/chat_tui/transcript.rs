@@ -19,6 +19,21 @@ pub(crate) struct TranscriptEntry {
     pub rendered_lines: Vec<Line<'static>>,
     pub plain_lines: Vec<String>,
     pub rendered_width: u16,
+    pub speaker_header: Option<(String, Color)>,
+}
+
+pub(crate) fn parse_hex_color(hex: &str) -> Color {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&clean[0..2], 16),
+            u8::from_str_radix(&clean[2..4], 16),
+            u8::from_str_radix(&clean[4..6], 16),
+        )
+    {
+        return Color::Rgb(r, g, b);
+    }
+    crate::terminal_theme::ACCENT
 }
 
 impl TranscriptEntry {
@@ -37,7 +52,18 @@ impl TranscriptEntry {
             rendered_lines,
             plain_lines,
             rendered_width: width,
+            speaker_header: None,
         }
+    }
+
+    pub fn new_coop_agent(
+        header: impl Into<String>,
+        color: Color,
+        text: impl Into<String>,
+    ) -> Self {
+        let mut entry = Self::new(TranscriptRole::Assistant, text);
+        entry.speaker_header = Some((header.into(), color));
+        entry
     }
 
     pub fn lines_for_width(&self, width: u16) -> std::borrow::Cow<'_, [Line<'static>]> {

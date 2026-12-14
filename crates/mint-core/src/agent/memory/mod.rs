@@ -32,6 +32,8 @@ pub const DEFAULT_CONVERSATION_ID: &str = "conversation-default";
 pub enum MemoryError {
     #[error("library error: {0}")]
     Library(String),
+    #[error("co-op error: {0}")]
+    Coop(String),
     #[error("trajectory error: {0}")]
     Trajectory(String),
     #[error("unable to determine the user config directory")]

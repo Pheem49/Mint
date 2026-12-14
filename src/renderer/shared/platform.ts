@@ -3,6 +3,7 @@
  * Unified platform API interface for both Desktop and Web renderers.
  * Source of truth: Both tauri.ts files implement this API surface.
  */
+import type { CoopTransport } from './coop/transport'
 import type {
   RuntimeStatus,
   ChatResponse,
@@ -40,7 +41,7 @@ export function getLocalApiBase(): string {
 // --- Shared slash-command engine (mint_core::slash) -------------------------
 // Mirrors the serde-serialized Rust enums. `kind` is the internal tag.
 
-export type SlashNavTarget = 'cron' | 'linked_folders' | 'skills' | 'mcp' | 'veo'
+export type SlashNavTarget = 'cron' | 'linked_folders' | 'skills' | 'mcp' | 'veo' | 'coop'
 
 export interface SlashChoice {
   label: string
@@ -80,7 +81,7 @@ export interface EnvironmentDiscovery {
   detected: DetectedProvider[]
 }
 
-export interface MintPlatformApi {
+export interface MintPlatformApi extends CoopTransport {
   modsOperation(operation: import("./mods").ModOperation): Promise<import("./mods").ModResponse>
   readMcpArtifact(id: string, chatId?: string): Promise<string>
   listBackgroundJobs(workspace?: string): Promise<import("./types").BackgroundJob[]>
@@ -643,4 +644,18 @@ export const modsPlatform = { operation: operation("modsOperation") }
 export const libraryPlatform: Pick<MintPlatformApi, 'listLibrary' | 'getLibraryItem' | 'setLibraryTrashed' | 'removeLibraryItem' | 'readLibraryFile'> = {
  listLibrary: operation('listLibrary'), getLibraryItem: operation('getLibraryItem'),
  removeLibraryItem: operation('removeLibraryItem'), setLibraryTrashed: operation('setLibraryTrashed'), readLibraryFile: operation('readLibraryFile'),
+}
+
+export const coopPlatform: import('./coop/transport').CoopTransport = {
+  coopListAgents: operation('coopListAgents'),
+  coopSaveAgent: operation('coopSaveAgent'),
+  coopDeleteAgent: operation('coopDeleteAgent'),
+  coopImportSubagent: operation('coopImportSubagent'),
+  coopListRooms: operation('coopListRooms'),
+  coopSaveRoom: operation('coopSaveRoom'),
+  coopDeleteRoom: operation('coopDeleteRoom'),
+  coopOpenDm: operation('coopOpenDm'),
+  coopListMessages: operation('coopListMessages'),
+  coopStreamMessage: operation('coopStreamMessage'),
+  coopCancelRun: operation('coopCancelRun'),
 }

@@ -98,6 +98,7 @@ pub struct InteractiveSession {
     pub pending_image: Option<String>, // base64 data URI
     pub history: Vec<String>,          // previously submitted input lines, oldest first
     pub jobs: BackgroundJobs,          // /bg jobs running (or finished) outside the prompt loop
+    pub active_coop_room: Option<String>, // active Co-op channel/DM room id when in /co-op mode
 }
 
 pub struct InteractiveInput {
@@ -178,6 +179,170 @@ fn report_interactive_turn_error(tui: &Option<FullScreenUi>, error: &anyhow::Err
         handle.push_notice(format!("Turn failed: {error}"));
     } else {
         print_turn_error(error);
+    }
+}
+
+async fn run_interactive_coop_turn(
+    prompt: String,
+    room_id: String,
+    session: &mut InteractiveSession,
+    tui: &mut Option<FullScreenUi>,
+) -> Result<(Vec<String>, Option<String>)> {
+    let store = mint_core::coop::CoopStore::open_default()
+        .map_err(|e| anyhow::anyhow!("Failed to open Co-op store: {e}"))?;
+    let request = mint_core::coop::CoopTurnRequest {
+        room_id: room_id.clone(),
+        prompt: prompt.clone(),
+        workspace_path: Some(session.current_dir.to_string_lossy().to_string()),
+        user_name: None,
+        fast_mode: session.fast_mode,
+    };
+
+    if let Some((terminal, _state, handle)) = tui.as_mut() {
+        handle.clear_coop_swarm();
+        let emit_handle = handle.clone();
+        let agent_names_by_id: Arc<Mutex<std::collections::HashMap<String, String>>> =
+            Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let emit_names = agent_names_by_id.clone();
+
+        let emit = Arc::new(move |event: mint_core::coop::CoopEvent| match event {
+            mint_core::coop::CoopEvent::DelegationPlanned { tasks, .. } => {
+                let summary: Vec<String> = tasks
+                    .iter()
+                    .map(|t| format!("@{}: {}", t.agent_handle, t.instruction))
+                    .collect();
+                if !summary.is_empty() {
+                    emit_handle.push_notice(format!("Co-op plan:\n  • {}", summary.join("\n  • ")));
+                }
+            }
+            mint_core::coop::CoopEvent::AgentStarted { message, .. } => {
+                let name = message.agent_name.as_deref().unwrap_or("Agent");
+                let role = message.agent_role.as_deref().unwrap_or("Agent");
+                let color = message.agent_color.as_deref().unwrap_or("#10b981");
+                let model = message.model.as_deref().unwrap_or("");
+                if let Some(ref aid) = message.agent_id
+                    && let Ok(mut map) = emit_names.lock()
+                {
+                    map.insert(aid.clone(), name.to_string());
+                }
+                emit_handle.coop_agent_start(message.id, name, role, color, model);
+            }
+            mint_core::coop::CoopEvent::AgentChunk {
+                message_id, delta, ..
+            } => {
+                emit_handle.coop_agent_chunk(message_id, &delta);
+            }
+            mint_core::coop::CoopEvent::AgentProgress {
+                agent_id, progress, ..
+            } => {
+                let name = emit_names
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&agent_id).cloned())
+                    .unwrap_or(agent_id);
+                emit_handle.coop_agent_progress(&name, &progress);
+            }
+            mint_core::coop::CoopEvent::AgentFinished {
+                message,
+                elapsed_ms,
+                error,
+                ..
+            } => {
+                let name = message.agent_name.as_deref().unwrap_or("Agent");
+                let role = message.agent_role.as_deref().unwrap_or("Agent");
+                let color = message.agent_color.as_deref().unwrap_or("#10b981");
+                let model = message.model.as_deref().unwrap_or("");
+                emit_handle.coop_agent_finish(
+                    message.id,
+                    name,
+                    role,
+                    color,
+                    model,
+                    &message.content,
+                    elapsed_ms,
+                    error.is_some(),
+                );
+            }
+            mint_core::coop::CoopEvent::Error { message, .. } => {
+                emit_handle.push_notice(format!("Co-op error: {message}"));
+            }
+            _ => {}
+        });
+
+        let approve_handle = handle.clone();
+        let approve_root = session.current_dir.clone();
+        let approve_rules = Arc::new(Mutex::new(session.config.permission_rules.clone()));
+        let approve_rules_for_sync = approve_rules.clone();
+        let approve_lock = Arc::new(Mutex::new(()));
+        let approve = Arc::new(
+            move |agent: &mint_core::coop::CoopAgent,
+                  _run_id: &str,
+                  approval: &mint_core::AgentApproval| {
+                tokio::task::block_in_place(|| {
+                    let _serial = approve_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    approve_handle.push_notice(format!(
+                        "Approval requested by {} (@{} · {})",
+                        agent.name, agent.handle, agent.role
+                    ));
+                    let mut rules = approve_rules.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::agent::tui_approval(&approve_handle, approval, &approve_root, &mut rules)
+                })
+            },
+        );
+
+        let cfg = session.config.clone();
+        let run_chat_id = mint_core::coop::coop_room_chat_id(&room_id);
+        let cancel_handle = handle.clone();
+        let watcher_chat_id = run_chat_id.clone();
+        let watcher = tokio::spawn(async move {
+            loop {
+                if cancel_handle.take_interrupted() {
+                    mint_core::cancel_agent(&watcher_chat_id);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            }
+        });
+
+        let task = tokio::spawn(async move {
+            mint_core::coop::run_coop_turn(&cfg, &store, request, approve, emit).await
+        });
+        let result = terminal.drive_agent(handle, task).await;
+        watcher.abort();
+        handle.clear_coop_swarm();
+        if let Ok(rules) = approve_rules_for_sync.lock() {
+            session.config.permission_rules = rules.clone();
+        }
+        let queued = handle.take_queued();
+        let draft = handle.draft();
+        result?.map_err(|e| anyhow::anyhow!(e))?;
+        Ok((queued, draft))
+    } else {
+        let emit = Arc::new(|event: mint_core::coop::CoopEvent| match event {
+            mint_core::coop::CoopEvent::AgentFinished { message, .. } => {
+                println!(
+                    "\n[{} · {}]\n{}\n",
+                    message.agent_name.as_deref().unwrap_or("Agent"),
+                    message.agent_role.as_deref().unwrap_or("Agent"),
+                    message.content
+                );
+            }
+            mint_core::coop::CoopEvent::Error { message, .. } => {
+                eprintln!("Co-op error: {message}");
+            }
+            _ => {}
+        });
+        let approve = Arc::new(
+            |_agent: &mint_core::coop::CoopAgent,
+             _run_id: &str,
+             _approval: &mint_core::AgentApproval| {
+                Ok(mint_core::ApprovalOutcome::Denied)
+            },
+        );
+        mint_core::coop::run_coop_turn(&session.config, &store, request, approve, emit)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
+        Ok((Vec::new(), None))
     }
 }
 
@@ -405,6 +570,7 @@ pub async fn run_interactive_chat_with_session(
         pending_image: None,
         history: load_prompt_history(),
         jobs: BackgroundJobs::new(),
+        active_coop_room: None,
     };
 
     crate::companion_navigation::configure(&session.chat_id);
@@ -877,6 +1043,18 @@ pub async fn run_interactive_chat_with_session(
                 continue;
             }
             None => {} // Not a slash command, fall through
+        }
+
+        // If currently inside a Co-op room (/co-op), route non-slash messages to the Co-op team runtime.
+        if let Some(room_id) = session.active_coop_room.clone() {
+            match run_interactive_coop_turn(query_str, room_id, &mut session, &mut tui).await {
+                Ok((queued, draft)) => {
+                    pending_inputs.extend(queued);
+                    pending_draft = draft;
+                }
+                Err(error) => report_interactive_turn_error(&tui, &error),
+            }
+            continue;
         }
 
         // Regular agent loop (handles both chat and coding).

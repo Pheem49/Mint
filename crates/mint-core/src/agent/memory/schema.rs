@@ -231,6 +231,7 @@ pub(super) fn initialize(
          END;",
     )?;
     crate::library::initialize(connection)?;
+    crate::coop::schema::initialize(connection)?;
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS usage_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

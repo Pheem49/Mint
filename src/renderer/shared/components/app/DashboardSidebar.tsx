@@ -5,7 +5,7 @@ import { useAuthUser } from './AuthGate'
 import { runtimePlatform } from '../../platform'
 import { getProjectInfo, promoteProjectToTop, sortProjectGroups } from '../../utils/sidebarProjects'
 
-export type DashboardView = 'chat' | 'pictures' | 'workspace' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'cron' | 'link' | 'code'
+export type DashboardView = 'chat' | 'coop' | 'pictures' | 'workspace' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'cron' | 'link' | 'code'
 
 interface ChatSessionItem {
   id: string
@@ -471,6 +471,18 @@ function DashboardSidebar({
           </svg>
         </span>
         <span>Chat</span>
+      </button>
+
+      <button className={`sidebar-top-action ${view === 'coop' ? 'is-active' : ''}`} onClick={() => onSetView('coop')} title="Co-op">
+        <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </span>
+        <span>Co-op</span>
       </button>
 
       <button className={`sidebar-top-action ${view === 'pictures' ? 'is-active' : ''}`} onClick={() => onSetView('pictures')} title="Library">

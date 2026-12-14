@@ -174,6 +174,7 @@ pub enum SlashNavTarget {
     Skills,
     Mcp,
     Veo,
+    Coop,
 }
 
 pub(super) fn message(md: impl Into<String>) -> SlashResponse {
@@ -381,6 +382,10 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
         "/skill" | "/learn" => SlashResponse::Navigate {
             target: SlashNavTarget::Skills,
             markdown: "📚 Opened Skills — import there or drop files in `.agents/skills/`.".into(),
+        },
+        "/co-op" | "/coop" => SlashResponse::Navigate {
+            target: SlashNavTarget::Coop,
+            markdown: "🤝 Opened Co-op multi-agent workspace.".into(),
         },
         "/plan" => cmd_plan(req, rest),
         "/code" => {

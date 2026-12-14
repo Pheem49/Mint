@@ -284,13 +284,14 @@ impl ChatViewState {
                 }
             };
 
+        let coop_header_height: u16 = if self.active_coop_banner.is_some() { 1 } else { 0 };
         let rows = if dialog_height > 0 {
             let dialog_status_height =
                 status_height.min(main_area.height.saturating_sub(6 + 1 + dialog_height));
             Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(0),
+                    Constraint::Length(coop_header_height),
                     Constraint::Min(1),
                     Constraint::Length(dialog_status_height),
                     Constraint::Length(dialog_height),
@@ -300,7 +301,7 @@ impl ChatViewState {
             Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(0),
+                    Constraint::Length(coop_header_height),
                     Constraint::Min(3),
                     Constraint::Length(status_height),
                     Constraint::Length(thought_height),
@@ -311,7 +312,7 @@ impl ChatViewState {
             Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(0),
+                    Constraint::Length(coop_header_height),
                     Constraint::Min(3),
                     Constraint::Length(status_height),
                     Constraint::Length(suggestion_height),
@@ -321,6 +322,28 @@ impl ChatViewState {
                 ])
                 .split(main_area)
         };
+
+        if let Some(ref banner) = self.active_coop_banner
+            && rows[0].height > 0
+        {
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(
+                        " Co-op ",
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(crate::terminal_theme::ACCENT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!(" {banner}"),
+                        Style::default().fg(crate::terminal_theme::TEXT),
+                    ),
+                ]))
+                .style(Style::default().bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)),
+                rows[0],
+            );
+        }
 
         let mut rows = rows.to_vec();
         let live_height = if self.dialog.is_none()

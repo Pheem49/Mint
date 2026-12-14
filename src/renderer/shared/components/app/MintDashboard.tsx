@@ -158,6 +158,8 @@ function isRootOrNewChatRoute(): boolean {
   // Explicit other panel view (skills, mcp, etc.)
   if (
     target.includes('skills') ||
+    target.includes('coop') ||
+    target.includes('co-op') ||
     target.includes('mcp') ||
     target.includes('picture') ||
     target.includes('image-studio') ||
@@ -241,6 +243,7 @@ const LinkedFoldersView = lazy(() => import('../extensions/LinkedFoldersView'))
 const McpServersView = lazy(() => import('../extensions/McpServersView'))
 const CliSessionsView = lazy(() => import('../extensions/CliSessionsView'))
 const LibraryPage = lazy(() => import('../studio/LibraryPage'))
+const CoopPage = lazy(() => import('../coop/CoopPage'))
 const ImageStudioPanel = lazy(() => import('../studio/ImageStudioPanel'))
 const VeoStudioPanel = lazy(() => import('../studio/VeoStudioPanel'))
 const CommandPalette = lazy(() => import('./CommandPalette').then(({ CommandPalette: Component }) => ({ default: Component })))
@@ -256,6 +259,7 @@ function getInitialViewFromUrl(): DashboardView {
   const target = hash || pathname
 
   if (target.includes('skills')) return 'skills'
+  if (target.includes('coop') || target.includes('co-op')) return 'coop'
   if (target.includes('mcp')) return 'mcp'
   if (target.includes('picture') || target.includes('library')) return 'pictures'
   if (target.includes('image-studio') || target.includes('imagine')) return 'imagine'
@@ -266,6 +270,7 @@ function getInitialViewFromUrl(): DashboardView {
 
 function getCleanPathForView(v: string, activeId?: string): string {
   if (v === 'skills') return '/skills'
+  if (v === 'coop') return '/co-op'
   if (v === 'mcp') return '/mcp'
   if (v === 'pictures') return '/library'
   if (v === 'imagine') return '/image-studio'
@@ -1415,6 +1420,8 @@ export default function MintDashboard() {
         return 'mcp'
       case 'veo':
         return 'veo'
+      case 'coop':
+        return 'coop'
       default:
         return 'chat'
     }
@@ -1980,7 +1987,7 @@ export default function MintDashboard() {
           onUpdateSessionWorkspace={handleUpdateSessionWorkspace}
           onNewChatInProject={stableNewChatInProject}
         />
-        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
+        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'coop' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
           {proactiveSuggestion && (
             <div className="proactive-bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100 }}>
               <div className="proactive-header">
@@ -2164,6 +2171,17 @@ export default function MintDashboard() {
         {view === 'pictures' && (
           <Suspense fallback={<LazyPanelFallback />}>
             <LibraryPage chatId={conversationId} onClose={() => changeView('chat')} onOpenConversation={id => { void selectConversation(id) }} />
+          </Suspense>
+        )}
+        {view === 'coop' && (
+          <Suspense fallback={<LazyPanelFallback />}>
+            <CoopPage
+              settingsConfig={settingsConfig}
+              workspacePath={workspacePath}
+              recentWorkspacePaths={recentWorkspacePaths}
+              userName={settingsConfig?.userName || undefined}
+              onBrowseWorkspace={selectLinkedFolderPath}
+            />
           </Suspense>
         )}
         {view === 'imagine' && (

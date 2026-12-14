@@ -72,6 +72,7 @@ mod tests {
             pending_image: None,
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
+            active_coop_room: None,
         };
         for value in [1, 300, 3600] {
             mcp_edit_flow(
@@ -108,7 +109,8 @@ mod tests {
 
     /// Commands that are dispatched but deliberately left undocumented —
     /// shortcuts for another command's own token, not gaps in `SLASH_COMMANDS`.
-    const UNDOCUMENTED_ALIASES: &[&str] = &["/quit", "/reset", "/searchProvider", "/think"];
+    const UNDOCUMENTED_ALIASES: &[&str] =
+        &["/coop", "/quit", "/reset", "/searchProvider", "/think"];
 
     /// Regression guard for the exact bug that motivated `SLASH_COMMANDS`:
     /// `/edit-image`, `/gen-image`, `/shells`, and `/subagent` all worked but
@@ -169,6 +171,7 @@ mod tests {
             fast_mode: false,
             plan_mode: false,
             pending_image: None,
+            active_coop_room: None,
             history: vec!["msg1".into(), "msg2".into()],
             jobs: BackgroundJobs::new(),
         };
@@ -190,6 +193,7 @@ mod tests {
             pending_image: None,
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
+            active_coop_room: None,
         };
 
         let mut ui = MockCommandUi::new();
@@ -209,6 +213,7 @@ mod tests {
             pending_image: None,
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
+            active_coop_room: None,
         };
 
         for cmd in [
@@ -265,6 +270,7 @@ mod tests {
             pending_image: None,
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
+            active_coop_room: None,
         };
 
         // 1. /plan list with interactive selection (pick index 0, which is the newest plan2)
@@ -303,6 +309,7 @@ mod tests {
             pending_image: None,
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
+            active_coop_room: None,
         };
         let mut ui = MockCommandUi::new();
         let res = handle_slash_command(&mut session, &mut ui, "/voice stop").await;
