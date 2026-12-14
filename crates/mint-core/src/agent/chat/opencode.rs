@@ -191,6 +191,15 @@ pub async fn fetch_opencode_zen_models_cached(api_key: &str) -> Vec<String> {
     ordered_ids
 }
 
+/// Clears the cached OpenCode Zen model catalog so the next lookup fetches live data.
+pub fn invalidate_opencode_zen_models_cache() {
+    if let Ok(mut guard) = ZEN_CATALOG_CACHE.lock() {
+        guard.fetched_at = None;
+        guard.ordered_ids.clear();
+        guard.by_id.clear();
+    }
+}
+
 /// Parses OpenCode Zen's `/zen/v1/models` JSON payload into supported chat models,
 /// filtering out non-chat modalities (images, videos, embeddings, speech, live,
 /// decision/systemone) and keeping free models at the top of the list.

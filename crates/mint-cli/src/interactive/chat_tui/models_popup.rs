@@ -196,6 +196,9 @@ impl ModelsPopupState {
         let prov = provider.to_string();
 
         std::thread::spawn(move || {
+            if force_refresh {
+                mint_core::slash::models::invalidate_provider_models_cache(&prov);
+            }
             let models = match tokio::runtime::Runtime::new() {
                 Ok(rt) => rt.block_on(model_options_for_provider_async(&cfg, &prov)),
                 Err(_) => Vec::new(),

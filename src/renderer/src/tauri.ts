@@ -584,6 +584,7 @@ export async function fetchProviderModels(
   apiKey: string,
   baseUrl?: string,
   authMethod?: string,
+  forceRefresh?: boolean,
 ): Promise<string[]> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<string[]>('fetch_provider_models', {
@@ -591,6 +592,7 @@ export async function fetchProviderModels(
     apiKey,
     baseUrl,
     authMethod: authMethod ?? null,
+    forceRefresh: forceRefresh ?? false,
   })
 }
 

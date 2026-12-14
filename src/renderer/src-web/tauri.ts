@@ -668,11 +668,13 @@ export async function fetchProviderModels(
   apiKey: string,
   baseUrl?: string,
   authMethod?: string,
+  forceRefresh?: boolean,
 ): Promise<string[]> {
   if (typeof window === 'undefined' || !isTauriRuntime()) {
     const params = new URLSearchParams({ provider, apiKey })
     if (baseUrl) params.set('baseUrl', baseUrl)
     if (authMethod) params.set('authMethod', authMethod)
+    if (forceRefresh) params.set('refresh', '1')
     const API_BASE = getApiBase()
     const res = await fetch(`${API_BASE}/models?${params.toString()}`)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -685,6 +687,7 @@ export async function fetchProviderModels(
     apiKey,
     baseUrl,
     authMethod: authMethod ?? null,
+    forceRefresh: forceRefresh ?? false,
   })
 }
 

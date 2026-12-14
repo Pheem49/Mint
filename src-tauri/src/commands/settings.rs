@@ -315,8 +315,12 @@ pub(crate) async fn fetch_provider_models(
     api_key: String,
     base_url: Option<String>,
     auth_method: Option<String>,
+    force_refresh: Option<bool>,
 ) -> Result<Vec<String>, String> {
     let config = load_config().map_err(|e| e.to_string())?;
+    if force_refresh.unwrap_or(false) {
+        mint_core::slash::models::invalidate_provider_models_cache(&provider);
+    }
     Ok(
         mint_core::slash::models::model_options_for_provider_with_auth_async(
             &config,

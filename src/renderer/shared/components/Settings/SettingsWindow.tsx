@@ -174,6 +174,7 @@ export default function SettingsWindow() {
   const [activeTab, setActiveTab] = useState<TabType>('sect-general')
   const [navSearch, setNavSearch] = useState('')
   const [config, setConfig] = useState(DEFAULT_CONFIG)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [settingsNotice, setSettingsNotice] = useState<{ tone: 'info' | 'error' | 'success'; text: string } | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string
@@ -238,13 +239,13 @@ export default function SettingsWindow() {
   const [customOllama, setCustomOllama] = useState('')
   const [dynamicOllamaModels, setDynamicOllamaModels] = useState<string[]>(OLLAMA_MODELS)
 
-  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod)
-  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod)
-  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod)
-  const { models: dynamicOpenCodeModels } = useProviderModels('opencode', config.opencodeApiKey, undefined, config.opencodeAuthMethod || 'cli')
-  const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey)
-  const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey)
-  const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl)
+  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod, { enabled: settingsLoaded })
+  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod, { enabled: settingsLoaded })
+  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod, { enabled: settingsLoaded })
+  const { models: dynamicOpenCodeModels } = useProviderModels('opencode', config.opencodeApiKey, undefined, config.opencodeAuthMethod || 'cli', { enabled: settingsLoaded })
+  const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey, undefined, undefined, { enabled: settingsLoaded })
+  const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey, undefined, undefined, { enabled: settingsLoaded })
+  const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl, undefined, { enabled: settingsLoaded })
 
   const { options: nanoBananaImageOpts } = useImageProviderModels('nanobanana', config.apiKey)
   const { options: dalleImageOpts } = useImageProviderModels('dalle', config.openaiApiKey)
@@ -335,6 +336,8 @@ export default function SettingsWindow() {
         if (prefVal) setUserPreferences(prefVal)
       } catch (e) {
         console.error('Failed to load settings:', e)
+      } finally {
+        setSettingsLoaded(true)
       }
     }
     loadSettings()

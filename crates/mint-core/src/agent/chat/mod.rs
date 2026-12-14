@@ -30,8 +30,9 @@ pub use ollama::{
 use openai::*;
 pub use opencode::{
     OPENCODE_ZEN_DEFAULT_MODEL, OPENCODE_ZEN_MODELS_URL, OpenCodeZenModelInfo,
-    OpenCodeZenProtocol, fetch_opencode_zen_models_cached, is_opencode_zen_free_model,
-    normalize_opencode_zen_model_id, opencode_zen_context_window, resolve_opencode_zen_route,
+    OpenCodeZenProtocol, fetch_opencode_zen_models_cached, invalidate_opencode_zen_models_cache,
+    is_opencode_zen_free_model, normalize_opencode_zen_model_id, opencode_zen_context_window,
+    resolve_opencode_zen_route,
 };
 use opencode::{call_opencode, stream_opencode_reply};
 

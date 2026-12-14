@@ -206,7 +206,8 @@
   color: var(--text-muted);
 }
 
-.search-clear-btn {
+.search-clear-btn,
+.model-refresh-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -216,11 +217,31 @@
   cursor: pointer;
   padding: 2px;
   border-radius: var(--radius-2xs, 4px);
+  transition: color 0.14s ease, background 0.14s ease;
 }
 
-.search-clear-btn:hover {
+.search-clear-btn:hover,
+.model-refresh-btn:hover:not(:disabled) {
   color: var(--text-main);
   background: var(--surface-hover);
+}
+
+.model-refresh-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.model-refresh-btn .is-spinning {
+  animation: modelRefreshSpin 0.8s linear infinite;
+}
+
+@keyframes modelRefreshSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .model-spotlight-list {

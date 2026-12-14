@@ -627,7 +627,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
         }
 
         ("GET", "/api/models") => {
-            // Query params: provider=<id>&apiKey=<key>&baseUrl=<url>
+            // Query params: provider=<id>&apiKey=<key>&baseUrl=<url>&authMethod=<m>&refresh=1
             let provider = query
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("provider="))
@@ -647,6 +647,10 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 .find_map(|kv| kv.strip_prefix("authMethod="))
                 .map(|v| percent_decode(v))
                 .filter(|s| !s.trim().is_empty());
+
+            if query_requests_refresh(query) {
+                crate::slash::models::invalidate_provider_models_cache(&provider);
+            }
 
             let models = match load_config() {
                 Ok(cfg) => {
@@ -759,6 +763,13 @@ fn parse_byte_range(header_val: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
+fn query_requests_refresh(query: &str) -> bool {
+    query_param(query, "refresh").is_some_and(|v| {
+        let trimmed = v.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,5 +794,15 @@ mod tests {
         let options = MediaModelQuery::parse(url.query().unwrap());
         assert_eq!(options.provider, "OpEnAi");
         assert_eq!(options.api_key, "key+part%2Fก");
+    }
+
+    #[test]
+    fn query_requests_refresh_parses_truthy_flags_only() {
+        assert!(query_requests_refresh("provider=gemini&refresh=1"));
+        assert!(query_requests_refresh("provider=gemini&refresh=true"));
+        assert!(query_requests_refresh("refresh=TRUE&provider=gemini"));
+        assert!(!query_requests_refresh("provider=gemini"));
+        assert!(!query_requests_refresh("provider=gemini&refresh=0"));
+        assert!(!query_requests_refresh("provider=gemini&refresh=false"));
     }
 }

@@ -125,6 +125,13 @@ pub fn invalidate_cache(provider: &str) {
     guard.retain(|key, _| !key.starts_with(&format!("{}:", provider)));
 }
 
+/// Clear all cached HTTP/OAuth model lists across every provider (including
+/// `gemini_oauth:*` and `custom:*` entries).
+pub fn invalidate_all() {
+    let mut guard = global_cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.clear();
+}
+
 // ---------------------------------------------------------------------------
 // Per-provider fetch helpers
 // ---------------------------------------------------------------------------
@@ -476,6 +483,19 @@ mod tests {
 
         invalidate_cache("test_inv");
         assert!(cache_get(key).is_none());
+    }
+
+    #[test]
+    fn invalidate_all_clears_provider_oauth_and_custom_entries() {
+        cache_set("gemini:test_all", vec!["gemini-3.6-flash".to_string()]);
+        cache_set("gemini_oauth:test_all", vec!["gemini-4-neon".to_string()]);
+        cache_set("custom:my_provider:test", vec!["custom-1".to_string()]);
+
+        invalidate_all();
+
+        assert!(cache_get("gemini:test_all").is_none());
+        assert!(cache_get("gemini_oauth:test_all").is_none());
+        assert!(cache_get("custom:my_provider:test").is_none());
     }
 
     #[tokio::test]
