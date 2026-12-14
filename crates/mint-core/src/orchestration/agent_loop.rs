@@ -451,6 +451,7 @@ where
                      agent runs.",
                         active_config.ollama_model
                     ),
+                    subagent: None,
                 });
             }
 
@@ -612,6 +613,7 @@ where
                             "⚠ Switched provider: {reason} — continuing with {}.",
                             response.provider
                         ),
+                        subagent: None,
                     });
                 }
             }
@@ -645,6 +647,7 @@ where
                 trajectory.push(format_trajectory_step(step, "", "mod_authoring_recovery", instruction));
                 progress(AgentProgress::Thought {
                     thought: "Mod preparation reached the provider output limit; continuing with the authoring tools.".into(),
+                    subagent: None,
                 });
                 continue 'steps;
             }
@@ -779,6 +782,7 @@ where
                     id: Some(thought_id.clone()),
                     thought: t.trim().to_owned(),
                     elapsed_ms: Some(thought_started.elapsed().as_millis() as u64),
+                    subagent: None,
                 });
                 extended_emitted = true;
             }
@@ -832,10 +836,12 @@ where
                                     id: Some(thought_id.clone()),
                                     thought: d_thought.to_owned(),
                                     elapsed_ms: Some(thought_started.elapsed().as_millis() as u64),
+                                    subagent: None,
                                 });
                             } else {
                                 progress(AgentProgress::Thought {
                                     thought: d_thought.to_owned(),
+                                    subagent: None,
                                 });
                             }
                         }
@@ -852,6 +858,7 @@ where
                                 id: Some(thought_id.clone()),
                                 thought: th,
                                 elapsed_ms: Some(thought_started.elapsed().as_millis() as u64),
+                                subagent: None,
                             });
                         }
                         let mut summary = cleaned_summary.trim().to_owned();
@@ -1033,7 +1040,10 @@ where
                             &decision.input,config,chat_id,&mut mcp_review,&mut approve,&mut progress,
                         ).await? {
                             if preparation.status == crate::mcp_result::ToolStatus::Cancelled || run_control::cancelled() {
-                                progress(AgentProgress::Thought{thought:preparation.text.clone()});
+                                progress(AgentProgress::Thought {
+                                    thought: preparation.text.clone(),
+                                    subagent: None,
+                                });
                                 turn.interrupt();return Err(OrchestrationError::Agent(preparation.text));
                             }
                             trajectory.push(format_trajectory_step(step,&decision.thought,&decision.action,&preparation.text));
@@ -1115,6 +1125,7 @@ where
                                             reason.as_str()
                                         }
                                     ),
+                                    subagent: None,
                                 });
                                 "Plan mode is now ON. Investigate read-only (list_files, read_file, search_code, etc.) and once you have a clear implementation plan, call exit_plan_mode with the full plan; the user will approve or reject it.".to_string()
                             }
@@ -1257,6 +1268,7 @@ where
                                 action_succeeded = false;
                                 progress(AgentProgress::Thought {
                                     thought: format!("[Stuck-Loop Guard] Intercepted repeated call to '{action}': {reason}"),
+                                    subagent: None,
                                 });
                                 instruction.clone()
                             }
@@ -1546,12 +1558,18 @@ where
             match repeated_failures.observe(step, &mut step_tool_results) {
                 Ok(warnings) => {
                     for warning in warnings {
-                        progress(AgentProgress::Thought { thought: warning.clone() });
+                        progress(AgentProgress::Thought {
+                            thought: warning.clone(),
+                            subagent: None,
+                        });
                         trajectory.push(format!("Step {step} loop warning: {warning}"));
                     }
                 }
                 Err(error) => {
-                    progress(AgentProgress::Thought { thought: error.to_string() });
+                    progress(AgentProgress::Thought {
+                        thought: error.to_string(),
+                        subagent: None,
+                    });
                     return Err(error);
                 }
             }
@@ -1612,6 +1630,7 @@ where
             thought: format!(
                 "[Step Limit Reached] Reached maximum allowed steps ({max_steps}). Synthesizing final findings for user..."
             ),
+            subagent: None,
         });
 
         let (wrapup_config, _, _, _) = resolve_agent_config(config, agent_id, &trajectory);
@@ -1837,10 +1856,49 @@ pub(super) async fn dispatch_swarm(
     config: &MintConfig,
     parent_chat_id: &str,
     tasks: Vec<crate::swarm::SwarmTask>,
+    background: bool,
     approve_cb: &mut (dyn FnMut(&AgentApproval) -> Result<ApprovalOutcome, String> + Send),
     progress: &mut (dyn FnMut(AgentProgress) + Send),
 ) -> Result<String, OrchestrationError> {
     let (is_plan_mode, _) = crate::mods::turn_policy(root, parent_chat_id);
+
+    if background {
+        let spawned = crate::swarm::SUBAGENT_MANAGER.spawn_background_batch(
+            parent_chat_id,
+            root,
+            config,
+            tasks,
+            is_plan_mode,
+        );
+        if spawned.is_empty() {
+            return Err(OrchestrationError::Agent(
+                "dispatch_agents(background=true) had no valid tasks to spawn".into(),
+            ));
+        }
+        let mut lines = Vec::new();
+        for snap in &spawned {
+            progress(AgentProgress::SubagentStarted {
+                subagent: snap.label.clone(),
+                profile: snap.profile.clone(),
+                task: snap.task.clone(),
+                subagent_id: Some(snap.subagent_id.clone()),
+                background: true,
+            });
+            lines.push(format!(
+                "- Started background subagent '{}' (subagentId: `{}`, profile: {})",
+                snap.label, snap.subagent_id, snap.profile
+            ));
+        }
+        return Ok(format!(
+            "Launched {} background subagent(s):\n{}\n\n\
+             They are running asynchronously in the background. You may report status to the user now; \
+             completed subagents will automatically report back when finished, or use `manage_subagent` \
+             to check/steer/stop them individually.",
+            spawned.len(),
+            lines.join("\n")
+        ));
+    }
+
     let effective_cap = crate::swarm::effective_max_parallel(Some(config.swarm_max_parallel));
     let profiles = |name: &str| crate::subagents::find_subagent(name, Some(root));
     let ctx = crate::swarm::BatchCtx {
@@ -1889,50 +1947,30 @@ pub(super) async fn dispatch_swarm(
             );
             let run_chat_id = run.chat_id.clone();
             let permissions = run.permissions.clone();
+            let started = std::time::Instant::now();
+
+            crate::swarm::SUBAGENT_MANAGER.register_sync_session(
+                run_chat_id.clone(),
+                parent_chat_id.to_string(),
+                subagent_label.clone(),
+                run.profile.clone(),
+                run.instruction.clone(),
+                run.system_prompt.clone(),
+                root.to_path_buf(),
+                permissions.clone(),
+                run.provider.clone(),
+                run.model.clone(),
+                run.sandbox.clone(),
+            );
 
             let steps_counter = std::sync::atomic::AtomicU32::new(1);
+            let mgr_chat_id = run_chat_id.clone();
             let mut nested_progress = |event: AgentProgress| {
                 if matches!(event, AgentProgress::ToolStart { .. }) {
                     steps_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
-                let tagged = match event {
-                    AgentProgress::ToolStart {
-                        action,
-                        input,
-                        call_id,
-                        ..
-                    } => AgentProgress::ToolStart {
-                        call_id,
-                        action,
-                        input,
-                        subagent: Some(subagent_label.clone()),
-                    },
-                    AgentProgress::ToolEnd {
-                        elapsed_ms,
-                        action,
-                        input,
-                        result,
-                        call_id,
-                        status,
-                        ..
-                    } => AgentProgress::ToolEnd {
-                        elapsed_ms,
-                        call_id,
-                        status,
-                        action,
-                        input,
-                        result,
-                        subagent: Some(subagent_label.clone()),
-                    },
-                    AgentProgress::ContextCompaction {
-                        status, message, ..
-                    } => AgentProgress::ContextCompaction {
-                        status,
-                        message,
-                        subagent: Some(subagent_label.clone()),
-                    },
-                    other => other,
-                };
+                let tagged = crate::swarm::tag_subagent_progress(event, &subagent_label);
+                crate::swarm::SUBAGENT_MANAGER.record_progress(&mgr_chat_id, tagged.clone());
                 emitter.progress(tagged);
             };
 
@@ -1952,7 +1990,7 @@ pub(super) async fn dispatch_swarm(
                 None,
                 None,
                 None,
-                true,
+                false, // enable extended thinking so subagent Thinking streams live!
                 false,
                 &mut nested_approve,
                 &mut nested_progress,
@@ -1965,12 +2003,40 @@ pub(super) async fn dispatch_swarm(
                 crate::docker_sandbox::stop_session(&run_chat_id);
             }
 
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let steps = steps_counter.load(std::sync::atomic::Ordering::Relaxed);
             match res {
-                Ok(agent_result) => Ok(crate::swarm::RunnerOutput {
-                    text: agent_result.summary,
-                    steps: steps_counter.load(std::sync::atomic::Ordering::Relaxed),
-                }),
-                Err(err) => Err(err.to_string()),
+                Ok(agent_result) => {
+                    crate::swarm::SUBAGENT_MANAGER.finish_sync_session(
+                        &run_chat_id,
+                        crate::swarm::AgentStatus::Completed,
+                        elapsed_ms,
+                        steps,
+                        &agent_result.summary,
+                    );
+                    Ok(crate::swarm::RunnerOutput {
+                        text: agent_result.summary,
+                        steps,
+                    })
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let status = if msg.to_ascii_lowercase().contains("canceled")
+                        || msg.to_ascii_lowercase().contains("cancelled")
+                    {
+                        crate::swarm::AgentStatus::Cancelled
+                    } else {
+                        crate::swarm::AgentStatus::Failed
+                    };
+                    crate::swarm::SUBAGENT_MANAGER.finish_sync_session(
+                        &run_chat_id,
+                        status,
+                        elapsed_ms,
+                        steps,
+                        &msg,
+                    );
+                    Err(msg)
+                }
             }
         })
     };

@@ -59,10 +59,12 @@ pub(crate) async fn run_parallel_read_only_batch(
                         id: None,
                         thought: t.to_owned(),
                         elapsed_ms: None,
+                        subagent: None,
                     });
                 } else {
                     (*guard)(AgentProgress::Thought {
                         thought: t.to_owned(),
+                        subagent: None,
                     });
                 }
             }
@@ -717,7 +719,8 @@ async fn execute_tool_text(
             .await
         }
         "avatar_signal" => super::avatar::execute(input).await,
-        "dispatch_agents" | "dispatch_subagent" | "mcp_tool" | "mcp_list_tools" => {
+        "dispatch_agents" | "dispatch_subagent" | "manage_subagent" | "mcp_tool"
+        | "mcp_list_tools" => {
             super::plugins_mcp::execute(
                 decision.action.as_str(),
                 input,

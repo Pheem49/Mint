@@ -62,7 +62,13 @@ import QueuedMessagesBanner from './QueuedMessagesBanner'
 import '../../css/thinking-status.css'
 import '../../css/slash-choice.css'
 
-import { catalogPlatform, conversationPlatform, runtimePlatform } from '../../platform'
+import { catalogPlatform, conversationPlatform, runtimePlatform, subagentPlatform } from '../../platform'
+import {
+  applySubagentLiveEvent,
+  emptyLiveSubagentsState,
+  formatSubagentWakeupPrompt,
+  type LiveSubagentsState,
+} from '../../subagents/controller'
 
 const ArtifactPreviewPanel = lazy(() => import('../workspace/ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
 const RewindModal = lazy(() => import('./RewindModal').then(m => ({ default: m.RewindModal })))
@@ -457,6 +463,91 @@ export default function ChatPanel({
   useEffect(() => {
     setInspectedSubagent(null)
   }, [chatId])
+
+  // Track live & background subagents independently of the active parent turn
+  const [liveSubagents, setLiveSubagents] = useState<LiveSubagentsState>(emptyLiveSubagentsState)
+
+  useEffect(() => {
+    setLiveSubagents(emptyLiveSubagentsState())
+    if (!chatId) return
+    let cancelled = false
+    void subagentPlatform
+      .subagentsListLive(chatId)
+      .then((sessions) => {
+        if (cancelled) return
+        setLiveSubagents((prev) => ({
+          ...prev,
+          sessions,
+        }))
+      })
+      .catch(() => {})
+    const unsubscribe = subagentPlatform.subscribeLiveSubagents(chatId, (event) => {
+      if (cancelled) return
+      setLiveSubagents((prev) => applySubagentLiveEvent(prev, event))
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [chatId])
+
+  // Hydrate full detail (thinking + tools + message thread) when opening a live subagent tab
+  useEffect(() => {
+    if (!inspectedSubagent) return
+    const target = liveSubagents.sessions.find(
+      (s) =>
+        s.label === inspectedSubagent.subagentName ||
+        s.subagentId === inspectedSubagent.subagentName,
+    )
+    if (!target) return
+    if (liveSubagents.detailsById[target.subagentId]?.progress.length) return
+    let cancelled = false
+    void subagentPlatform
+      .subagentsGetLive(target.subagentId)
+      .then((detail) => {
+        if (cancelled || !detail) return
+        setLiveSubagents((prev) => ({
+          ...prev,
+          detailsById: {
+            ...prev.detailsById,
+            [detail.subagentId]: detail,
+          },
+        }))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [inspectedSubagent, liveSubagents.sessions, liveSubagents.detailsById])
+
+  // Auto-wake parent chat when background subagents finish and parent is idle
+  useEffect(() => {
+    if (sending || liveSubagents.pendingCompletions.length === 0) return
+    const notices = liveSubagents.pendingCompletions
+    setLiveSubagents((prev) => ({ ...prev, pendingCompletions: [] }))
+    const wakeupPrompt = formatSubagentWakeupPrompt(notices)
+    void onSendVoiceMessage(wakeupPrompt).catch(() => {})
+  }, [sending, liveSubagents.pendingCompletions, onSendVoiceMessage])
+
+  const runningBackgroundSubagents = useMemo(
+    () => liveSubagents.sessions.filter((s) => s.status === 'running'),
+    [liveSubagents.sessions],
+  )
+
+  const handleStopSubagent = useCallback(async (subagentId: string) => {
+    await subagentPlatform.subagentsStopLive(subagentId)
+  }, [])
+
+  const handleSendSubagentMessage = useCallback(async (subagentId: string, text: string) => {
+    await subagentPlatform.subagentsMessageLive(subagentId, text)
+    const detail = await subagentPlatform.subagentsGetLive(subagentId).catch(() => null)
+    if (detail) {
+      setLiveSubagents((prev) => ({
+        ...prev,
+        detailsById: { ...prev.detailsById, [detail.subagentId]: detail },
+      }))
+    }
+  }, [])
 
   const openArtifact = useLatestCallback((artifact: ArtifactFile) => {
     setInspectedSubagent(null)
@@ -1999,6 +2090,26 @@ export default function ChatPanel({
             if (onPasteImage(event.clipboardData)) event.preventDefault()
           }}
         >
+          {runningBackgroundSubagents.length > 0 && (
+            <div className="subagent-bg-running-bar" role="status">
+              <button
+                type="button"
+                className="subagent-bg-running-btn"
+                onClick={() =>
+                  handleInspectSubagent('live', runningBackgroundSubagents[0].label, 'timeline')
+                }
+              >
+                <span className="subagent-bg-pulse-dot" aria-hidden="true" />
+                <span>
+                  {runningBackgroundSubagents.length}{' '}
+                  {runningBackgroundSubagents.length === 1 ? 'subagent' : 'subagents'} running
+                </span>
+                <span className="subagent-bg-running-names">
+                  ({runningBackgroundSubagents.map((s) => s.label).join(', ')})
+                </span>
+              </button>
+            </div>
+          )}
           {slashChoice && (
             <SlashChoicePanel
               choice={slashChoice}
@@ -2454,6 +2565,10 @@ export default function ChatPanel({
                 workspacePath={workspacePath}
                 onReferenceFile={handleReferenceFile}
                 onOpenArtifact={openArtifact}
+                liveSessions={liveSubagents.sessions}
+                liveDetailsById={liveSubagents.detailsById}
+                onStopSubagent={handleStopSubagent}
+                onSendSubagentMessage={handleSendSubagentMessage}
               />
             ) : reviewPage ? (
               <CodeReviewPage

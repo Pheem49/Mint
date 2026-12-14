@@ -4,6 +4,7 @@
  * Source of truth: Both tauri.ts files implement this API surface.
  */
 import type { CoopTransport } from './coop/transport'
+import type { SubagentLiveTransport } from './subagents/transport'
 import type {
   RuntimeStatus,
   ChatResponse,
@@ -81,7 +82,7 @@ export interface EnvironmentDiscovery {
   detected: DetectedProvider[]
 }
 
-export interface MintPlatformApi extends CoopTransport {
+export interface MintPlatformApi extends CoopTransport, SubagentLiveTransport {
   modsOperation(operation: import("./mods").ModOperation): Promise<import("./mods").ModResponse>
   readMcpArtifact(id: string, chatId?: string): Promise<string>
   listBackgroundJobs(workspace?: string): Promise<import("./types").BackgroundJob[]>
@@ -658,4 +659,12 @@ export const coopPlatform: import('./coop/transport').CoopTransport = {
   coopListMessages: operation('coopListMessages'),
   coopStreamMessage: operation('coopStreamMessage'),
   coopCancelRun: operation('coopCancelRun'),
+}
+
+export const subagentPlatform: SubagentLiveTransport = {
+  subagentsListLive: operation('subagentsListLive'),
+  subagentsGetLive: operation('subagentsGetLive'),
+  subagentsStopLive: operation('subagentsStopLive'),
+  subagentsMessageLive: operation('subagentsMessageLive'),
+  subscribeLiveSubagents: operation('subscribeLiveSubagents'),
 }

@@ -37,6 +37,7 @@ pub(super) async fn stream_chat_with_network_retry(
                     id: thought_id.to_owned(),
                     delta,
                     elapsed_ms: thought_started.elapsed().as_millis() as u64,
+                    subagent: None,
                 });
             }
             ChatStreamEvent::TextDelta { delta } if allow_final_stream => {
@@ -128,6 +129,8 @@ pub(super) async fn stream_chat_with_network_retry(
                     subagent,
                     profile,
                     task,
+                    subagent_id: None,
+                    background: false,
                 });
             }
             ChatStreamEvent::ExternalSubagentFinished {
@@ -143,6 +146,7 @@ pub(super) async fn stream_chat_with_network_retry(
                     elapsed_ms,
                     steps,
                     summary_preview,
+                    subagent_id: None,
                 });
             }
             ChatStreamEvent::ExternalThought {
@@ -154,10 +158,14 @@ pub(super) async fn stream_chat_with_network_retry(
                     id: Some(id),
                     thought,
                     elapsed_ms,
+                    subagent: None,
                 });
             }
             ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
-                progress(AgentProgress::Thought { thought: text });
+                progress(AgentProgress::Thought {
+                    thought: text,
+                    subagent: None,
+                });
             }
             _ => {}
         })

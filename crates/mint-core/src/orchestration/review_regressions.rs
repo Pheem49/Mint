@@ -425,6 +425,7 @@ async fn parallel_dispatch_shows_parent_calls_before_provider_finishes() {
             &cfg,
             "review-live-dispatch",
             tasks,
+            false,
             &mut |_| Ok(ApprovalOutcome::Approved),
             &mut |event| events.push(event),
         ),

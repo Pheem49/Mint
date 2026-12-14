@@ -16,6 +16,7 @@ pub(super) mod skills_subagents;
 pub(super) mod slash;
 pub(super) mod sources;
 pub(super) mod status_health;
+pub(super) mod subagents_live;
 pub(super) mod worktree_tasks;
 
 /// Parsed pieces of a request, shared across every route handler — grouped

@@ -6,6 +6,7 @@ pub(crate) mod coop;
 pub(crate) mod integrations;
 pub(crate) mod media;
 pub(crate) mod settings;
+pub(crate) mod subagents;
 pub(crate) mod voice;
 pub(crate) mod workspace;
 

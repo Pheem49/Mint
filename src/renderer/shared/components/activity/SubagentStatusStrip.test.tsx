@@ -148,4 +148,59 @@ describe('SubagentStatusStrip & Subagent Activity Pipeline', () => {
     expect(inspectorHtml).toContain('Check git status and diff stat')
     expect(inspectorHtml).toContain('Working')
   })
+
+  it('renders live subagent Thinking blocks without leaking into parent timeline, plus interactive composer and Stop button', () => {
+    const progress: AgentProgress[] = [
+      {
+        type: 'SubagentStarted',
+        data: {
+          subagent: 'Co-op Scrutinize E2E Tracer',
+          profile: 'research',
+          task: 'Trace all code paths',
+          subagentId: 'chat-1::subagent::tracer::abcd',
+          background: true,
+        },
+      },
+      {
+        type: 'ExtendedThinking',
+        data: {
+          id: 'think-1',
+          thought: 'Checked api_server routes and permissions.',
+          elapsed_ms: 15000,
+          subagent: 'Co-op Scrutinize E2E Tracer',
+        },
+      },
+      {
+        type: 'ThinkingDelta',
+        data: {
+          id: 'think-2',
+          delta: 'Verifying concurrent write semaphores across rooms.',
+          elapsed_ms: 28000,
+          subagent: 'Co-op Scrutinize E2E Tracer',
+        },
+      },
+    ]
+
+    // Parent timeline must NOT contain subagent thinking blocks
+    const parentView = activitiesFrom(progress)
+    expect(parentView.timeline?.some((item) => item.kind === 'extendedThinking')).toBe(false)
+
+    // Subagent timeline DOES contain both Thought for 15s and live Thinking for 28s
+    const subView = subagentActivitiesFrom(progress, 'Co-op Scrutinize E2E Tracer')
+    const thinkingItems = (subView.timeline ?? []).filter((item) => item.kind === 'extendedThinking')
+    expect(thinkingItems).toHaveLength(2)
+
+    const inspectorHtml = renderToStaticMarkup(
+      createElement(SubagentInspectorPanel, {
+        progress,
+        subagentName: 'Co-op Scrutinize E2E Tracer',
+        onClose: () => {},
+        onStopSubagent: () => {},
+        onSendSubagentMessage: () => {},
+      }),
+    )
+    expect(inspectorHtml).toContain('Verifying concurrent write semaphores')
+    expect(inspectorHtml).toContain('Steer or queue a follow-up')
+    expect(inspectorHtml).toContain('Stop only this subagent')
+  })
 })

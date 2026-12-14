@@ -510,6 +510,7 @@ impl ChatViewState {
                 subagent,
                 profile,
                 task,
+                ..
             } => {
                 if let Some(existing) = self.swarm_agents.iter_mut().find(|a| a.label == *subagent)
                 {
@@ -640,6 +641,36 @@ impl ChatViewState {
                         self.refresh_tool_viewer(false);
                     }
                     return Some(index);
+                }
+                return None;
+            }
+            AgentProgress::ThinkingDelta {
+                subagent: Some(agent_label),
+                elapsed_ms,
+                ..
+            } => {
+                if let Some(agent) = self
+                    .swarm_agents
+                    .iter_mut()
+                    .find(|a| a.label == *agent_label)
+                {
+                    let secs = (*elapsed_ms / 1000).max(1);
+                    agent.current_action = Some(format!("Thinking · {secs}s"));
+                }
+                return None;
+            }
+            AgentProgress::ExtendedThinking {
+                subagent: Some(agent_label),
+                elapsed_ms,
+                ..
+            } => {
+                if let Some(agent) = self
+                    .swarm_agents
+                    .iter_mut()
+                    .find(|a| a.label == *agent_label)
+                {
+                    let secs = (elapsed_ms.unwrap_or(0) / 1000).max(1);
+                    agent.current_action = Some(format!("Thought · {secs}s"));
                 }
                 return None;
             }
@@ -1282,6 +1313,7 @@ impl ChatViewState {
                         id,
                         thought,
                         elapsed_ms,
+                        subagent: None,
                     } if !thought.trim().is_empty() => {
                         self.thoughts.push(ThinkingSegment {
                             id: id.clone(),
@@ -1293,7 +1325,10 @@ impl ChatViewState {
                         let elapsed = self.thoughts.last().unwrap().elapsed_label();
                         self.push_notice(format!("Thought · {elapsed} (Ctrl+T to view)"));
                     }
-                    mint_core::AgentProgress::Thought { thought } if !thought.trim().is_empty() => {
+                    mint_core::AgentProgress::Thought {
+                        thought,
+                        subagent: None,
+                    } if !thought.trim().is_empty() => {
                         if mint_core::orchestration::is_internal_cot(thought) {
                             self.thoughts.push(ThinkingSegment {
                                 id: None,

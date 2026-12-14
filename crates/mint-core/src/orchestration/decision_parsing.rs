@@ -134,6 +134,10 @@ pub(crate) struct AgentInput {
     pub(super) note_path: String,
     #[serde(default)]
     pub(super) name: String,
+    #[serde(default, alias = "subagent_id")]
+    pub(super) subagent_id: String,
+    #[serde(default)]
+    pub(super) message: String,
     #[serde(default)]
     pub(super) instruction: String,
     #[serde(default)]

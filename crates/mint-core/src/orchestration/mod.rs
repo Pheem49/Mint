@@ -264,6 +264,7 @@ where
                     id: "chat-thought".to_owned(),
                     delta,
                     elapsed_ms: thought_started.elapsed().as_millis() as u64,
+                    subagent: None,
                 });
             }
             ChatStreamEvent::TextDelta { delta } => {
@@ -316,6 +317,8 @@ where
                     subagent,
                     profile,
                     task,
+                    subagent_id: None,
+                    background: false,
                 });
             }
             ChatStreamEvent::ExternalSubagentFinished {
@@ -331,10 +334,14 @@ where
                     elapsed_ms,
                     steps,
                     summary_preview,
+                    subagent_id: None,
                 });
             }
             ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
-                on_progress(AgentProgress::Thought { thought: text });
+                on_progress(AgentProgress::Thought {
+                    thought: text,
+                    subagent: None,
+                });
             }
             _ => {}
         })

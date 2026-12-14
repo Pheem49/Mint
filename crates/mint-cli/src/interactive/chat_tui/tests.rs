@@ -2777,6 +2777,8 @@ mod swarm_panel_tests {
             subagent: "worker".to_string(),
             profile: "explorer".to_string(),
             task: "Investigate database queries".to_string(),
+            subagent_id: Some("chat::subagent::worker::1111".to_string()),
+            background: false,
         };
         state.record_tool_progress(&start_event);
         assert_eq!(state.swarm_agents.len(), 1);
@@ -2828,6 +2830,7 @@ mod swarm_panel_tests {
             elapsed_ms: 4500,
             steps: 3,
             summary_preview: "All queries optimized".to_string(),
+            subagent_id: Some("chat::subagent::worker::1111".to_string()),
         };
         state.record_tool_progress(&finish_event);
         assert_eq!(state.swarm_agents[0].status, SwarmUiStatus::Success);
@@ -3428,6 +3431,8 @@ mod swarm_panel_tests {
                 subagent: "Standards & Codebase-Design Reviewer".to_string(),
                 profile: "research".to_string(),
                 task: "Review changes against AGENTS.md".to_string(),
+                subagent_id: Some("chat::subagent::reviewer::2222".to_string()),
+                background: false,
             })
             .expect("subagent start tool index");
 
@@ -3449,6 +3454,21 @@ mod swarm_panel_tests {
             Some("Analyzed AGENTS.md #L1-20")
         );
 
+        state.record_tool_progress(&mint_core::AgentProgress::ThinkingDelta {
+            id: "sub-t1".to_string(),
+            delta: "Checking write semaphore".to_string(),
+            elapsed_ms: 28000,
+            subagent: Some("Standards & Codebase-Design Reviewer".to_string()),
+        });
+        assert_eq!(
+            state.swarm_agents[0].current_action.as_deref(),
+            Some("Thinking · 28s")
+        );
+        assert!(
+            state.thoughts.is_empty(),
+            "subagent thinking must stay in swarm row without polluting parent thoughts"
+        );
+
         let fin_idx = state
             .record_tool_progress(&mint_core::AgentProgress::SubagentFinished {
                 subagent: "Standards & Codebase-Design Reviewer".to_string(),
@@ -3456,6 +3476,7 @@ mod swarm_panel_tests {
                 elapsed_ms: 4200,
                 steps: 3,
                 summary_preview: "0 Hard Violations found.".to_string(),
+                subagent_id: Some("chat::subagent::reviewer::2222".to_string()),
             })
             .expect("subagent finish tool index");
 

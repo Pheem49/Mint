@@ -122,6 +122,7 @@ fn finish(
     tx: &UnboundedSender<SwarmEvent>,
     label: String,
     profile: String,
+    subagent_id: Option<String>,
     status: AgentStatus,
     elapsed_ms: u64,
     steps: u32,
@@ -136,6 +137,7 @@ fn finish(
             elapsed_ms,
             steps,
             summary_preview: summary_preview(&text),
+            subagent_id,
         },
     );
     SwarmOutcome {
@@ -171,19 +173,24 @@ where
                     label: label.clone(),
                     profile: profile.clone(),
                     task,
+                    subagent_id: None,
+                    background: false,
                 },
             );
-            let outcome = finish(tx, label, profile, AgentStatus::Failed, 0, 0, reason);
+            let outcome = finish(tx, label, profile, None, AgentStatus::Failed, 0, 0, reason);
             return (idx, outcome);
         }
         Planned::Ready(run) => *run,
     };
+    let subagent_id = Some(run.chat_id.clone());
     emit(
         tx,
         SwarmEvent::Started {
             label: run.label.clone(),
             profile: run.profile.clone(),
             task: run.instruction.clone(),
+            subagent_id: subagent_id.clone(),
+            background: false,
         },
     );
     let (label, profile) = (run.label.clone(), run.profile.clone());
@@ -192,6 +199,7 @@ where
             tx,
             label,
             profile,
+            subagent_id,
             AgentStatus::Cancelled,
             0,
             0,
@@ -207,18 +215,22 @@ where
             tx,
             label,
             profile,
+            subagent_id,
             AgentStatus::Completed,
             elapsed_ms,
             out.steps,
             out.text,
         ),
         Err(msg) => {
-            let status = if run_control::cancelled() {
+            let status = if run_control::cancelled()
+                || msg.to_ascii_lowercase().contains("canceled")
+                || msg.to_ascii_lowercase().contains("cancelled")
+            {
                 AgentStatus::Cancelled
             } else {
                 AgentStatus::Failed
             };
-            finish(tx, label, profile, status, elapsed_ms, 0, msg)
+            finish(tx, label, profile, subagent_id, status, elapsed_ms, 0, msg)
         }
     };
     (idx, outcome)

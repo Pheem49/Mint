@@ -714,6 +714,85 @@ impl ChatTui {
                 state.worktree_tasks =
                     mint_core::list_worktree_tasks(Some(&state.current_dir)).unwrap_or_default();
             }
+            // Sync live background subagents into the TUI Swarm panel and auto-wake
+            // the parent conversation when background subagents finish while idle.
+            let live_subs = mint_core::swarm::SUBAGENT_MANAGER.list_for_chat(&state.chat_id);
+            let active_bg: Vec<_> = live_subs
+                .iter()
+                .filter(|s| s.background && s.status == "running")
+                .collect();
+            if !active_bg.is_empty() {
+                for s in &active_bg {
+                    let secs = (s.elapsed_ms / 1000).max(1);
+                    let action_text = if s.queued_count > 0 {
+                        format!("background · {secs}s · {} queued", s.queued_count)
+                    } else {
+                        format!("background · {secs}s (/subagent live)")
+                    };
+                    if let Some(existing) =
+                        state.swarm_agents.iter_mut().find(|a| a.label == s.label)
+                    {
+                        existing.status = SwarmUiStatus::Running;
+                        existing.current_action = Some(action_text);
+                    } else {
+                        state.swarm_agents.push(state::SwarmAgentUiState {
+                            label: s.label.clone(),
+                            profile: s.profile.clone(),
+                            task: s.task.clone(),
+                            current_action: Some(action_text),
+                            status: SwarmUiStatus::Running,
+                            started_at: std::time::Instant::now(),
+                            finished_elapsed_ms: None,
+                            summary_preview: None,
+                        });
+                    }
+                }
+                redraw = true;
+            }
+            let bg_completions =
+                mint_core::swarm::SUBAGENT_MANAGER.take_pending_completions(&state.chat_id);
+            if !bg_completions.is_empty() {
+                let mut blocks = Vec::new();
+                for n in &bg_completions {
+                    let secs = (n.elapsed_ms / 1000).max(1);
+                    if let Some(existing) =
+                        state.swarm_agents.iter_mut().find(|a| a.label == n.label)
+                    {
+                        existing.status = if n.status == "failed" {
+                            SwarmUiStatus::Failed
+                        } else {
+                            SwarmUiStatus::Success
+                        };
+                        existing.finished_elapsed_ms = Some(n.elapsed_ms);
+                        existing.current_action = None;
+                        existing.summary_preview = Some(n.summary.clone());
+                    }
+                    blocks.push(format!(
+                        "[Background Subagent \"{}\" ({}) {} in {secs}s]\n{}",
+                        n.label, n.profile, n.status, n.summary
+                    ));
+                }
+                let wakeup_prompt = format!(
+                    "The following background subagent(s) have finished and reported back:\n\n{}\n\nSynthesize their findings concisely for the user and address any issues they discovered.",
+                    blocks.join("\n\n---\n\n")
+                );
+                if state.composer.is_empty() {
+                    return Ok(Some(InteractiveInput {
+                        text: wakeup_prompt,
+                        pasted_image: None,
+                        switch_mode: false,
+                    }));
+                }
+                state.push_notice(format!(
+                    "Background subagent(s) finished ({}). Run `/subagent live` to inspect or submit to synthesize.",
+                    bg_completions
+                        .iter()
+                        .map(|n| n.label.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                redraw = true;
+            }
             redraw |= state.notice_visibility_changed_since_draw(painted_notice_visible);
 
             redraw |= self.scroll_mouse_selection(&mut state);

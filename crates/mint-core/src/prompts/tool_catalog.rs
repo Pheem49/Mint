@@ -90,6 +90,7 @@ pub fn tool_catalog(
         };
         if !available_subagents.is_empty() {
             tools.push(dispatch_agents_tool(&available_subagents, plan_mode));
+            tools.push(manage_subagent_tool());
         }
     }
 
@@ -152,9 +153,38 @@ fn dispatch_agents_tool(
                         },
                         "required": ["instruction"]
                     }
+                },
+                "background": {
+                    "type": "boolean",
+                    "description": "When true, launches sub-agents asynchronously in the background and returns immediately with their subagentIds so you can stay responsive; completed sub-agents will report back automatically. Defaults to false (wait for all results in this turn)."
                 }
             }),
             &["tasks"],
+        ),
+    )
+}
+
+fn manage_subagent_tool() -> ToolSpec {
+    tool(
+        "manage_subagent",
+        "Inspect, steer/message, or stop an individual running or completed subagent spawned in this chat without affecting sibling subagents.",
+        schema(
+            json!({
+                "operation": {
+                    "type": "string",
+                    "enum": ["status", "message", "stop"],
+                    "description": "Action to perform: 'status' lists live/recent subagents, 'message' sends a steering or follow-up message to one subagent, 'stop' cancels only that subagent."
+                },
+                "subagentId": {
+                    "type": "string",
+                    "description": "The subagentId or label returned by dispatch_agents (required for 'message' and 'stop')."
+                },
+                "message": {
+                    "type": "string",
+                    "description": "Follow-up or steering instruction to send to the subagent (required when operation='message')."
+                }
+            }),
+            &["operation"],
         ),
     )
 }

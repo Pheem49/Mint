@@ -414,16 +414,19 @@ fn test_compact_agent_progress_cleans_deltas_and_preserves_tools() {
             id: "cot-1".into(),
             delta: "Reading ".into(),
             elapsed_ms: 100,
+            subagent: None,
         },
         AgentProgress::ThinkingDelta {
             id: "cot-1".into(),
             delta: "the file...".into(),
             elapsed_ms: 200,
+            subagent: None,
         },
         AgentProgress::ExtendedThinking {
             id: Some("cot-1".into()),
             thought: "Reading the file...".into(),
             elapsed_ms: Some(200),
+            subagent: None,
         },
         AgentProgress::ToolEnd {
             elapsed_ms: None,
@@ -438,11 +441,13 @@ fn test_compact_agent_progress_cleans_deltas_and_preserves_tools() {
             id: "cot-interrupted".into(),
             delta: "Let's check ".into(),
             elapsed_ms: 300,
+            subagent: None,
         },
         AgentProgress::ThinkingDelta {
             id: "cot-interrupted".into(),
             delta: "more lines".into(),
             elapsed_ms: 350,
+            subagent: None,
         },
     ];
 

@@ -3418,6 +3418,186 @@ input:checked + .slider:before {
   color: var(--text-main);
 }
 
+.subagent-inspector-stop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.subagent-inspector-stop-pill:hover {
+  background: rgba(239, 68, 68, 0.24);
+}
+
+.subagent-inspector-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.subagent-inspector-msg {
+  border-radius: var(--radius-sm, 10px);
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--panel-soft) 55%, transparent);
+}
+
+.subagent-inspector-msg.is-user {
+  border-color: color-mix(in srgb, var(--accent, #10b981) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent, #10b981) 8%, transparent);
+}
+
+.subagent-inspector-msg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  margin-bottom: 4px;
+}
+
+.subagent-inspector-queued-badge {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.subagent-inspector-msg-body {
+  font-size: 0.87rem;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+
+.subagent-inspector-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel-soft) 45%, transparent);
+  flex-shrink: 0;
+}
+
+.subagent-inspector-input {
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--input-bg, var(--bg-main));
+  color: var(--text-main);
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  outline: none;
+}
+
+.subagent-inspector-input:focus {
+  border-color: var(--accent, #10b981);
+}
+
+.subagent-inspector-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.subagent-inspector-profile-chip {
+  font-size: 0.72rem;
+  color: var(--text-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.subagent-inspector-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subagent-inspector-stop-btn,
+.subagent-inspector-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+}
+
+.subagent-inspector-stop-btn {
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
+}
+
+.subagent-inspector-stop-btn:hover {
+  background: #dc2626;
+}
+
+.subagent-inspector-send-btn {
+  background: var(--accent, #10b981);
+  color: #0b1110;
+}
+
+.subagent-inspector-send-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.subagent-bg-running-bar {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px 0;
+}
+
+.subagent-bg-running-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-soft) 70%, transparent);
+  color: var(--text-soft);
+  font-size: 0.76rem;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.subagent-bg-running-btn:hover {
+  color: var(--text-main);
+  border-color: var(--accent, #10b981);
+}
+
+.subagent-bg-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, #10b981);
+}
+
+.subagent-bg-running-names {
+  opacity: 0.75;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Project context is the first row of the composer, not a promotional CTA. */
 .project-context-row {
   position: relative;

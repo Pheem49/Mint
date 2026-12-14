@@ -49,10 +49,12 @@ export const SUBAGENT_SPAWN_ACTION = 'subagent_spawn' as const
 
 export interface SubagentSummary {
   name: string
+  subagentId?: string
+  background?: boolean
   profile: string
   task: string
   taskSnippet?: string
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
   currentTool?: string
   elapsedMs?: number
   steps?: number
@@ -892,6 +894,9 @@ export function deriveSubagentSummaries(progress: AgentProgress[]): SubagentSumm
     if (event.type === 'SubagentStarted') {
       const entry = getOrCreate(event.data.subagent, event.data.profile, event.data.task)
       entry.status = 'running'
+      const sid = event.data.subagentId ?? event.data.subagent_id
+      if (sid) entry.subagentId = sid
+      if (typeof event.data.background === 'boolean') entry.background = event.data.background
       if (event.data.profile) entry.profile = event.data.profile
       if (event.data.task) {
         entry.task = event.data.task
@@ -900,7 +905,14 @@ export function deriveSubagentSummaries(progress: AgentProgress[]): SubagentSumm
     } else if (event.type === 'SubagentFinished') {
       const data = event.data as any
       const entry = getOrCreate(event.data.subagent)
-      entry.status = event.data.status === 'failed' ? 'failed' : 'completed'
+      entry.status =
+        event.data.status === 'failed'
+          ? 'failed'
+          : event.data.status === 'cancelled'
+          ? 'cancelled'
+          : 'completed'
+      const sid = event.data.subagentId ?? event.data.subagent_id
+      if (sid) entry.subagentId = sid
       entry.currentTool = undefined
       entry.elapsedMs = data.elapsedMs ?? event.data.elapsed_ms
       entry.steps = event.data.steps
@@ -908,6 +920,10 @@ export function deriveSubagentSummaries(progress: AgentProgress[]): SubagentSumm
       if (summary) {
         entry.summaryPreview = summary
       }
+    } else if (event.type === 'ThinkingDelta' && event.data.subagent) {
+      const entry = getOrCreate(event.data.subagent)
+      const secs = Math.max(1, Math.round((event.data.elapsed_ms || 0) / 1000))
+      entry.currentActivityLabel = `Thinking for ${secs}s`
     } else if (event.type === 'ToolStart') {
       const action = event.data.action
       if (action === 'dispatch_agents') {
@@ -1188,7 +1204,8 @@ function deriveActivitiesFrom(progress: AgentProgress[], scopeSubagent: string |
         flushGroup()
         timeline.push({ id: `context-${nextId++}`, kind: 'thought', thought: event.data.message })
       }
-    } else if (scopeSubagent === null && event.type === 'Thought') {
+    } else if (event.type === 'Thought') {
+      if ((event.data.subagent ?? null) !== scopeSubagent) continue
       const text = event.data?.thought?.trim()
       if (text) {
         flushGroup()
@@ -1203,7 +1220,8 @@ function deriveActivitiesFrom(progress: AgentProgress[], scopeSubagent: string |
           timeline.push({ id: `thought-${nextId++}`, kind, thought: text })
         }
       }
-    } else if (scopeSubagent === null && event.type === 'ThinkingDelta') {
+    } else if (event.type === 'ThinkingDelta') {
+      if ((event.data.subagent ?? null) !== scopeSubagent) continue
       const text = event.data?.delta
       if (text) {
         flushGroup()
@@ -1215,7 +1233,8 @@ function deriveActivitiesFrom(progress: AgentProgress[], scopeSubagent: string |
           elapsedMs: event.data.elapsed_ms,
         })
       }
-    } else if (scopeSubagent === null && event.type === 'ExtendedThinking') {
+    } else if (event.type === 'ExtendedThinking') {
+      if ((event.data.subagent ?? null) !== scopeSubagent) continue
       const text = event.data?.thought?.trim()
       if (text) {
         flushGroup()

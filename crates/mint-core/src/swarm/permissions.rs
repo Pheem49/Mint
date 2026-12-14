@@ -31,7 +31,7 @@ pub const READ_ONLY_ACTIONS: &[&str] = &[
 
 /// Tools a sub-agent can never use, whatever its profile says: spawning more
 /// agents (depth limit — subagents never dispatch subagents).
-const NEVER_ALLOWED: &[&str] = &["dispatch_agents", "dispatch_subagent"];
+const NEVER_ALLOWED: &[&str] = &["dispatch_agents", "dispatch_subagent", "manage_subagent"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPermissions {

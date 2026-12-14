@@ -19,6 +19,7 @@
 mod batch;
 mod dossier;
 mod labels;
+pub mod manager;
 mod permissions;
 
 pub use batch::{Emitter, run_batch};
@@ -27,6 +28,10 @@ pub use dossier::{
     summary_preview,
 };
 pub use labels::{LabelAllocator, sanitize_label};
+pub use manager::{
+    SUBAGENT_MANAGER, SubagentCompletionNotice, SubagentLiveEvent, SubagentManager,
+    SubagentMessage, SubagentSessionDetail, SubagentSessionSnapshot, tag_subagent_progress,
+};
 pub use permissions::{
     AgentPermissions, READ_ONLY_ACTIONS, current_permissions, scope_permissions,
 };
@@ -121,8 +126,10 @@ pub enum SwarmEvent {
         label: String,
         profile: String,
         task: String,
+        subagent_id: Option<String>,
+        background: bool,
     },
-    /// A nested progress event from inside an agent (tool calls etc.).
+    /// A nested progress event from inside an agent (tool calls, thinking, etc.).
     Progress(AgentProgress),
     Finished {
         label: String,
@@ -130,6 +137,7 @@ pub enum SwarmEvent {
         elapsed_ms: u64,
         steps: u32,
         summary_preview: String,
+        subagent_id: Option<String>,
     },
 }
 

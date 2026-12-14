@@ -48,8 +48,8 @@ export function extendedThoughtsFrom(progress: AgentProgress[]): string[] {
     if (event.type === 'ThinkingDelta') {
       if (event.data.delta?.trim()) extended.push(event.data.delta)
     } else if (event.type === 'ExtendedThinking') {
-      if (event.data.thought?.trim()) extended.push(event.data.thought)
-    } else if (event.type === 'Thought' && event.data.thought && isInternalCot(event.data.thought)) {
+      if (!event.data.subagent && event.data.thought?.trim()) extended.push(event.data.thought)
+    } else if (event.type === 'Thought' && !event.data.subagent && event.data.thought && isInternalCot(event.data.thought)) {
       extended.push(event.data.thought)
     }
   }
@@ -106,8 +106,12 @@ export function reduceLiveAgentProgress(
   }
 
   if (event.type === 'ThinkingDelta') {
+    const scope = event.data.subagent ?? null
     const index = current.findIndex(
-      (item) => item.type === 'ThinkingDelta' && item.data.id === event.data.id,
+      (item) =>
+        item.type === 'ThinkingDelta' &&
+        item.data.id === event.data.id &&
+        (item.data.subagent ?? null) === scope,
     )
     if (index < 0) return trimAgentProgress([...current, event])
     const next = current.slice()
@@ -118,14 +122,21 @@ export function reduceLiveAgentProgress(
         id: event.data.id,
         delta: `${previous.data.delta}${event.data.delta}`,
         elapsed_ms: event.data.elapsed_ms,
+        ...(event.data.subagent || previous.data.subagent
+          ? { subagent: event.data.subagent ?? previous.data.subagent }
+          : {}),
       },
     }
     return next
   }
 
   if (event.type === 'ExtendedThinking' && event.data.id) {
+    const scope = event.data.subagent ?? null
     const index = current.findIndex(
-      (item) => item.type === 'ThinkingDelta' && item.data.id === event.data.id,
+      (item) =>
+        item.type === 'ThinkingDelta' &&
+        item.data.id === event.data.id &&
+        (item.data.subagent ?? null) === scope,
     )
     if (index >= 0) {
       const next = current.slice()

@@ -199,6 +199,7 @@ pub fn run() {
             start_system_events(app.handle().clone());
             start_headless_queue(app.handle().clone());
             start_proactive_loop(app.handle().clone());
+            commands::subagents::start_subagent_live_forwarder(app.handle().clone());
             tauri::async_runtime::spawn(async {
                 mint_core::companion::start();
                 if let Err(error) = mint_core::start_api_server(3000).await {
@@ -377,7 +378,11 @@ pub fn run() {
             background::headless::run_next_queued_task,
             app::lifecycle::exit_app,
             commands::conversation::save_system_interaction,
-            commands::conversation::update_chat_session_workspace
+            commands::conversation::update_chat_session_workspace,
+            commands::subagents::subagents_list_live,
+            commands::subagents::subagents_get_live,
+            commands::subagents::subagents_stop_live,
+            commands::subagents::subagents_message_live
         ])
         .build(tauri::generate_context!())
         .expect("error while running Mint desktop")

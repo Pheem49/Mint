@@ -167,7 +167,7 @@ impl StandardTrajectoryRun {
 
         for event in events {
             match event {
-                AgentProgress::Thought { thought } => {
+                AgentProgress::Thought { thought, .. } => {
                     latest_thought = thought.clone();
                 }
                 AgentProgress::ExtendedThinking { thought, .. } => {
@@ -304,6 +304,7 @@ mod tests {
         let events = vec![
             AgentProgress::Thought {
                 thought: "Locating function".to_string(),
+                subagent: None,
             },
             AgentProgress::ToolEnd {
                 call_id: Some("call-1".to_string()),

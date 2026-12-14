@@ -350,6 +350,8 @@ pub enum AgentProgress {
     },
     Thought {
         thought: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
     },
     /// Incremental model reasoning for the currently active agent step. These
     /// events are live-only; consumers replace them with the matching final
@@ -358,6 +360,8 @@ pub enum AgentProgress {
         id: String,
         delta: String,
         elapsed_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
     },
     /// Extended reasoning / chain-of-thought from the model's API thinking
     /// tokens (e.g. Claude `<thinking>`, Gemini Thinking, DeepSeek Reasoner,
@@ -371,6 +375,8 @@ pub enum AgentProgress {
         thought: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         elapsed_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
     },
     /// Lifecycle of native context summarization, including actionable failures.
     ContextCompaction {
@@ -424,6 +430,10 @@ pub enum AgentProgress {
         subagent: String,
         profile: String,
         task: String,
+        #[serde(default, rename = "subagentId", alias = "subagent_id", skip_serializing_if = "Option::is_none")]
+        subagent_id: Option<String>,
+        #[serde(default)]
+        background: bool,
     },
     SubagentFinished {
         subagent: String,
@@ -433,6 +443,8 @@ pub enum AgentProgress {
         steps: u32,
         #[serde(default, alias = "summary_preview", rename = "summaryPreview")]
         summary_preview: String,
+        #[serde(default, rename = "subagentId", alias = "subagent_id", skip_serializing_if = "Option::is_none")]
+        subagent_id: Option<String>,
     },
 }
 
@@ -443,10 +455,14 @@ impl From<crate::swarm::SwarmEvent> for AgentProgress {
                 label,
                 profile,
                 task,
+                subagent_id,
+                background,
             } => AgentProgress::SubagentStarted {
                 subagent: label,
                 profile,
                 task,
+                subagent_id,
+                background,
             },
             crate::swarm::SwarmEvent::Progress(p) => p,
             crate::swarm::SwarmEvent::Finished {
@@ -455,12 +471,14 @@ impl From<crate::swarm::SwarmEvent> for AgentProgress {
                 elapsed_ms,
                 steps,
                 summary_preview,
+                subagent_id,
             } => AgentProgress::SubagentFinished {
                 subagent: label,
                 status: status.as_str().to_string(),
                 elapsed_ms,
                 steps,
                 summary_preview,
+                subagent_id,
             },
         }
     }
@@ -505,7 +523,7 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
 
     let mut result = Vec::new();
     let mut interrupted_order: Vec<String> = Vec::new();
-    let mut interrupted: std::collections::HashMap<String, (String, Option<u64>)> =
+    let mut interrupted: std::collections::HashMap<String, (String, Option<u64>, Option<String>)> =
         std::collections::HashMap::new();
 
     let latest_progress: std::collections::HashMap<(u8, &str), usize> = progress
@@ -541,6 +559,7 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
                 id,
                 delta,
                 elapsed_ms,
+                subagent,
             } => {
                 if !completed_ids.contains(id) {
                     if !interrupted.contains_key(id) {
@@ -548,11 +567,14 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
                     }
                     interrupted
                         .entry(id.clone())
-                        .and_modify(|(text, elapsed)| {
+                        .and_modify(|(text, elapsed, sub)| {
                             text.push_str(delta);
                             *elapsed = Some(*elapsed_ms);
+                            if sub.is_none() {
+                                *sub = subagent.clone();
+                            }
                         })
-                        .or_insert_with(|| (delta.clone(), Some(*elapsed_ms)));
+                        .or_insert_with(|| (delta.clone(), Some(*elapsed_ms), subagent.clone()));
                 }
             }
             _ => {
@@ -562,11 +584,12 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
     }
 
     for id in interrupted_order {
-        if let Some((thought, elapsed_ms)) = interrupted.remove(&id) {
+        if let Some((thought, elapsed_ms, subagent)) = interrupted.remove(&id) {
             result.push(AgentProgress::ExtendedThinking {
                 id: Some(id),
                 thought,
                 elapsed_ms,
+                subagent,
             });
         }
     }

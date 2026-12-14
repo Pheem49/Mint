@@ -2431,9 +2431,151 @@ pub(super) async fn handle_legacy_slash_command(
                 .map(|(c, a)| (c, a.trim()))
                 .unwrap_or((rest, ""));
             match subcmd {
+                "live" | "status" | "inspect" => {
+                    let live = mint_core::swarm::SUBAGENT_MANAGER.list_for_chat(&session.chat_id);
+                    if live.is_empty() {
+                        ui.push_notice("No active or recent live subagents in this chat.");
+                        return Some(SlashResult::Handled);
+                    }
+                    let choices: Vec<ChoiceItem> = live
+                        .iter()
+                        .map(|s| {
+                            let secs = (s.elapsed_ms / 1000).max(1);
+                            ChoiceItem::new(
+                                format!("{} [{} · {}s]", s.label, s.status, secs),
+                                format!(
+                                    "{} · {} steps · {}",
+                                    s.profile,
+                                    s.steps,
+                                    if s.summary_preview.is_empty() {
+                                        s.task.chars().take(72).collect::<String>()
+                                    } else {
+                                        s.summary_preview.clone()
+                                    }
+                                ),
+                            )
+                        })
+                        .collect();
+                    if let Ok(Some(idx)) = ui.prompt_choice(
+                        "Live Subagents",
+                        "Select a subagent to inspect, message/steer, or stop individually:",
+                        &choices,
+                    ) && let Some(picked) = live.get(idx)
+                    {
+                        let mut actions = vec![
+                            ChoiceItem::new("Inspect Transcript", "View thinking, tools, and messages"),
+                            ChoiceItem::new(
+                                "Message / Steer Subagent",
+                                "Queue steering input if running, or resume conversation",
+                            ),
+                        ];
+                        if picked.status == "running" {
+                            actions.push(ChoiceItem::new(
+                                "Stop This Subagent",
+                                "Cancel only this subagent without affecting siblings or parent",
+                            ));
+                        }
+                        match ui.prompt_choice(
+                            &format!("Subagent: {} [{}]", picked.label, picked.status),
+                            "Choose an action:",
+                            &actions,
+                        ) {
+                            Ok(Some(0)) => {
+                                if let Some(detail) =
+                                    mint_core::swarm::SUBAGENT_MANAGER.get(&picked.subagent_id)
+                                {
+                                    let mut out = format!(
+                                        "Subagent {} ({}) [{} · {} steps]\nID: {}\n",
+                                        detail.snapshot.label,
+                                        detail.snapshot.profile,
+                                        detail.snapshot.status,
+                                        detail.snapshot.steps,
+                                        detail.snapshot.subagent_id
+                                    );
+                                    for msg in &detail.messages {
+                                        let q = if msg.queued { " [queued]" } else { "" };
+                                        out.push_str(&format!(
+                                            "\n[{}{}]\n{}\n",
+                                            msg.role, q, msg.content
+                                        ));
+                                    }
+                                    ui.push_command_output(out);
+                                }
+                            }
+                            Ok(Some(1)) => {
+                                if let Ok(Some(msg)) = ui.prompt_text(
+                                    &format!("Message {}", picked.label),
+                                    "Enter steering or follow-up instruction:",
+                                    None,
+                                ) {
+                                    match mint_core::swarm::SUBAGENT_MANAGER.send_message(
+                                        &picked.subagent_id,
+                                        "user",
+                                        &msg,
+                                        &session.config,
+                                    ) {
+                                        Ok(snap) => ui.push_notice(format!(
+                                            "Sent to {} (status: {}, queued: {}).",
+                                            snap.label, snap.status, snap.queued_count
+                                        )),
+                                        Err(e) => ui.push_notice(format!("Failed: {e}")),
+                                    }
+                                }
+                            }
+                            Ok(Some(2)) if picked.status == "running" => {
+                                let stopped =
+                                    mint_core::swarm::SUBAGENT_MANAGER.stop(&picked.subagent_id);
+                                ui.push_notice(if stopped {
+                                    format!("Stopped subagent '{}'.", picked.label)
+                                } else {
+                                    format!("Subagent '{}' was no longer running.", picked.label)
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "stop" => {
+                    if args.is_empty() {
+                        ui.push_notice("Usage: /subagent stop <label-or-id>");
+                    } else {
+                        let resolved = mint_core::swarm::SUBAGENT_MANAGER
+                            .find_by_label_or_id(&session.chat_id, args)
+                            .map(|d| d.snapshot.subagent_id)
+                            .unwrap_or_else(|| args.to_string());
+                        let stopped = mint_core::swarm::SUBAGENT_MANAGER.stop(&resolved);
+                        ui.push_notice(if stopped {
+                            format!("Stopped subagent '{args}'.")
+                        } else {
+                            format!("No running subagent matched '{args}'.")
+                        });
+                    }
+                }
+                "msg" | "message" => {
+                    let Some((target, text)) = args.split_once(char::is_whitespace) else {
+                        ui.push_notice("Usage: /subagent msg <label-or-id> <message>");
+                        return Some(SlashResult::Handled);
+                    };
+                    let resolved = mint_core::swarm::SUBAGENT_MANAGER
+                        .find_by_label_or_id(&session.chat_id, target.trim())
+                        .map(|d| d.snapshot.subagent_id)
+                        .unwrap_or_else(|| target.trim().to_string());
+                    match mint_core::swarm::SUBAGENT_MANAGER.send_message(
+                        &resolved,
+                        "user",
+                        text.trim(),
+                        &session.config,
+                    ) {
+                        Ok(snap) => ui.push_notice(format!(
+                            "Delivered message to {} (status: {}, queued: {}).",
+                            snap.label, snap.status, snap.queued_count
+                        )),
+                        Err(e) => ui.push_notice(format!("Failed to message subagent: {e}")),
+                    }
+                }
                 "list" | "" => {
                     let subagents = mint_core::list_subagents(Some(&session.current_dir));
-                    println!("\n{BLUE}Subagents:{RESET}");
+                    let mut lines = vec!["Subagents:".to_string()];
                     for definition in &subagents {
                         let source = if definition.builtin {
                             "built-in".to_string()
@@ -2442,38 +2584,47 @@ pub(super) async fn handle_legacy_slash_command(
                         } else {
                             "global".to_string()
                         };
-                        println!(
-                            "  {} {DIM}({}){RESET} — {}",
+                        lines.push(format!(
+                            "  {} ({}) — {}",
                             definition.name, source, definition.description
-                        );
+                        ));
                     }
-                    println!();
+                    let live_count =
+                        mint_core::swarm::SUBAGENT_MANAGER.running_count(&session.chat_id);
+                    if live_count > 0 {
+                        lines.push(format!(
+                            "\n{live_count} live subagent(s) running — run `/subagent live` to inspect, message, or stop individually."
+                        ));
+                    }
+                    ui.push_command_output(lines.join("\n"));
                 }
                 "add" => match crate::subagent_wizard::run_add_wizard(Some(&session.current_dir)) {
                     Ok(definition) => {
-                        println!("\n{DIM}Created subagent {}.{RESET}\n", definition.name)
+                        ui.push_notice(format!("Created subagent {}.", definition.name));
                     }
-                    Err(e) => println!("\n{ERROR}Error:{RESET} {e}\n"),
+                    Err(e) => ui.push_notice(format!("Error: {e}")),
                 },
                 "remove" => {
                     if args.is_empty() {
-                        println!("{WARN}/subagent remove <name>{RESET}\n");
+                        ui.push_notice("/subagent remove <name>");
                     } else {
                         match mint_core::find_subagent(args, Some(&session.current_dir)) {
-                            Some(definition) if definition.builtin => println!(
-                                "{WARN}Can't remove the built-in subagent {args}.{RESET}\n"
-                            ),
+                            Some(definition) if definition.builtin => ui.push_notice(format!(
+                                "Can't remove the built-in subagent {args}."
+                            )),
                             Some(definition) => {
                                 match mint_core::delete_subagent(&definition.source_path) {
-                                    Ok(()) => println!("{DIM}Removed {args}.{RESET}\n"),
-                                    Err(e) => println!("{ERROR}Error:{RESET} {e}\n"),
+                                    Ok(()) => ui.push_notice(format!("Removed {args}.")),
+                                    Err(e) => ui.push_notice(format!("Error: {e}")),
                                 }
                             }
-                            None => println!("{WARN}No subagent named {args}.{RESET}\n"),
+                            None => ui.push_notice(format!("No subagent named {args}.")),
                         }
                     }
                 }
-                _ => println!("{WARN}/subagent usage: list | add | remove <name>{RESET}\n"),
+                _ => ui.push_notice(
+                    "/subagent usage: live | stop <name> | msg <name> <text> | list | add | remove <name>",
+                ),
             }
             Some(SlashResult::Handled)
         }

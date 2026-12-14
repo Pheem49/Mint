@@ -1186,8 +1186,12 @@ pub async fn run_code_agent_with_options(
                     render_live_status(&mut status);
                 }
             }
-            AgentProgress::Thought { thought } => {
-                if !options.fast_mode
+            AgentProgress::Thought { thought, subagent } => {
+                if subagent.is_some() {
+                    if let Some(tui) = &options.tui {
+                        tui.tool_progress(&AgentProgress::Thought { thought, subagent });
+                    }
+                } else if !options.fast_mode
                     && !progress_approval_active.load(Ordering::Relaxed)
                     && let Ok(mut status) = progress_live_status.lock()
                 {
@@ -1206,8 +1210,18 @@ pub async fn run_code_agent_with_options(
                 id,
                 delta,
                 elapsed_ms,
+                subagent,
             } => {
-                if !options.fast_mode {
+                if subagent.is_some() {
+                    if let Some(tui) = &options.tui {
+                        tui.tool_progress(&AgentProgress::ThinkingDelta {
+                            id,
+                            delta,
+                            elapsed_ms,
+                            subagent,
+                        });
+                    }
+                } else if !options.fast_mode {
                     let elapsed = Duration::from_millis(elapsed_ms);
                     let elapsed_str = crate::interactive::format_thought_elapsed(elapsed);
                     crate::interactive::append_thought_delta(&id, &delta, &elapsed_str);
@@ -1220,8 +1234,18 @@ pub async fn run_code_agent_with_options(
                 id,
                 thought,
                 elapsed_ms,
+                subagent,
             } => {
-                if !options.fast_mode
+                if subagent.is_some() {
+                    if let Some(tui) = &options.tui {
+                        tui.tool_progress(&AgentProgress::ExtendedThinking {
+                            id,
+                            thought,
+                            elapsed_ms,
+                            subagent,
+                        });
+                    }
+                } else if !options.fast_mode
                     && !progress_approval_active.load(Ordering::Relaxed)
                     && let Ok(mut status) = progress_live_status.lock()
                 {
