@@ -21,7 +21,7 @@ import {
   OLLAMA_MODELS,
   GEMINI_LIVE_VOICES,
 } from '../../constants/models'
-import { badge, providerLabel, fallbackNotice } from '../../utils/providers'
+import { badge, providerLabel, fallbackNotice, getConfiguredModelForProvider } from '../../utils/providers'
 import { parseWebSearchSources } from '../../utils/agentActivity'
 import { useLatestCallback } from '../../utils/useLatestCallback'
 import SlashChoicePanel from './SlashChoicePanel'
@@ -1159,37 +1159,7 @@ export default function ChatPanel({
   const activeProvider = status?.activeProvider ?? ''
   const availableModels = getAvailableModels(activeProvider)
 
-  const getActiveModel = (provider: string) => {
-    if (!settingsConfig) return ''
-    switch (provider) {
-      case 'gemini':
-        return settingsConfig.geminiModel
-      case 'openai':
-        return settingsConfig.openaiModel
-      case 'opencode':
-        return settingsConfig.opencodeModel || (settingsConfig.opencodeAuthMethod === 'api_key' ? 'big-pickle' : '')
-      case 'openrouter':
-        return settingsConfig.openrouterModel
-      case 'deepseek':
-        return settingsConfig.deepseekModel
-      case 'anthropic':
-        return settingsConfig.anthropicModel
-      case 'huggingface':
-        return settingsConfig.hfModel
-      case 'local_openai':
-        return settingsConfig.localModelName
-      case 'ollama':
-        return settingsConfig.ollamaModel
-      default:
-        if (provider.startsWith('custom:')) {
-          const id = provider.replace(/^custom:/, '')
-          const cp = (settingsConfig?.customProviders ?? []).find(p => p.id === id)
-          return (settingsConfig.customModelSelections ?? {})[id] ?? cp?.models[0]?.modelId ?? ''
-        }
-        return ''
-    }
-  }
-  const activeModel = getActiveModel(activeProvider)
+  const activeModel = getConfiguredModelForProvider(activeProvider, settingsConfig)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const slashRef = useRef<SlashSuggestionsHandle>(null)
 

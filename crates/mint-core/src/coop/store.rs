@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::memory::normalize_sqlite_utc_timestamp;
 use crate::{MemoryError, MemoryStore};
 
+use super::schema::provider_identity;
 use super::types::{
     CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopMessage, CoopRoom, CoopRoomDraft,
     CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind,
@@ -85,18 +86,6 @@ impl CoopStore {
         } else {
             draft.role.trim()
         };
-        let color = draft
-            .color
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("#10b981");
-        let avatar = draft
-            .avatar
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("✦");
         let provider = draft
             .provider
             .as_deref()
@@ -107,6 +96,21 @@ impl CoopStore {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let (_, default_handle, default_color) = provider
+            .map(provider_identity)
+            .unwrap_or_else(|| ("Agent".into(), "agent".into(), "#10b981"));
+        let color = draft
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_color);
+        let avatar = draft
+            .avatar
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(provider.unwrap_or(default_handle.as_str()));
         let tools_json = draft
             .tools
             .as_ref()
@@ -150,6 +154,15 @@ impl CoopStore {
             ],
         )?;
 
+        // Keep existing 1-on-1 DM room metadata in sync when an agent is renamed or changes role.
+        let dm_room_id = dm_room_id_for_agent(&id);
+        let _ = conn.execute(
+            "UPDATE coop_rooms
+                SET name = ?2, topic = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              WHERE id = ?1 AND kind = 'dm'",
+            params![dm_room_id, name, role],
+        );
+
         self.get_agent(&id)?
             .ok_or_else(|| MemoryError::Coop("Failed to read back saved Co-op agent".into()))
     }
@@ -191,16 +204,19 @@ impl CoopStore {
                 .unwrap_or("Specialist")
                 .to_string()
         };
-        let palette = ["#10b981", "#38bdf8", "#f59e0b", "#a855f7", "#f43f5e", "#14b8a6"];
-        let color_idx = def.name.bytes().fold(0usize, |acc, b| acc.wrapping_add(b as usize)) % palette.len();
+        let (_, _, default_color) = def
+            .provider
+            .as_deref()
+            .map(provider_identity)
+            .unwrap_or_else(|| ("Agent".into(), "agent".into(), "#10b981"));
 
         let draft = CoopAgentDraft {
             id: None,
             handle: def.name.clone(),
             name: display_name,
             role,
-            color: Some(palette[color_idx].to_string()),
-            avatar: Some("✦".to_string()),
+            color: Some(default_color.to_string()),
+            avatar: def.provider.clone(),
             provider: def.provider,
             model: def.model,
             system_prompt: def.system_prompt,

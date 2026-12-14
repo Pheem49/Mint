@@ -250,25 +250,25 @@ async fn coop_http_routes_crud_starter_roster_and_dm() {
     assert!(status.contains("200"), "GET /api/coop/agents: {status}");
     let agents = agents_resp["agents"].as_array().unwrap();
     assert!(agents.len() >= 4, "expected at least 4 starter agents");
-    for handle in ["atlas", "forge", "scout", "pulse"] {
+    for handle in ["gemini", "claude", "openai", "opencode"] {
         assert!(
             agents.iter().any(|a| a["handle"] == handle),
             "missing starter agent @{handle}"
         );
     }
-    let scout = agents.iter().find(|a| a["handle"] == "scout").unwrap();
-    let scout_tools: Vec<String> = scout["tools"]
+    let research_agent = agents.iter().find(|a| a["handle"] == "openai").unwrap();
+    let research_tools: Vec<String> = research_agent["tools"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|v| v.as_str().map(ToString::to_string))
         .collect();
     assert!(
-        !AgentPermissions::from_tools(Some(&scout_tools)).is_write_capable(),
-        "Scout must stay read-only parallel-safe"
+        !AgentPermissions::from_tools(Some(&research_tools)).is_write_capable(),
+        "OpenAI research starter must stay read-only parallel-safe"
     );
     println!(
-        "[E2E CO-OP] starter agents verified ({} agents), Scout read-only parallel-safe=true",
+        "[E2E CO-OP] starter agents verified ({} agents), OpenAI research read-only parallel-safe=true",
         agents.len()
     );
 

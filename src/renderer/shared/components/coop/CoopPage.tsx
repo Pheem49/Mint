@@ -10,18 +10,24 @@ import '../../css/coop.css'
 
 interface CoopPageProps {
   settingsConfig: any
+  availableProviders: string[]
+  activeProvider?: string
   workspacePath?: string
   recentWorkspacePaths: string[]
   userName?: string
   onBrowseWorkspace?: () => Promise<string | null>
+  onUpdateSettings?: (config: any) => void
 }
 
 export default function CoopPage({
   settingsConfig,
+  availableProviders,
+  activeProvider,
   workspacePath,
   recentWorkspacePaths,
   userName,
   onBrowseWorkspace,
+  onUpdateSettings,
 }: CoopPageProps) {
   const controllerRef = useRef<ReturnType<typeof createCoopController> | null>(null)
   if (!controllerRef.current) {
@@ -35,6 +41,11 @@ export default function CoopPage({
   )
 
   const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [inspectorTabRequest, setInspectorTabRequest] = useState<{
+    roomId: string
+    tab: 'team' | 'settings'
+    seq: number
+  } | null>(null)
   const [mobilePane, setMobilePane] = useState<'list' | 'timeline'>('timeline')
   const [agentModal, setAgentModal] = useState<{ open: boolean; agent: CoopAgent | null }>({
     open: false,
@@ -121,6 +132,8 @@ export default function CoopPage({
         agents={state.agents}
         activeRoomId={state.activeRoomId}
         runningByRoom={state.runningByRoom}
+        settingsConfig={settingsConfig}
+        activeProvider={activeProvider}
         onSelectRoom={(id) => {
           void controller.selectRoom(id)
           setMobilePane('timeline')
@@ -129,6 +142,19 @@ export default function CoopPage({
           void controller.openDm(agentId, workspacePath)
           setMobilePane('timeline')
         }}
+        onEditAgent={(agent) => setAgentModal({ open: true, agent })}
+        onDeleteAgent={(agentId) => void controller.deleteAgent(agentId)}
+        onOpenRoomSettings={(roomId) => {
+          void controller.selectRoom(roomId)
+          setInspectorOpen(true)
+          setInspectorTabRequest((prev) => ({
+            roomId,
+            tab: 'settings',
+            seq: (prev?.seq ?? 0) + 1,
+          }))
+          setMobilePane('timeline')
+        }}
+        onDeleteRoom={(roomId) => void controller.deleteRoom(roomId)}
         onCreateRoom={() => setCreateRoomOpen(true)}
         onCreateAgent={() => setAgentModal({ open: true, agent: null })}
         onImportSubagent={() => setImportSubagentOpen(true)}
@@ -144,6 +170,8 @@ export default function CoopPage({
         pendingApprovals={state.pendingApprovals}
         recentWorkspacePaths={recentWorkspacePaths}
         fallbackWorkspacePath={workspacePath}
+        settingsConfig={settingsConfig}
+        activeProvider={activeProvider}
         inspectorOpen={inspectorOpen}
         error={state.error}
         onToggleInspector={() => setInspectorOpen((v) => !v)}
@@ -160,6 +188,33 @@ export default function CoopPage({
           void handleApproval(roomId, token, approved, autoApprove, answer)
         }
         onOpenDm={(agentId) => void controller.openDm(agentId, activeRoom?.workspacePath || workspacePath)}
+        onEditAgent={(agent) => setAgentModal({ open: true, agent })}
+        onDeleteAgent={(agentId) => void controller.deleteAgent(agentId)}
+        onOpenRoomSettings={(roomId) => {
+          setInspectorOpen(true)
+          setInspectorTabRequest((prev) => ({
+            roomId,
+            tab: 'settings',
+            seq: (prev?.seq ?? 0) + 1,
+          }))
+        }}
+        onDeleteRoom={(roomId) => void controller.deleteRoom(roomId)}
+        onToggleRoutingMode={
+          activeRoom && activeRoom.kind === 'channel'
+            ? () => {
+                void controller.saveRoom({
+                  id: activeRoom.id,
+                  name: activeRoom.name,
+                  topic: activeRoom.topic,
+                  workspacePath: activeRoom.workspacePath,
+                  routingMode: activeRoom.routingMode === 'lead' ? 'broadcast' : 'lead',
+                  leadAgentId: activeRoom.leadAgentId ?? undefined,
+                  memberAgentIds: activeRoom.memberAgentIds,
+                  folderName: activeRoom.folderName ?? undefined,
+                })
+              }
+            : undefined
+        }
         draftInsert={draftInsert}
       />
 
@@ -168,11 +223,22 @@ export default function CoopPage({
           room={activeRoom}
           agents={state.agents}
           delegations={delegations}
+          settingsConfig={settingsConfig}
+          availableProviders={availableProviders}
+          activeProvider={activeProvider}
+          tabRequest={inspectorTabRequest}
+          onUpdateSettings={onUpdateSettings}
           onMentionAgent={(handle) =>
             setDraftInsert((prev) => ({ text: handle, seq: (prev?.seq ?? 0) + 1 }))
           }
           onOpenDm={(agentId) => void controller.openDm(agentId, activeRoom.workspacePath || workspacePath)}
           onEditAgent={(agent) => setAgentModal({ open: true, agent })}
+          onDeleteAgent={async (agentId) => {
+            await controller.deleteAgent(agentId)
+          }}
+          onSaveAgent={async (draft) => {
+            await controller.saveAgent(draft)
+          }}
           onSaveRoom={async (draft) => {
             await controller.saveRoom(draft)
           }}
@@ -186,6 +252,9 @@ export default function CoopPage({
         <CoopAgentModal
           agent={agentModal.agent}
           settingsConfig={settingsConfig}
+          availableProviders={availableProviders}
+          activeProvider={activeProvider}
+          onUpdateSettings={onUpdateSettings}
           onSave={async (draft) => {
             await controller.saveAgent(draft)
           }}
@@ -203,6 +272,8 @@ export default function CoopPage({
       {createRoomOpen && (
         <CoopCreateRoomModal
           agents={state.agents}
+          settingsConfig={settingsConfig}
+          activeProvider={activeProvider}
           defaultWorkspacePath={workspacePath}
           onSave={async (draft) => {
             await controller.saveRoom(draft)

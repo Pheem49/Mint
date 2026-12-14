@@ -1,14 +1,26 @@
-import React, { useEffect, useState } from 'react'
-import { Crown, MessageSquare, Pencil, Trash2, AtSign, CheckCircle2, Clock, XCircle, Loader2 } from 'lucide-react'
-import type { CoopAgent, CoopDelegationTask, CoopRoom, CoopRoomDraft, CoopRoutingMode } from '../../coop/types'
+import React, { useEffect, useRef, useState } from 'react'
+import { Crown, MessageSquare, Pencil, Trash2, AtSign, UserMinus, CheckCircle2, Clock, XCircle, Loader2 } from 'lucide-react'
+import type { CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopRoom, CoopRoomDraft, CoopRoutingMode } from '../../coop/types'
+import { providerIdentity, resolveAgentModelDisplay } from '../../utils/providers'
+import ModelSelectorPopover from '../chat/ModelSelectorPopover'
+import ProviderBrandIcon from '../ui/ProviderBrandIcon'
+import CoopActionMenu, { type CoopActionMenuItem } from './CoopActionMenu'
+import { CoopAgentAvatar } from './CoopRoomList'
 
 interface CoopInspectorProps {
   room: CoopRoom | null
   agents: CoopAgent[]
   delegations: CoopDelegationTask[]
+  settingsConfig: any
+  availableProviders: string[]
+  activeProvider?: string
+  tabRequest?: { roomId: string; tab: 'team' | 'settings'; seq: number } | null
+  onUpdateSettings?: (config: any) => void
   onMentionAgent: (handle: string) => void
   onOpenDm: (agentId: string) => void
   onEditAgent: (agent: CoopAgent) => void
+  onDeleteAgent: (agentId: string) => Promise<void>
+  onSaveAgent: (draft: CoopAgentDraft) => Promise<void>
   onSaveRoom: (draft: CoopRoomDraft) => Promise<void>
   onDeleteRoom: (roomId: string) => Promise<void>
 }
@@ -17,9 +29,16 @@ export default function CoopInspector({
   room,
   agents,
   delegations,
+  settingsConfig,
+  availableProviders,
+  activeProvider,
+  tabRequest,
+  onUpdateSettings,
   onMentionAgent,
   onOpenDm,
   onEditAgent,
+  onDeleteAgent,
+  onSaveAgent,
   onSaveRoom,
   onDeleteRoom,
 }: CoopInspectorProps) {
@@ -42,9 +61,19 @@ export default function CoopInspector({
     setMemberIds(room.memberAgentIds)
   }, [room])
 
+  const lastConsumedTabSeqRef = useRef<number>(0)
+
   useEffect(() => {
     setTab('team')
   }, [room?.id])
+
+  useEffect(() => {
+    if (!tabRequest || tabRequest.seq === lastConsumedTabSeqRef.current) return
+    if (room && tabRequest.roomId === room.id) {
+      lastConsumedTabSeqRef.current = tabRequest.seq
+      setTab(tabRequest.tab === 'settings' && room.kind === 'channel' ? 'settings' : 'team')
+    }
+  }, [tabRequest, room?.id, room?.kind])
 
   if (!room) return null
 
@@ -138,57 +167,129 @@ export default function CoopInspector({
               <div className="coop-member-list">
                 {members.map((agent) => {
                   const isLead = room.kind === 'channel' && room.leadAgentId === agent.id
+                  const resolved = resolveAgentModelDisplay(agent, settingsConfig, activeProvider)
                   return (
                     <div key={agent.id} className="coop-member-card">
-                      <span
-                        className="coop-avatar coop-avatar-sm"
-                        style={{ background: agent.color }}
-                      >
-                        {agent.avatar || agent.name.slice(0, 1)}
-                      </span>
-                      <div className="coop-member-info">
-                        <div className="coop-member-name-row">
-                          <span className="coop-member-name">{agent.name}</span>
-                          {isLead && (
-                            <span className="coop-lead-badge" title="Room Team Lead">
-                              <Crown size={10} /> Lead
-                            </span>
+                      <div className="coop-member-header">
+                        <CoopAgentAvatar
+                          provider={agent.provider}
+                          model={agent.model}
+                          settingsConfig={settingsConfig}
+                          activeProvider={activeProvider}
+                          size="sm"
+                        />
+                        <div className="coop-member-info">
+                          <div className="coop-member-name-row">
+                            <span className="coop-member-name">{agent.name}</span>
+                            {isLead && (
+                              <span className="coop-lead-badge" title="Room Team Lead">
+                                <Crown size={10} /> Lead
+                              </span>
+                            )}
+                          </div>
+                          <div className="coop-member-sub">
+                            @{agent.handle} · {agent.role}
+                          </div>
+                        </div>
+                        <div className="coop-member-actions">
+                          {room.kind === 'channel' && (
+                            <button
+                              type="button"
+                              className="coop-mini-btn"
+                              title={`Mention @${agent.handle}`}
+                              onClick={() => onMentionAgent(`@${agent.handle}`)}
+                            >
+                              <AtSign size={12} />
+                            </button>
                           )}
-                        </div>
-                        <div className="coop-member-sub">
-                          @{agent.handle} · {agent.role}
-                        </div>
-                        <div className="coop-member-model">
-                          {agent.provider || 'Default'} / {agent.model || 'Active model'}
+                          <CoopActionMenu
+                            ariaLabel={`Actions for ${agent.name}`}
+                            alwaysVisible
+                            items={[
+                              {
+                                id: 'edit',
+                                label: 'Edit Agent',
+                                icon: <Pencil size={13} />,
+                                onSelect: () => onEditAgent(agent),
+                              },
+                              ...(room.kind === 'channel'
+                                ? [
+                                    {
+                                      id: 'dm',
+                                      label: 'Direct Message',
+                                      icon: <MessageSquare size={13} />,
+                                      onSelect: () => onOpenDm(agent.id),
+                                    } as CoopActionMenuItem,
+                                  ]
+                                : []),
+                              ...(room.kind === 'channel' && room.memberAgentIds.length > 1
+                                ? [
+                                    {
+                                      id: 'remove-member',
+                                      label: `Remove from #${room.name}`,
+                                      icon: <UserMinus size={13} />,
+                                      onSelect: async () => {
+                                        const nextMembers = room.memberAgentIds.filter((id) => id !== agent.id)
+                                        if (nextMembers.length === 0) return
+                                        await onSaveRoom({
+                                          id: room.id,
+                                          name: room.name,
+                                          topic: room.topic,
+                                          workspacePath: room.workspacePath,
+                                          routingMode: room.routingMode,
+                                          leadAgentId:
+                                            room.leadAgentId && nextMembers.includes(room.leadAgentId)
+                                              ? room.leadAgentId
+                                              : nextMembers[0],
+                                          memberAgentIds: nextMembers,
+                                          folderName: room.folderName,
+                                        })
+                                      },
+                                    } as CoopActionMenuItem,
+                                  ]
+                                : []),
+                              {
+                                id: 'delete',
+                                label: 'Delete Agent',
+                                confirmLabel: `Confirm delete @${agent.handle}`,
+                                icon: <Trash2 size={13} />,
+                                danger: true,
+                                onSelect: () => onDeleteAgent(agent.id),
+                              },
+                            ]}
+                          />
                         </div>
                       </div>
-                      <div className="coop-member-actions">
-                        {room.kind === 'channel' && (
-                          <button
-                            type="button"
-                            className="coop-mini-btn"
-                            title={`Mention @${agent.handle}`}
-                            onClick={() => onMentionAgent(`@${agent.handle}`)}
-                          >
-                            <AtSign size={12} />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="coop-mini-btn"
-                          title={`DM ${agent.name}`}
-                          onClick={() => onOpenDm(agent.id)}
-                        >
-                          <MessageSquare size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="coop-mini-btn"
-                          title={`Edit ${agent.name}`}
-                          onClick={() => onEditAgent(agent)}
-                        >
-                          <Pencil size={12} />
-                        </button>
+                      <div className="coop-member-model-picker">
+                        <ModelSelectorPopover
+                          activeProvider={resolved.provider}
+                          activeModel={resolved.model}
+                          availableProviders={availableProviders}
+                          settingsConfig={settingsConfig}
+                          onUpdateSettings={onUpdateSettings}
+                          portal
+                          lazyFetch
+                          syncGlobalThinking={false}
+                          triggerVariant="coop-card"
+                          onSelect={(nextProvider, nextModel) => {
+                            const nextIdentity = providerIdentity(nextProvider, settingsConfig)
+                            const providerChanged =
+                              resolved.provider.toLowerCase() !== nextProvider.toLowerCase()
+                            void onSaveAgent({
+                              id: agent.id,
+                              handle: providerChanged ? nextIdentity.handle : agent.handle,
+                              name: providerChanged ? nextIdentity.name : agent.name,
+                              role: agent.role,
+                              color: nextIdentity.color,
+                              avatar: nextProvider,
+                              provider: nextProvider,
+                              model: nextModel,
+                              systemPrompt: agent.systemPrompt,
+                              tools: agent.tools ?? null,
+                              sourceSubagent: agent.sourceSubagent ?? null,
+                            })
+                          }}
+                        />
                       </div>
                     </div>
                   )
@@ -260,18 +361,26 @@ export default function CoopInspector({
             <div className="coop-field">
               <span>Teammates in Channel</span>
               <div className="coop-checklist">
-                {agents.map((a) => (
-                  <label key={a.id} className="coop-check-row">
-                    <input
-                      type="checkbox"
-                      checked={memberIds.includes(a.id)}
-                      onChange={() => toggleMember(a.id)}
-                    />
-                    <span className="coop-dot" style={{ background: a.color }} />
-                    <span>{a.name}</span>
-                    <span className="coop-role-pill">{a.role}</span>
-                  </label>
-                ))}
+                {agents.map((a) => {
+                  const resolved = resolveAgentModelDisplay(a, settingsConfig, activeProvider)
+                  return (
+                    <label key={a.id} className="coop-check-row">
+                      <input
+                        type="checkbox"
+                        checked={memberIds.includes(a.id)}
+                        onChange={() => toggleMember(a.id)}
+                      />
+                      <ProviderBrandIcon
+                        provider={resolved.provider}
+                        model={resolved.model}
+                        customProviders={settingsConfig?.customProviders}
+                        size={14}
+                      />
+                      <span>{a.name}</span>
+                      <span className="coop-role-pill">{a.role}</span>
+                    </label>
+                  )
+                })}
               </div>
             </div>
 

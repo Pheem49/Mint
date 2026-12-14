@@ -2177,10 +2177,13 @@ export default function MintDashboard() {
           <Suspense fallback={<LazyPanelFallback />}>
             <CoopPage
               settingsConfig={settingsConfig}
+              availableProviders={status?.availableProviders ?? []}
+              activeProvider={status?.activeProvider ?? ''}
               workspacePath={workspacePath}
-              recentWorkspacePaths={recentWorkspacePaths}
+              recentWorkspacePaths={availableWorkspacePaths}
               userName={settingsConfig?.userName || undefined}
               onBrowseWorkspace={selectLinkedFolderPath}
+              onUpdateSettings={(updated) => setSettingsConfig(updated)}
             />
           </Suspense>
         )}

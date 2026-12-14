@@ -1189,7 +1189,7 @@ where
     }
 }
 
-fn config_for_agent(base: &MintConfig, agent: &CoopAgent) -> MintConfig {
+pub fn config_for_agent(base: &MintConfig, agent: &CoopAgent) -> MintConfig {
     let mut cfg = base.clone();
     // Prevent legacy sequential Planner->Coder->Reviewer pipeline from hijacking Co-op agents.
     cfg.enable_agent_collaboration = false;

@@ -7,11 +7,11 @@ pub mod store;
 pub mod types;
 
 pub use runtime::{
-    DelegateStreamFilter, MentionTarget, PlannedAssignment, coop_room_chat_id,
+    DelegateStreamFilter, MentionTarget, PlannedAssignment, config_for_agent, coop_room_chat_id,
     extract_lead_delegations, parse_assignments_json, parse_mentions, run_coop_turn,
     workspace_write_semaphore,
 };
-pub use schema::default_read_only_tools;
+pub use schema::{default_read_only_tools, provider_identity};
 pub use store::{CoopStore, dm_room_id_for_agent};
 pub use types::{
     CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopEvent, CoopMessage, CoopRoom,
@@ -37,10 +37,10 @@ mod tests {
         let store = temp_store("seed");
         let agents = store.list_agents().expect("list seeded agents");
         assert_eq!(agents.len(), 4);
-        assert!(agents.iter().any(|a| a.handle == "atlas"));
-        assert!(agents.iter().any(|a| a.handle == "forge"));
-        assert!(agents.iter().any(|a| a.handle == "scout"));
-        assert!(agents.iter().any(|a| a.handle == "pulse"));
+        assert!(agents.iter().any(|a| a.handle == "gemini" && a.name == "Gemini"));
+        assert!(agents.iter().any(|a| a.handle == "claude" && a.name == "Claude"));
+        assert!(agents.iter().any(|a| a.handle == "openai" && a.name == "OpenAI"));
+        assert!(agents.iter().any(|a| a.handle == "opencode" && a.name == "OpenCode"));
 
         let rooms = store.list_rooms().expect("list seeded rooms");
         assert_eq!(rooms.len(), 1);
@@ -77,7 +77,7 @@ mod tests {
                 workspace_path: Some("/tmp".into()),
                 routing_mode: Some(CoopRoutingMode::Broadcast),
                 lead_agent_id: Some(created.id.clone()),
-                member_agent_ids: vec![created.id.clone(), "agent-forge".into()],
+                member_agent_ids: vec![created.id.clone(), "agent-claude".into()],
                 folder_name: Some("Launch".into()),
             })
             .expect("save room");
@@ -93,7 +93,7 @@ mod tests {
         // Simulate an internal Co-op TurnLease chat_session row and verify list_chat_sessions hides it.
         let _ = store
             .memory()
-            .set_chat_session_workspace("coop::room-general::subagent::agent-forge::run-1", Some("/tmp"));
+            .set_chat_session_workspace("coop::room-general::subagent::agent-claude::run-1", Some("/tmp"));
         let sessions = store
             .memory()
             .list_chat_sessions()
@@ -110,15 +110,15 @@ mod tests {
         let members = store.list_agents().expect("members");
 
         assert_eq!(
-            parse_mentions("Hey @Forge and @scout, please check this!", &members),
-            MentionTarget::Handles(vec!["forge".into(), "scout".into()])
+            parse_mentions("Hey @Claude and @openai, please check this!", &members),
+            MentionTarget::Handles(vec!["claude".into(), "openai".into()])
         );
         assert_eq!(
             parse_mentions("@all give me status updates", &members),
             MentionTarget::All
         );
         assert_eq!(
-            parse_mentions("@forge @all check this together", &members),
+            parse_mentions("@claude @all check this together", &members),
             MentionTarget::All
         );
         assert_eq!(
@@ -137,41 +137,80 @@ mod tests {
         let store = CoopStore::new(memory.clone());
         let agents = store.list_agents().expect("agents");
 
-        let scout = agents.iter().find(|a| a.handle == "scout").expect("scout");
-        let pulse = agents.iter().find(|a| a.handle == "pulse").expect("pulse");
-        let forge = agents.iter().find(|a| a.handle == "forge").expect("forge");
-        let atlas = agents.iter().find(|a| a.handle == "atlas").expect("atlas");
+        let openai = agents.iter().find(|a| a.handle == "openai").expect("openai");
+        let opencode = agents.iter().find(|a| a.handle == "opencode").expect("opencode");
+        let claude = agents.iter().find(|a| a.handle == "claude").expect("claude");
+        let gemini = agents.iter().find(|a| a.handle == "gemini").expect("gemini");
 
         assert!(
-            !crate::swarm::AgentPermissions::from_tools(scout.tools.as_deref()).is_write_capable(),
-            "Scout must be read-only so it runs in parallel"
+            !crate::swarm::AgentPermissions::from_tools(openai.tools.as_deref()).is_write_capable(),
+            "OpenAI research starter must be read-only so it runs in parallel"
         );
         assert!(
-            !crate::swarm::AgentPermissions::from_tools(pulse.tools.as_deref()).is_write_capable(),
-            "Pulse must be read-only so it runs in parallel"
+            !crate::swarm::AgentPermissions::from_tools(opencode.tools.as_deref()).is_write_capable(),
+            "OpenCode QA starter must be read-only so it runs in parallel"
         );
         assert!(
-            crate::swarm::AgentPermissions::from_tools(forge.tools.as_deref()).is_write_capable()
+            crate::swarm::AgentPermissions::from_tools(claude.tools.as_deref()).is_write_capable()
         );
         assert!(
-            crate::swarm::AgentPermissions::from_tools(atlas.tools.as_deref()).is_write_capable()
+            crate::swarm::AgentPermissions::from_tools(gemini.tools.as_deref()).is_write_capable()
         );
 
         // Simulate a legacy DB containing "fetch_url" and re-run schema::initialize.
         {
             let conn = memory.connection().expect("conn");
             conn.execute(
-                "UPDATE coop_agents SET tools_json = '[\"read_file\",\"web_search\",\"fetch_url\"]' WHERE id = 'agent-scout'",
+                "UPDATE coop_agents SET tools_json = '[\"read_file\",\"web_search\",\"fetch_url\"]' WHERE id = 'agent-openai'",
                 [],
             )
             .expect("inject legacy fetch_url");
             schema::initialize(&conn).expect("re-init schema");
         }
-        let healed = store.get_agent("agent-scout").expect("get").expect("scout");
+        let healed = store.get_agent("agent-openai").expect("get").expect("openai");
         assert!(
             !crate::swarm::AgentPermissions::from_tools(healed.tools.as_deref()).is_write_capable(),
             "legacy fetch_url must be removed on schema init"
         );
+    }
+
+    #[test]
+    fn migrates_legacy_starter_agents_to_provider_identities() {
+        let path = std::env::temp_dir().join(format!(
+            "mint-coop-test-migrate-{}.sqlite",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let memory = MemoryStore::open(&path);
+        let store = CoopStore::new(memory.clone());
+        {
+            let conn = memory.connection().expect("conn");
+            conn.execute_batch(
+                "DELETE FROM coop_agents;
+                 DELETE FROM user_profile WHERE key = 'coop_provider_identity_migrated_v1';
+                 INSERT INTO coop_agents (id, handle, name, role, color, avatar, system_prompt)
+                 VALUES
+                   ('agent-atlas', 'atlas', 'Atlas', 'Team lead', '#f59e0b', '◆', 'You are Atlas, the Team Lead in this Co-op workspace.'),
+                   ('agent-forge', 'forge', 'Forge', 'Builder', '#10b981', '■', 'You are Forge, the Builder in this Co-op workspace.');
+                 INSERT OR REPLACE INTO coop_rooms (id, kind, name, topic, routing_mode)
+                 VALUES ('dm-agent-atlas', 'dm', 'Atlas', 'Team lead', 'lead');",
+            )
+            .expect("seed legacy rows");
+            schema::initialize(&conn).expect("run migration");
+        }
+
+        let atlas = store.get_agent("agent-atlas").expect("get").expect("migrated gemini");
+        assert_eq!(atlas.handle, "gemini");
+        assert_eq!(atlas.name, "Gemini");
+        assert_eq!(atlas.provider.as_deref(), Some("gemini"));
+        assert!(atlas.system_prompt.starts_with("You are Gemini,"));
+
+        let forge = store.get_agent("agent-forge").expect("get").expect("migrated claude");
+        assert_eq!(forge.handle, "claude");
+        assert_eq!(forge.name, "Claude");
+        assert_eq!(forge.provider.as_deref(), Some("anthropic"));
+
+        let dm = store.get_room("dm-agent-atlas").expect("get dm").expect("dm exists");
+        assert_eq!(dm.name, "Gemini");
     }
 
     #[test]

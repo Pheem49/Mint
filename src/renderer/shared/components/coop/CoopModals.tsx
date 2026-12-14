@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react'
-import { X, Trash2 } from 'lucide-react'
+import { X, Trash2, RotateCcw } from 'lucide-react'
 import type { CoopAgent, CoopAgentDraft, CoopRoomDraft, CoopRoutingMode } from '../../coop/types'
 import type { SubagentDefinition } from '../../types'
 import { catalogPlatform } from '../../platform'
-import { useProviderModels } from '@/hooks/useProviderModels'
-import SearchableModelCombobox from '../Settings/SearchableModelCombobox'
+import { providerIdentity, resolveAgentModelDisplay } from '../../utils/providers'
+import ModelSelectorPopover from '../chat/ModelSelectorPopover'
+import ProviderBrandIcon from '../ui/ProviderBrandIcon'
+import { CoopAgentAvatar } from './CoopRoomList'
 
-const COLOR_SWATCHES = ['#f59e0b', '#10b981', '#38bdf8', '#a855f7', '#f43f5e', '#14b8a6', '#6366f1']
-const AVATAR_GLYPHS = ['◆', '■', '●', '▲', '✦', '★', '◈']
 // Mirrors `crate::swarm::READ_ONLY_ACTIONS` (excluding `finish`) so UI read-only
 // agents stay off the per-workspace write semaphore.
 const READ_ONLY_TOOLS = [
@@ -34,19 +34,6 @@ const READ_ONLY_TOOLS = [
 ]
 const READ_ONLY_SET = new Set(READ_ONLY_TOOLS)
 
-const BASE_PROVIDER_CHOICES = [
-  { value: '', label: 'Use Mint Default Provider' },
-  { value: 'gemini', label: 'Google Gemini' },
-  { value: 'anthropic', label: 'Anthropic Claude' },
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'opencode', label: 'OpenCode' },
-  { value: 'openrouter', label: 'OpenRouter' },
-  { value: 'deepseek', label: 'DeepSeek' },
-  { value: 'huggingface', label: 'HuggingFace' },
-  { value: 'ollama', label: 'Ollama' },
-  { value: 'local_openai', label: 'LM Studio / Local' },
-]
-
 function detectInitialToolProfile(tools?: string[] | null): 'full' | 'readonly' | 'custom' {
   if (!tools || tools.length === 0) return 'full'
   if (tools.every((t) => READ_ONLY_SET.has(t))) return 'readonly'
@@ -56,23 +43,32 @@ function detectInitialToolProfile(tools?: string[] | null): 'full' | 'readonly' 
 export function CoopAgentModal({
   agent,
   settingsConfig,
+  availableProviders,
+  activeProvider,
+  onUpdateSettings,
   onSave,
   onDelete,
   onClose,
 }: {
   agent: CoopAgent | null
   settingsConfig: any
+  availableProviders: string[]
+  activeProvider?: string
+  onUpdateSettings?: (config: any) => void
   onSave: (draft: CoopAgentDraft) => Promise<void>
   onDelete?: (agentId: string) => Promise<void>
   onClose: () => void
 }) {
-  const [name, setName] = useState(agent?.name || '')
-  const [handle, setHandle] = useState(agent?.handle || '')
-  const [role, setRole] = useState(agent?.role || 'Specialist')
-  const [color, setColor] = useState(agent?.color || COLOR_SWATCHES[1])
-  const [avatar, setAvatar] = useState(agent?.avatar || '✦')
+  const initialResolved = resolveAgentModelDisplay(
+    { provider: agent?.provider ?? null, model: agent?.model ?? null },
+    settingsConfig,
+    activeProvider,
+  )
   const [provider, setProvider] = useState(agent?.provider || '')
   const [model, setModel] = useState(agent?.model || '')
+  const [name, setName] = useState(agent?.name || initialResolved.identity.name)
+  const [handle, setHandle] = useState(agent?.handle || initialResolved.identity.handle)
+  const [role, setRole] = useState(agent?.role || 'Specialist')
   const [toolProfile, setToolProfile] = useState<'full' | 'readonly' | 'custom'>(() =>
     detectInitialToolProfile(agent?.tools),
   )
@@ -82,54 +78,16 @@ export function CoopAgentModal({
   const [systemPrompt, setSystemPrompt] = useState(agent?.systemPrompt || '')
   const [saving, setSaving] = useState(false)
 
-  const providerChoices = [
-    ...BASE_PROVIDER_CHOICES,
-    ...((Array.isArray(settingsConfig?.customProviders) ? settingsConfig.customProviders : [])
-      .map((cp: any) => ({
-        value: `custom:${cp.id}`,
-        label: `${cp.name || cp.id} (Custom)`,
-      }))),
-  ]
-
-  const apiKey =
-    provider === 'gemini'
-      ? settingsConfig?.apiKey || ''
-      : provider === 'anthropic'
-      ? settingsConfig?.anthropicApiKey || ''
-      : provider === 'openai'
-      ? settingsConfig?.openaiApiKey || ''
-      : provider === 'opencode'
-      ? settingsConfig?.opencodeApiKey || ''
-      : provider === 'openrouter'
-      ? settingsConfig?.openrouterApiKey || ''
-      : provider === 'deepseek'
-      ? settingsConfig?.deepseekApiKey || ''
-      : provider === 'huggingface'
-      ? settingsConfig?.huggingfaceApiKey || ''
-      : ''
-
-  const authMethod =
-    provider === 'gemini'
-      ? settingsConfig?.geminiAuthMethod
-      : provider === 'anthropic'
-      ? settingsConfig?.anthropicAuthMethod
-      : provider === 'openai'
-      ? settingsConfig?.openaiAuthMethod
-      : provider === 'opencode'
-      ? settingsConfig?.opencodeAuthMethod || 'cli'
-      : undefined
-
-  const { models: providerModels } = useProviderModels(
-    provider || 'gemini',
-    apiKey,
-    provider === 'local_openai' ? settingsConfig?.localApiBaseUrl : undefined,
-    authMethod,
-    { enabled: Boolean(provider) && !provider.startsWith('custom:') },
+  const resolvedModel = resolveAgentModelDisplay(
+    { provider: provider || null, model: model || null },
+    settingsConfig,
+    activeProvider,
   )
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim()) return
+    const finalName = name.trim() || resolvedModel.identity.name
+    const finalHandle = (handle.trim() || resolvedModel.identity.handle || finalName).replace(/^@/, '')
     setSaving(true)
     try {
       const resolvedTools =
@@ -143,11 +101,11 @@ export function CoopAgentModal({
           : null
       await onSave({
         id: agent?.id ?? null,
-        name: name.trim(),
-        handle: (handle.trim() || name.trim()).replace(/^@/, ''),
+        name: finalName,
+        handle: finalHandle,
         role: role.trim() || 'Agent',
-        color,
-        avatar,
+        color: resolvedModel.identity.color,
+        avatar: resolvedModel.provider || resolvedModel.identity.handle,
         provider: provider || null,
         model: model.trim() || null,
         systemPrompt: systemPrompt.trim(),
@@ -164,21 +122,93 @@ export function CoopAgentModal({
     <div className="coop-modal-backdrop" onMouseDown={onClose}>
       <div className="coop-modal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Configure Co-op Agent">
         <div className="coop-modal-header">
-          <h3>{agent ? `Edit ${agent.name}` : 'New AI Teammate'}</h3>
+          <div className="coop-modal-title-with-logo">
+            <CoopAgentAvatar
+              provider={resolvedModel.provider}
+              model={resolvedModel.model}
+              settingsConfig={settingsConfig}
+              activeProvider={activeProvider}
+              size="sm"
+            />
+            <h3>{agent ? `Edit ${name || agent.name}` : 'New AI Teammate'}</h3>
+          </div>
           <button type="button" className="coop-icon-btn" onClick={onClose} aria-label="Close">
             <X size={15} />
           </button>
         </div>
 
         <form className="coop-modal-form" onSubmit={submit}>
+          <div className="coop-field">
+            <div className="coop-field-head">
+              <span>Provider &amp; Model</span>
+              {!resolvedModel.isInherited ? (
+                <button
+                  type="button"
+                  className="coop-reset-model-btn"
+                  onClick={() => {
+                    const defaultResolved = resolveAgentModelDisplay(
+                      { provider: null, model: null },
+                      settingsConfig,
+                      activeProvider,
+                    )
+                    setProvider('')
+                    setModel('')
+                    setName(defaultResolved.identity.name)
+                    setHandle(defaultResolved.identity.handle)
+                  }}
+                  title="Reset to follow Mint's active chat model"
+                >
+                  <RotateCcw size={11} />
+                  <span>Follow Mint active model</span>
+                </button>
+              ) : (
+                <span className="coop-inherited-hint">Following Mint active model</span>
+              )}
+            </div>
+            <ModelSelectorPopover
+              activeProvider={resolvedModel.provider}
+              activeModel={resolvedModel.model}
+              availableProviders={availableProviders}
+              settingsConfig={settingsConfig}
+              onUpdateSettings={onUpdateSettings}
+              portal
+              syncGlobalThinking={false}
+              triggerVariant="coop-modal"
+              onSelect={(nextProvider, nextModel) => {
+                const nextIdentity = providerIdentity(nextProvider, settingsConfig)
+                const providerChanged =
+                  resolvedModel.provider.toLowerCase() !== nextProvider.toLowerCase()
+                setProvider(nextProvider)
+                setModel(nextModel)
+                if (providerChanged || !name.trim() || name.trim() === resolvedModel.identity.name) {
+                  setName(nextIdentity.name)
+                }
+                if (providerChanged || !handle.trim() || handle.trim() === resolvedModel.identity.handle) {
+                  setHandle(nextIdentity.handle)
+                }
+              }}
+            />
+          </div>
+
           <div className="coop-form-grid">
             <label className="coop-field">
               <span>Name</span>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Atlas" required />
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={resolvedModel.identity.name}
+                required
+              />
             </label>
             <label className="coop-field">
               <span>@handle</span>
-              <input type="text" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="e.g. atlas" />
+              <input
+                type="text"
+                value={handle}
+                onChange={(e) => setHandle(e.target.value)}
+                placeholder={resolvedModel.identity.handle}
+              />
             </label>
           </div>
 
@@ -211,77 +241,6 @@ export function CoopAgentModal({
               />
             </label>
           )}
-
-          <div className="coop-form-grid">
-            <div className="coop-field">
-              <span>Color</span>
-              <div className="coop-swatch-row">
-                {COLOR_SWATCHES.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={`coop-swatch ${color === c ? 'is-selected' : ''}`}
-                    style={{ background: c }}
-                    onClick={() => setColor(c)}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="coop-field">
-              <span>Glyph</span>
-              <div className="coop-swatch-row">
-                {AVATAR_GLYPHS.map((g) => (
-                  <button
-                    key={g}
-                    type="button"
-                    className={`coop-glyph-btn ${avatar === g ? 'is-selected' : ''}`}
-                    onClick={() => setAvatar(g)}
-                  >
-                    {g}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="coop-form-grid">
-            <label className="coop-field">
-              <span>Provider</span>
-              <select
-                value={provider}
-                onChange={(e) => {
-                  setProvider(e.target.value)
-                  setModel('')
-                }}
-              >
-                {providerChoices.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="coop-field">
-              <span>Model</span>
-              {provider ? (
-                <SearchableModelCombobox
-                  value={model}
-                  models={providerModels}
-                  onChange={setModel}
-                  onCustomChange={setModel}
-                  placeholder="Default provider model"
-                />
-              ) : (
-                <input
-                  type="text"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="Follows active Mint model"
-                  disabled
-                />
-              )}
-            </div>
-          </div>
 
           <label className="coop-field">
             <span>System Prompt &amp; Responsibilities</span>
@@ -319,11 +278,15 @@ export function CoopAgentModal({
 
 export function CoopCreateRoomModal({
   agents,
+  settingsConfig,
+  activeProvider,
   defaultWorkspacePath,
   onSave,
   onClose,
 }: {
   agents: CoopAgent[]
+  settingsConfig?: any
+  activeProvider?: string
   defaultWorkspacePath?: string
   onSave: (draft: CoopRoomDraft) => Promise<void>
   onClose: () => void
@@ -405,14 +368,22 @@ export function CoopCreateRoomModal({
           <div className="coop-field">
             <span>Select Teammates</span>
             <div className="coop-checklist">
-              {agents.map((a) => (
-                <label key={a.id} className="coop-check-row">
-                  <input type="checkbox" checked={memberIds.includes(a.id)} onChange={() => toggleMember(a.id)} />
-                  <span className="coop-dot" style={{ background: a.color }} />
-                  <span>{a.name}</span>
-                  <span className="coop-role-pill">{a.role}</span>
-                </label>
-              ))}
+              {agents.map((a) => {
+                const resolved = resolveAgentModelDisplay(a, settingsConfig, activeProvider)
+                return (
+                  <label key={a.id} className="coop-check-row">
+                    <input type="checkbox" checked={memberIds.includes(a.id)} onChange={() => toggleMember(a.id)} />
+                    <ProviderBrandIcon
+                      provider={resolved.provider}
+                      model={resolved.model}
+                      customProviders={settingsConfig?.customProviders}
+                      size={14}
+                    />
+                    <span>{a.name}</span>
+                    <span className="coop-role-pill">{a.role}</span>
+                  </label>
+                )
+              })}
             </div>
           </div>
 

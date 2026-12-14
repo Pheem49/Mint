@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Square, PanelRight, ChevronLeft, Users, Radio, Crown } from 'lucide-react'
+import { ArrowUp, Square, PanelRight, ChevronLeft, Users, Radio, Crown, Pencil, Trash2, AtSign, SlidersHorizontal } from 'lucide-react'
 import type {
   CoopAgent,
   CoopDelegationTask,
@@ -8,11 +8,15 @@ import type {
   CoopRoom,
 } from '../../coop/types'
 import { FormattedMessage } from '../../utils/markdown'
+import { resolveAgentModelDisplay } from '../../utils/providers'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { ApprovalCard } from '../chat/ApprovalCard'
 import SlashSuggestions, { type SlashSuggestionsHandle } from '../chat/SlashSuggestions'
+import ProviderBrandIcon from '../ui/ProviderBrandIcon'
+import GitBranchSelector from '../workspace/GitBranchSelector'
 import WorkspaceSelector from '../workspace/WorkspaceSelector'
-import { CoopRoomAvatar } from './CoopRoomList'
+import CoopActionMenu from './CoopActionMenu'
+import { CoopAgentAvatar, CoopRoomAvatar } from './CoopRoomList'
 
 interface CoopTimelineProps {
   room: CoopRoom | null
@@ -24,6 +28,8 @@ interface CoopTimelineProps {
   pendingApprovals: CoopPendingApproval[]
   recentWorkspacePaths: string[]
   fallbackWorkspacePath?: string
+  settingsConfig: any
+  activeProvider?: string
   inspectorOpen: boolean
   error: string | null
   onToggleInspector: () => void
@@ -33,6 +39,11 @@ interface CoopTimelineProps {
   onCancelRun: () => void
   onApproval: (roomId: string, token: string, approved: boolean, autoApprove?: boolean, answer?: string) => void
   onOpenDm: (agentId: string) => void
+  onEditAgent?: (agent: CoopAgent) => void
+  onDeleteAgent?: (agentId: string) => void
+  onOpenRoomSettings?: (roomId: string) => void
+  onDeleteRoom?: (roomId: string) => void
+  onToggleRoutingMode?: () => void
   draftInsert?: { text: string; seq: number } | null
 }
 
@@ -56,6 +67,8 @@ export default function CoopTimeline({
   pendingApprovals,
   recentWorkspacePaths,
   fallbackWorkspacePath,
+  settingsConfig,
+  activeProvider,
   inspectorOpen,
   error,
   onToggleInspector,
@@ -65,6 +78,11 @@ export default function CoopTimeline({
   onCancelRun,
   onApproval,
   onOpenDm,
+  onEditAgent,
+  onDeleteAgent,
+  onOpenRoomSettings,
+  onDeleteRoom,
+  onToggleRoutingMode,
   draftInsert,
 }: CoopTimelineProps) {
   const [draft, setDraft] = useState('')
@@ -154,6 +172,7 @@ export default function CoopTimeline({
 
   const effectiveWorkspace = room.workspacePath || fallbackWorkspacePath || ''
   const roomApprovals = pendingApprovals.filter((a) => a.roomId === room.id)
+  const dmTargetAgent = room.kind === 'dm' ? roomMembers[0] ?? null : null
 
   return (
     <section className="coop-timeline-pane" aria-label={`Co-op room ${room.name}`}>
@@ -169,7 +188,12 @@ export default function CoopTimeline({
               <ChevronLeft size={16} />
             </button>
           )}
-          <CoopRoomAvatar room={room} agents={agents} />
+          <CoopRoomAvatar
+            room={room}
+            agents={agents}
+            settingsConfig={settingsConfig}
+            activeProvider={activeProvider}
+          />
           <div className="coop-header-titles">
             <div className="coop-header-name-row">
               <span className="coop-header-name">
@@ -187,14 +211,52 @@ export default function CoopTimeline({
         </div>
 
         <div className="coop-header-actions">
-          <div className="coop-workspace-wrap">
-            <WorkspaceSelector
-              currentPath={effectiveWorkspace}
-              recentPaths={recentWorkspacePaths}
-              onSelectWorkspace={onSelectWorkspace}
-              placement="below"
+          {room.kind === 'channel' && onOpenRoomSettings && onDeleteRoom && (
+            <CoopActionMenu
+              ariaLabel={`Actions for #${room.name}`}
+              alwaysVisible
+              className="coop-header-dots"
+              items={[
+                {
+                  id: 'settings',
+                  label: 'Room Settings',
+                  icon: <SlidersHorizontal size={13} />,
+                  onSelect: () => onOpenRoomSettings(room.id),
+                },
+                {
+                  id: 'delete',
+                  label: 'Delete Channel',
+                  confirmLabel: `Confirm delete #${room.name}`,
+                  icon: <Trash2 size={13} />,
+                  danger: true,
+                  onSelect: () => onDeleteRoom(room.id),
+                },
+              ]}
             />
-          </div>
+          )}
+          {dmTargetAgent && onEditAgent && onDeleteAgent && (
+            <CoopActionMenu
+              ariaLabel={`Actions for ${dmTargetAgent.name}`}
+              alwaysVisible
+              className="coop-header-dots"
+              items={[
+                {
+                  id: 'edit',
+                  label: 'Edit Agent',
+                  icon: <Pencil size={13} />,
+                  onSelect: () => onEditAgent(dmTargetAgent),
+                },
+                {
+                  id: 'delete',
+                  label: 'Delete Agent',
+                  confirmLabel: `Confirm delete @${dmTargetAgent.handle}`,
+                  icon: <Trash2 size={13} />,
+                  danger: true,
+                  onSelect: () => onDeleteAgent(dmTargetAgent.id),
+                },
+              ]}
+            />
+          )}
           <button
             type="button"
             className={`coop-icon-btn ${inspectorOpen ? 'is-active' : ''}`}
@@ -222,7 +284,12 @@ export default function CoopTimeline({
       <div className="coop-messages-scroll" ref={scrollContainerRef}>
         {messages.length === 0 ? (
           <div className="coop-welcome-card">
-            <CoopRoomAvatar room={room} agents={agents} />
+            <CoopRoomAvatar
+            room={room}
+            agents={agents}
+            settingsConfig={settingsConfig}
+            activeProvider={activeProvider}
+          />
             <h3>
               {room.kind === 'channel'
                 ? `Welcome to #${room.name}`
@@ -237,18 +304,28 @@ export default function CoopTimeline({
             </p>
             {room.kind === 'channel' && roomMembers.length > 0 && (
               <div className="coop-welcome-roster">
-                {roomMembers.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    className="coop-welcome-member"
-                    onClick={() => setDraft((prev) => `${prev ? `${prev.trimEnd()} ` : ''}@${a.handle} `)}
-                  >
-                    <span className="coop-dot" style={{ background: a.color }} />
-                    <span>@{a.handle}</span>
-                    <span className="coop-role-pill">{a.role}</span>
-                  </button>
-                ))}
+                {roomMembers.map((a) => {
+                  const resolved = resolveAgentModelDisplay(a, settingsConfig, activeProvider)
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className="coop-welcome-member"
+                      title={`${a.name} · ${resolved.providerWithAuth} · ${resolved.displayModel}${resolved.thinkingEnabled ? ` · ${resolved.effortLabel}` : ''}`}
+                      onClick={() => setDraft((prev) => `${prev ? `${prev.trimEnd()} ` : ''}@${a.handle} `)}
+                    >
+                      <ProviderBrandIcon
+                        provider={resolved.provider}
+                        model={resolved.model}
+                        customProviders={settingsConfig?.customProviders}
+                        size={13}
+                      />
+                      <span>@{a.handle}</span>
+                      <span className="coop-role-pill">{a.role}</span>
+                      <span className="coop-welcome-model">{resolved.displayModel}</span>
+                    </button>
+                  )
+                })}
               </div>
             )}
           </div>
@@ -269,28 +346,59 @@ export default function CoopTimeline({
               liveProgress && liveProgress.length > 0
                 ? liveProgress
                 : parseSavedActivity(msg.agentActivityJson)
+            const msgAgent = msg.agentId ? agents.find((a) => a.id === msg.agentId) : undefined
+            const msgResolved = resolveAgentModelDisplay(
+              {
+                provider: msg.provider || msgAgent?.provider,
+                model: msg.model || msgAgent?.model,
+              },
+              settingsConfig,
+              activeProvider,
+            )
 
             return (
               <div key={msg.id} className="coop-msg-row is-agent">
                 <button
                   type="button"
-                  className="coop-avatar coop-avatar-single coop-msg-avatar"
-                  style={{ background: msg.agentColor || '#10b981' }}
+                  className="coop-msg-avatar-btn"
                   onClick={() => msg.agentId && onOpenDm(msg.agentId)}
                   title={msg.agentName ? `DM ${msg.agentName}` : undefined}
                 >
-                  {msg.agentAvatar || msg.agentName?.slice(0, 1) || '✦'}
+                  <CoopAgentAvatar
+                    provider={msgResolved.provider}
+                    model={msgResolved.model}
+                    settingsConfig={settingsConfig}
+                    activeProvider={activeProvider}
+                    size="md"
+                  />
                 </button>
                 <div className="coop-agent-col">
                   <div className="coop-agent-meta">
                     <span
                       className="coop-agent-name"
-                      style={{ color: msg.agentColor || 'var(--text-primary)' }}
+                      style={{ color: msgResolved.identity.color || msg.agentColor || 'var(--text-primary)' }}
                     >
-                      {msg.agentName || 'Agent'}
+                      {msg.agentName || msgResolved.identity.name}
                     </span>
                     {msg.agentRole && <span className="coop-role-pill">{msg.agentRole}</span>}
-                    {msg.model && <span className="coop-model-meta">{msg.model}</span>}
+                    {(msgResolved.model || msgResolved.provider) && (
+                      <span
+                        className="coop-model-meta"
+                        title={`${msgResolved.providerWithAuth} · ${msgResolved.model || msgResolved.displayModel}${msgResolved.thinkingEnabled ? ` · ${msgResolved.effortLabel}` : ''}`}
+                      >
+                        <ProviderBrandIcon
+                          provider={msgResolved.provider}
+                          model={msgResolved.model}
+                          customProviders={settingsConfig?.customProviders}
+                          size={12}
+                          className="coop-inline-brand-icon"
+                        />
+                        <span>{msgResolved.displayModel}</span>
+                        {msgResolved.thinkingEnabled && (
+                          <span className="coop-effort-chip">{msgResolved.effortLabel}</span>
+                        )}
+                      </span>
+                    )}
                     {msg.status === 'streaming' && (
                       <span className="coop-status-live">Working…</span>
                     )}
@@ -343,48 +451,126 @@ export default function CoopTimeline({
 
       <form className="coop-composer-wrap" onSubmit={handleSubmit}>
         <div className="coop-composer-box">
-          <SlashSuggestions
-            ref={suggestionsRef}
-            message={draft}
-            onComplete={setDraft}
-            extraMentions={extraMentions}
-            modes={['at']}
-            anchorRef={textareaRef}
-          />
-          <textarea
-            ref={textareaRef}
-            className="coop-composer-input"
-            rows={1}
-            placeholder={
-              room.kind === 'channel'
-                ? `Message #${room.name}… (use @handle or @all)`
-                : `Message ${room.name}…`
-            }
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          {isRunning ? (
-            <button
-              type="button"
-              className="coop-send-btn is-stop"
-              onClick={onCancelRun}
-              title="Stop all running agents"
-              aria-label="Stop running agents"
-            >
-              <Square size={13} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="coop-send-btn"
-              disabled={!draft.trim()}
-              title="Send to Co-op room"
-              aria-label="Send message"
-            >
-              <ArrowUp size={15} />
-            </button>
-          )}
+          <div className="coop-composer-context">
+            <WorkspaceSelector
+              currentPath={effectiveWorkspace}
+              recentPaths={recentWorkspacePaths}
+              onSelectWorkspace={onSelectWorkspace}
+              placement="above"
+            />
+            {effectiveWorkspace && (
+              <GitBranchSelector
+                workspacePath={effectiveWorkspace}
+                disabled={isRunning}
+              />
+            )}
+          </div>
+
+          <div className="coop-composer-body">
+            <SlashSuggestions
+              ref={suggestionsRef}
+              message={draft}
+              onComplete={setDraft}
+              extraMentions={extraMentions}
+              modes={['at']}
+              anchorRef={textareaRef}
+            />
+            <textarea
+              ref={textareaRef}
+              className="coop-composer-input"
+              rows={1}
+              placeholder={
+                room.kind === 'channel'
+                  ? `Message #${room.name}… (use @handle or @all)`
+                  : `Message ${room.name}…`
+              }
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={handleKeyDown}
+            />
+          </div>
+
+          <div className="coop-composer-footer">
+            <div className="coop-composer-tools">
+              {room.kind === 'channel' ? (
+                <>
+                  <button
+                    type="button"
+                    className="coop-composer-pill"
+                    onClick={onToggleRoutingMode}
+                    disabled={isRunning || !onToggleRoutingMode}
+                    title={
+                      room.routingMode === 'lead'
+                        ? 'Lead-led mode — click to switch to Broadcast'
+                        : 'Broadcast mode — click to switch to Lead-led'
+                    }
+                  >
+                    {room.routingMode === 'lead' ? <Crown size={12} /> : <Radio size={12} />}
+                    <span>{room.routingMode === 'lead' ? 'Lead-led' : 'Broadcast'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="coop-composer-pill"
+                    onClick={() => {
+                      setDraft((prev) => `${prev ? `${prev.trimEnd()} ` : ''}@`)
+                      textareaRef.current?.focus()
+                    }}
+                    title="Mention a teammate (@handle or @all)"
+                  >
+                    <AtSign size={12} />
+                    <span>Mention</span>
+                  </button>
+                </>
+              ) : dmTargetAgent ? (
+                (() => {
+                  const dmResolved = resolveAgentModelDisplay(
+                    dmTargetAgent,
+                    settingsConfig,
+                    activeProvider,
+                  )
+                  return (
+                    <span
+                      className="coop-composer-dm-model"
+                      title={`${dmResolved.providerWithAuth} · ${dmResolved.model || dmResolved.displayModel}`}
+                    >
+                      <ProviderBrandIcon
+                        provider={dmResolved.provider}
+                        model={dmResolved.model}
+                        customProviders={settingsConfig?.customProviders}
+                        size={13}
+                      />
+                      <span>{dmResolved.displayModel}</span>
+                      {dmResolved.thinkingEnabled && (
+                        <span className="coop-effort-chip">{dmResolved.effortLabel}</span>
+                      )}
+                    </span>
+                  )
+                })()
+              ) : null}
+            </div>
+
+            {isRunning ? (
+              <button
+                type="button"
+                className="coop-send-btn is-stop"
+                onClick={onCancelRun}
+                title="Stop all running agents"
+                aria-label="Stop running agents"
+              >
+                <Square size={13} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="coop-send-btn"
+                disabled={!draft.trim()}
+                title="Send to Co-op room"
+                aria-label="Send message"
+              >
+                <ArrowUp size={15} />
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </section>

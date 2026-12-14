@@ -3,6 +3,58 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 const SEED_PROFILE_KEY: &str = "coop_default_roster_seeded";
+const PROVIDER_IDENTITY_MIGRATION_KEY: &str = "coop_provider_identity_migrated_v1";
+
+/// Canonical Co-op display identity `(name, handle, brand_color)` for a provider ID.
+pub fn provider_identity(provider: &str) -> (String, String, &'static str) {
+    let trimmed = provider.trim();
+    if let Some(custom_id) = trimmed.strip_prefix("custom:") {
+        let clean = custom_id.trim();
+        let display = if clean.is_empty() {
+            "Custom".to_string()
+        } else {
+            clean.to_string()
+        };
+        let handle: String = display
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let handle = handle.trim_matches('-').to_string();
+        return (
+            display,
+            if handle.is_empty() { "custom".into() } else { handle },
+            "#10b981",
+        );
+    }
+
+    match trimmed.to_ascii_lowercase().as_str() {
+        "gemini" => ("Gemini".into(), "gemini".into(), "#4285f4"),
+        "anthropic" | "claude" => ("Claude".into(), "claude".into(), "#d97757"),
+        "openai" => ("OpenAI".into(), "openai".into(), "#10a37f"),
+        "opencode" => ("OpenCode".into(), "opencode".into(), "#38bdf8"),
+        "deepseek" => ("DeepSeek".into(), "deepseek".into(), "#4d6bfe"),
+        "openrouter" => ("OpenRouter".into(), "openrouter".into(), "#6366f1"),
+        "huggingface" | "hf" => ("Hugging Face".into(), "huggingface".into(), "#f59e0b"),
+        "ollama" => ("Ollama".into(), "ollama".into(), "#94a3b8"),
+        "local_openai" | "lmstudio" => ("LM Studio".into(), "lmstudio".into(), "#8b5cf6"),
+        "groq" => ("Groq".into(), "groq".into(), "#f97316"),
+        other if !other.is_empty() => {
+            let mut chars = other.chars();
+            let display = match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => "Agent".into(),
+            };
+            (display, other.to_string(), "#10b981")
+        }
+        _ => ("Agent".into(), "agent".into(), "#10b981"),
+    }
+}
 
 pub(crate) fn initialize(connection: &Connection) -> Result<(), rusqlite::Error> {
     connection.execute_batch(
@@ -96,6 +148,7 @@ pub(crate) fn initialize(connection: &Connection) -> Result<(), rusqlite::Error>
     )?;
 
     seed_default_roster_if_needed(connection)?;
+    migrate_legacy_starter_agents_to_providers(connection)?;
     sanitize_legacy_read_only_tools(connection)?;
     Ok(())
 }
@@ -153,62 +206,66 @@ fn seed_default_roster_if_needed(connection: &Connection) -> Result<(), rusqlite
 
     let read_only_tools_json = serde_json::to_string(&default_read_only_tools()).unwrap_or_default();
 
-    let starter_agents: &[(&str, &str, &str, &str, &str, &str, &str, Option<&str>)] = &[
+    let starter_agents: &[(&str, &str, &str, &str, &str, &str, &str, &str, Option<&str>)] = &[
         (
-            "agent-atlas",
-            "atlas",
-            "Atlas",
+            "agent-gemini",
+            "gemini",
+            "Gemini",
             "Team lead",
-            "#f59e0b",
-            "◆",
-            "You are Atlas, the Team Lead in this Co-op workspace. Break complex goals into crisp, parallelizable assignments for your teammates, synthesize progress, resolve blockers, and keep updates concise and actionable.",
+            "#4285f4",
+            "gemini",
+            "gemini",
+            "You are Gemini, the Team Lead in this Co-op workspace. Break complex goals into crisp, parallelizable assignments for your teammates, synthesize progress, resolve blockers, and keep updates concise and actionable.",
             None,
         ),
         (
-            "agent-forge",
-            "forge",
-            "Forge",
+            "agent-claude",
+            "claude",
+            "Claude",
             "Builder",
-            "#10b981",
-            "■",
-            "You are Forge, the Builder in this Co-op workspace. Inspect the codebase, implement clean minimal changes, run builds/tests to verify your work, and report exact file paths and verification results.",
+            "#d97757",
+            "anthropic",
+            "anthropic",
+            "You are Claude, the Builder in this Co-op workspace. Inspect the codebase, implement clean minimal changes, run builds/tests to verify your work, and report exact file paths and verification results.",
             None,
         ),
         (
-            "agent-scout",
-            "scout",
-            "Scout",
+            "agent-openai",
+            "openai",
+            "OpenAI",
             "Research",
-            "#38bdf8",
-            "●",
-            "You are Scout, the Researcher in this Co-op workspace. Investigate repositories, documentation, logs, and web sources thoroughly without mutating files, and report verified facts with citations.",
+            "#10a37f",
+            "openai",
+            "openai",
+            "You are OpenAI, the Researcher in this Co-op workspace. Investigate repositories, documentation, logs, and web sources thoroughly without mutating files, and report verified facts with citations.",
             Some(read_only_tools_json.as_str()),
         ),
         (
-            "agent-pulse",
-            "pulse",
-            "Pulse",
+            "agent-opencode",
+            "opencode",
+            "OpenCode",
             "Signals & QA",
-            "#a855f7",
-            "▲",
-            "You are Pulse, the Signals & QA Reviewer in this Co-op workspace. Watch for edge cases, regressions, user-impact risks, and missing verification; produce crisp summaries and checklists.",
+            "#38bdf8",
+            "opencode",
+            "opencode",
+            "You are OpenCode, the Signals & QA Reviewer in this Co-op workspace. Watch for edge cases, regressions, user-impact risks, and missing verification; produce crisp summaries and checklists.",
             Some(read_only_tools_json.as_str()),
         ),
     ];
 
-    for (id, handle, name, role, color, avatar, prompt, tools_json) in starter_agents {
+    for (id, handle, name, role, color, avatar, provider, prompt, tools_json) in starter_agents {
         connection.execute(
             "INSERT OR IGNORE INTO coop_agents
-                (id, handle, name, role, color, avatar, system_prompt, tools_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![id, handle, name, role, color, avatar, prompt, tools_json],
+                (id, handle, name, role, color, avatar, provider, system_prompt, tools_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![id, handle, name, role, color, avatar, provider, prompt, tools_json],
         )?;
     }
 
     connection.execute(
         "INSERT OR IGNORE INTO coop_rooms
             (id, kind, name, topic, routing_mode, lead_agent_id, folder_name)
-         VALUES ('room-general', 'channel', 'general', 'Multi-agent team room — send one goal and let the team split the work', 'lead', 'agent-atlas', 'Workspace')",
+         VALUES ('room-general', 'channel', 'general', 'Multi-agent team room — send one goal and let the team split the work', 'lead', 'agent-gemini', 'Workspace')",
         [],
     )?;
 
@@ -223,6 +280,168 @@ fn seed_default_roster_if_needed(connection: &Connection) -> Result<(), rusqlite
         "INSERT OR REPLACE INTO user_profile (key, value, updated_at)
          VALUES (?1, '1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
         params![SEED_PROFILE_KEY],
+    )?;
+
+    Ok(())
+}
+
+/// One-time migration that upgrades unmodified legacy starter teammates
+/// (`Atlas`, `Forge`, `Scout`, `Pulse`) to provider-based identities
+/// (`Gemini`, `Claude`, `OpenAI`, `OpenCode`) while preserving room memberships and history.
+fn migrate_legacy_starter_agents_to_providers(
+    connection: &Connection,
+) -> Result<(), rusqlite::Error> {
+    let migrated: Option<String> = connection
+        .query_row(
+            "SELECT value FROM user_profile WHERE key = ?1",
+            params![PROVIDER_IDENTITY_MIGRATION_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if migrated.is_some() {
+        return Ok(());
+    }
+
+    let legacy_map: &[(&str, &str, &str, &str, &str, &str, &str, &str, &str)] = &[
+        (
+            "agent-atlas",
+            "atlas",
+            "Atlas",
+            "gemini",
+            "Gemini",
+            "#4285f4",
+            "gemini",
+            "gemini",
+            "You are Gemini, the Team Lead in this Co-op workspace. Break complex goals into crisp, parallelizable assignments for your teammates, synthesize progress, resolve blockers, and keep updates concise and actionable.",
+        ),
+        (
+            "agent-forge",
+            "forge",
+            "Forge",
+            "claude",
+            "Claude",
+            "#d97757",
+            "anthropic",
+            "anthropic",
+            "You are Claude, the Builder in this Co-op workspace. Inspect the codebase, implement clean minimal changes, run builds/tests to verify your work, and report exact file paths and verification results.",
+        ),
+        (
+            "agent-scout",
+            "scout",
+            "Scout",
+            "openai",
+            "OpenAI",
+            "#10a37f",
+            "openai",
+            "openai",
+            "You are OpenAI, the Researcher in this Co-op workspace. Investigate repositories, documentation, logs, and web sources thoroughly without mutating files, and report verified facts with citations.",
+        ),
+        (
+            "agent-pulse",
+            "pulse",
+            "Pulse",
+            "opencode",
+            "OpenCode",
+            "#38bdf8",
+            "opencode",
+            "opencode",
+            "You are OpenCode, the Signals & QA Reviewer in this Co-op workspace. Watch for edge cases, regressions, user-impact risks, and missing verification; produce crisp summaries and checklists.",
+        ),
+    ];
+
+    for (id, old_handle, old_name, new_handle, new_name, color, avatar, provider, new_prompt) in
+        legacy_map
+    {
+        let existing: Option<(String, Option<String>, String)> = connection
+            .query_row(
+                "SELECT name, provider, system_prompt FROM coop_agents WHERE id = ?1 AND handle = ?2",
+                params![id, old_handle],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((current_name, current_provider, current_prompt)) = existing else {
+            continue;
+        };
+        let target_provider = current_provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(provider);
+        let (resolved_name, base_handle, resolved_color) =
+            if target_provider != *provider {
+                provider_identity(target_provider)
+            } else {
+                ((*new_name).to_string(), (*new_handle).to_string(), *color)
+            };
+        // Disambiguate with `-2`, `-3`, ... if the target handle is already in use so
+        // no legacy row gets permanently skipped by a collision.
+        let mut resolved_handle = base_handle.clone();
+        let mut suffix = 2u32;
+        while connection
+            .query_row(
+                "SELECT id FROM coop_agents WHERE handle = ?1 AND id != ?2",
+                params![resolved_handle, id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .is_some()
+        {
+            resolved_handle = format!("{base_handle}-{suffix}");
+            suffix += 1;
+        }
+        let next_prompt = if current_prompt.starts_with(&format!("You are {old_name},")) {
+            if target_provider != *provider {
+                current_prompt.replacen(
+                    &format!("You are {old_name},"),
+                    &format!("You are {resolved_name},"),
+                    1,
+                )
+            } else {
+                (*new_prompt).to_string()
+            }
+        } else {
+            current_prompt
+        };
+        let next_name = if current_name.eq_ignore_ascii_case(old_name) {
+            resolved_name
+        } else {
+            current_name
+        };
+        let next_avatar = if target_provider != *provider {
+            target_provider
+        } else {
+            *avatar
+        };
+
+        connection.execute(
+            "UPDATE coop_agents
+                SET handle = ?2, name = ?3, color = ?4, avatar = ?5, provider = ?6, system_prompt = ?7,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              WHERE id = ?1",
+            params![
+                id,
+                resolved_handle,
+                next_name,
+                resolved_color,
+                next_avatar,
+                target_provider,
+                next_prompt
+            ],
+        )?;
+
+        let dm_id = format!("dm-{id}");
+        connection.execute(
+            "UPDATE coop_rooms
+                SET name = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              WHERE id = ?1 AND kind = 'dm'",
+            params![dm_id, next_name],
+        )?;
+    }
+
+    connection.execute(
+        "INSERT OR REPLACE INTO user_profile (key, value, updated_at)
+         VALUES (?1, '1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        params![PROVIDER_IDENTITY_MIGRATION_KEY],
     )?;
 
     Ok(())
