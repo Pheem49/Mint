@@ -78,7 +78,13 @@ export default function CoopPage({
     [state.rooms, state.activeRoomId],
   )
 
-  const messages = activeRoom ? state.messagesByRoom[activeRoom.id] ?? [] : []
+  const sessions = activeRoom ? state.sessionsByRoom[activeRoom.id] ?? [] : []
+  const activeSessionId = activeRoom ? state.activeSessionIdByRoom[activeRoom.id] ?? null : null
+  const messages = activeRoom
+    ? activeSessionId
+      ? state.messagesBySession[activeSessionId] ?? state.messagesByRoom[activeRoom.id] ?? []
+      : state.messagesByRoom[activeRoom.id] ?? []
+    : []
   const delegations = activeRoom ? state.delegationsByRoom[activeRoom.id] ?? [] : []
   const isRunning = activeRoom ? Boolean(state.runningByRoom[activeRoom.id]) : false
 
@@ -162,6 +168,8 @@ export default function CoopPage({
 
       <CoopTimeline
         room={activeRoom}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
         agents={state.agents}
         messages={messages}
         progressByMessage={state.progressByMessage}
@@ -177,6 +185,18 @@ export default function CoopPage({
         onToggleInspector={() => setInspectorOpen((v) => !v)}
         onBackToList={() => setMobilePane('list')}
         onSelectWorkspace={(p) => void handleSelectWorkspace(p)}
+        onSelectSession={(sessionId) => {
+          if (activeRoom) void controller.selectSession(activeRoom.id, sessionId)
+        }}
+        onCreateSession={() => {
+          if (activeRoom) void controller.createSession(activeRoom.id)
+        }}
+        onRenameSession={(sessionId, title) => {
+          if (activeRoom) void controller.renameSession(activeRoom.id, sessionId, title)
+        }}
+        onDeleteSession={(sessionId) => {
+          if (activeRoom) void controller.deleteSession(activeRoom.id, sessionId)
+        }}
         onSendMessage={(prompt) =>
           void controller.sendMessage(prompt, {
             workspacePath: activeRoom?.workspacePath || workspacePath || null,

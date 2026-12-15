@@ -196,11 +196,25 @@ pub struct CoopDelegationTask {
     pub elapsed_ms: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CoopSession {
+    pub id: String,
+    pub room_id: String,
+    pub title: String,
+    pub message_count: usize,
+    pub last_message_preview: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CoopMessage {
     pub id: i64,
     pub room_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub run_id: Option<String>,
     pub sender_kind: CoopSenderKind,
     pub agent_id: Option<String>,
@@ -224,6 +238,8 @@ pub struct CoopMessage {
 #[serde(rename_all = "camelCase")]
 pub struct CoopTurnRequest {
     pub room_id: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub prompt: String,
     pub workspace_path: Option<String>,
     pub user_name: Option<String>,
@@ -239,6 +255,10 @@ pub enum CoopEvent {
         run_id: String,
         #[serde(rename = "roomId")]
         room_id: String,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(rename = "sessionTitle")]
+        session_title: String,
         mode: String,
         #[serde(rename = "userMessage")]
         user_message: CoopMessage,

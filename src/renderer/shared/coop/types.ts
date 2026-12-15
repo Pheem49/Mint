@@ -75,9 +75,20 @@ export interface CoopDelegationTask {
   elapsedMs?: number | null
 }
 
+export interface CoopSession {
+  id: string
+  roomId: string
+  title: string
+  messageCount: number
+  lastMessagePreview?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export interface CoopMessage {
   id: number
   roomId: string
+  sessionId?: string | null
   runId?: string | null
   senderKind: CoopSenderKind
   agentId?: string | null
@@ -99,6 +110,7 @@ export interface CoopMessage {
 
 export interface CoopTurnRequest {
   roomId: string
+  sessionId?: string | null
   prompt: string
   workspacePath?: string | null
   userName?: string | null
@@ -115,7 +127,15 @@ export interface CoopPendingApproval {
 }
 
 export type CoopStreamEvent =
-  | { type: 'runStarted'; runId: string; roomId: string; mode: string; userMessage: CoopMessage }
+  | {
+      type: 'runStarted'
+      runId: string
+      roomId: string
+      sessionId: string
+      sessionTitle: string
+      mode: string
+      userMessage: CoopMessage
+    }
   | { type: 'delegationPlanned'; runId: string; roomId: string; leadAgentId?: string | null; tasks: CoopDelegationTask[] }
   | { type: 'delegationUpdated'; runId: string; roomId: string; task: CoopDelegationTask }
   | { type: 'agentStarted'; runId: string; roomId: string; message: CoopMessage; taskId?: string | null }

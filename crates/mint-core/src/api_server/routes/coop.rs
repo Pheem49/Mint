@@ -33,10 +33,19 @@ struct OpenDmBody {
 #[serde(rename_all = "camelCase")]
 struct StreamMessageBody {
     prompt: String,
+    #[serde(default)]
+    session_id: Option<String>,
     workspace_path: Option<String>,
     user_name: Option<String>,
     #[serde(default)]
     fast_mode: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SessionTitleBody {
+    #[serde(default)]
+    title: Option<String>,
 }
 
 pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStream) {
@@ -190,7 +199,98 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
         return;
     }
 
+    // ── Room Sessions (rename / delete by session id) ──
+    if let Some(raw_id) = route.strip_prefix("/api/coop/sessions/")
+        && !raw_id.contains('/')
+    {
+        let session_id = percent_decode(raw_id);
+        match method {
+            "PATCH" | "PUT" => match serde_json::from_str::<SessionTitleBody>(body) {
+                Ok(req) => {
+                    let title = req.title.unwrap_or_default();
+                    match store.rename_session(&session_id, &title) {
+                        Ok(session) => {
+                            send_json_response(
+                                socket,
+                                "200 OK",
+                                &serde_json::json!({ "session": session }).to_string(),
+                            )
+                            .await;
+                        }
+                        Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
+                    }
+                }
+                Err(e) => {
+                    send_error(socket, "400 Bad Request", &format!("Invalid session payload: {e}"))
+                        .await
+                }
+            },
+            "DELETE" => match store.delete_session(&session_id) {
+                Ok(deleted) => {
+                    send_json_response(
+                        socket,
+                        "200 OK",
+                        &serde_json::json!({ "deleted": deleted }).to_string(),
+                    )
+                    .await;
+                }
+                Err(e) => send_error(socket, "500 Internal Server Error", &e.to_string()).await,
+            },
+            _ => send_error(socket, "405 Method Not Allowed", "Method not allowed").await,
+        }
+        return;
+    }
+
     if let Some(rest) = route.strip_prefix("/api/coop/rooms/") {
+        if let Some(raw_id) = rest.strip_suffix("/sessions")
+            && !raw_id.contains('/')
+        {
+            let room_id = percent_decode(raw_id);
+            match method {
+                "GET" => match store.ensure_default_session(&room_id) {
+                    Ok(_) => match store.list_sessions(&room_id) {
+                        Ok(sessions) => {
+                            send_json_response(
+                                socket,
+                                "200 OK",
+                                &serde_json::json!({ "sessions": sessions }).to_string(),
+                            )
+                            .await;
+                        }
+                        Err(e) => {
+                            send_error(socket, "500 Internal Server Error", &e.to_string()).await
+                        }
+                    },
+                    Err(e) => {
+                        let status = if e.to_string().contains("not found") {
+                            "404 Not Found"
+                        } else {
+                            "500 Internal Server Error"
+                        };
+                        send_error(socket, status, &e.to_string()).await;
+                    }
+                },
+                "POST" => {
+                    let title = serde_json::from_str::<SessionTitleBody>(body)
+                        .ok()
+                        .and_then(|b| b.title);
+                    match store.create_session(&room_id, title.as_deref()) {
+                        Ok(session) => {
+                            send_json_response(
+                                socket,
+                                "200 OK",
+                                &serde_json::json!({ "session": session }).to_string(),
+                            )
+                            .await;
+                        }
+                        Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
+                    }
+                }
+                _ => send_error(socket, "405 Method Not Allowed", "Method not allowed").await,
+            }
+            return;
+        }
+
         if let Some(raw_id) = rest.strip_suffix("/messages")
             && !raw_id.contains('/')
             && method == "GET"
@@ -199,7 +299,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             let limit = query_param(query, "limit")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(100);
-            match store.list_messages(&room_id, limit) {
+            let session_id = query_param(query, "sessionId").map(|v| percent_decode(&v));
+            match store.list_messages_for_session(&room_id, session_id.as_deref(), limit) {
                 Ok(messages) => {
                     send_json_response(
                         socket,
@@ -328,6 +429,7 @@ async fn handle_stream_turn(
 
     let turn_req = CoopTurnRequest {
         room_id: room_id.clone(),
+        session_id: body.session_id,
         prompt: body.prompt,
         workspace_path: body.workspace_path,
         user_name: body.user_name,

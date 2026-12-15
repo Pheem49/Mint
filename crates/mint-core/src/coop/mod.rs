@@ -15,7 +15,8 @@ pub use schema::{default_read_only_tools, provider_identity};
 pub use store::{CoopStore, dm_room_id_for_agent};
 pub use types::{
     CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopEvent, CoopMessage, CoopRoom,
-    CoopRoomDraft, CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind, CoopTurnRequest,
+    CoopRoomDraft, CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind, CoopSession,
+    CoopTurnRequest,
 };
 
 #[cfg(test)]
@@ -300,5 +301,67 @@ mod tests {
             .expect("import builtin explorer");
         assert_eq!(imported.source_subagent.as_deref(), Some("explorer"));
         assert!(imported.tools.is_some());
+    }
+
+    #[test]
+    fn isolates_room_sessions_auto_titles_and_supports_crud() {
+        let store = temp_store("sessions");
+        let rooms = store.list_rooms().expect("rooms");
+        let room_id = &rooms[0].id;
+
+        // First session starts as "New session" and auto-titles on first user message (stripping leading @handle).
+        let s1 = store.ensure_default_session(room_id).expect("default session");
+        assert_eq!(s1.title, "New session");
+        store
+            .insert_user_message_in_session(room_id, &s1.id, "run-1", "@claude Fix OAuth token refresh")
+            .expect("insert msg in s1");
+        let s1_after = store.get_session(&s1.id).expect("get s1").unwrap();
+        assert_eq!(s1_after.title, "Fix OAuth token refresh");
+        assert_eq!(s1_after.message_count, 1);
+
+        // Creating a second session gives a completely clean slate with zero bleed from s1.
+        let s2 = store.create_session(room_id, None).expect("create s2");
+        assert_eq!(s2.title, "New session");
+        let s2_msgs = store
+            .list_messages_for_session(room_id, Some(&s2.id), 50)
+            .expect("s2 msgs");
+        assert!(s2_msgs.is_empty());
+
+        store
+            .insert_user_message_in_session(room_id, &s2.id, "run-2", "Design settings panel")
+            .expect("insert msg in s2");
+        let s1_msgs = store
+            .list_messages_for_session(room_id, Some(&s1.id), 50)
+            .expect("s1 msgs");
+        let s2_msgs = store
+            .list_messages_for_session(room_id, Some(&s2.id), 50)
+            .expect("s2 msgs");
+        assert_eq!(s1_msgs.len(), 1);
+        assert_eq!(s1_msgs[0].content, "@claude Fix OAuth token refresh");
+        assert_eq!(s2_msgs.len(), 1);
+        assert_eq!(s2_msgs[0].content, "Design settings panel");
+
+        // Rename & delete work cleanly.
+        let renamed = store.rename_session(&s2.id, "Settings UX").expect("rename");
+        assert_eq!(renamed.title, "Settings UX");
+        assert!(store.delete_session(&s2.id).expect("delete s2"));
+        let remaining = store.list_sessions(room_id).expect("list sessions");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, s1.id);
+
+        // Creating or ensuring a session for a nonexistent room must fail instead of inserting orphans.
+        assert!(store.create_session("room-does-not-exist", None).is_err());
+        assert!(store.ensure_default_session("room-does-not-exist").is_err());
+
+        // Deleting an agent also removes its DM room's sessions.
+        let agents = store.list_agents().expect("agents");
+        let agent_id = agents[0].id.clone();
+        let dm = store
+            .get_or_create_dm_room(&agent_id, None)
+            .expect("dm room");
+        let dm_sess = store.ensure_default_session(&dm.id).expect("dm session");
+        assert!(store.delete_agent(&agent_id).expect("delete agent"));
+        assert!(store.get_session(&dm_sess.id).expect("check dm session").is_none());
+        assert!(store.list_sessions(&dm.id).expect("dm sessions").is_empty());
     }
 }

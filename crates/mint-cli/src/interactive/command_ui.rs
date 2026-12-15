@@ -121,6 +121,16 @@ pub trait CommandUi {
         // None = unsupported (fall back to legacy / core slash handler)
         Ok(None)
     }
+    fn pick_model_popup(
+        &mut self,
+        _config: &mut mint_core::MintConfig,
+        _title: &str,
+        _initial_provider: Option<&str>,
+        _current_model: Option<&str>,
+    ) -> Result<Option<Option<super::chat_tui::ModelsPopupSelection>>> {
+        // None = unsupported (Classic CLI falls back to provider + model prompts)
+        Ok(None)
+    }
     fn show_memory_popup(
         &mut self,
         _config: &mut mint_core::MintConfig,
@@ -156,6 +166,7 @@ pub trait CommandUi {
     fn clear_transcript(&mut self) {}
     fn reload_transcript(&mut self, _chat_id: &str, _workspace: &std::path::Path) {}
     fn set_coop_banner(&mut self, _banner: Option<String>) {}
+    fn set_coop_context(&mut self, _ctx: Option<super::chat_tui::CoopViewContext>) {}
     fn set_coop_mentions(&mut self, _mentions: Vec<(String, String)>) {}
     fn push_coop_message(&mut self, header: &str, _color_hex: &str, content: &str) {
         self.push_command_output_str(&format!("[{header}]\n{content}"));
@@ -224,6 +235,22 @@ impl CommandUi for FullScreenCommandUi<'_> {
             .terminal
             .show_models_popup(self.handle, config, initial_provider)?;
         Ok(Some(applied))
+    }
+    fn pick_model_popup(
+        &mut self,
+        config: &mut mint_core::MintConfig,
+        title: &str,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+    ) -> Result<Option<Option<super::chat_tui::ModelsPopupSelection>>> {
+        let picked = self.terminal.pick_model_popup(
+            self.handle,
+            config,
+            title,
+            initial_provider,
+            current_model,
+        )?;
+        Ok(Some(picked))
     }
     fn show_memory_popup(
         &mut self,
@@ -378,6 +405,10 @@ impl CommandUi for FullScreenCommandUi<'_> {
 
     fn set_coop_banner(&mut self, banner: Option<String>) {
         self.handle.set_coop_banner(banner);
+    }
+
+    fn set_coop_context(&mut self, ctx: Option<super::chat_tui::CoopViewContext>) {
+        self.handle.set_coop_context(ctx);
     }
 
     fn set_coop_mentions(&mut self, mentions: Vec<(String, String)>) {

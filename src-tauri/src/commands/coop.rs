@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mint_core::coop::{
-    CoopAgent, CoopAgentDraft, CoopEvent, CoopMessage, CoopRoom, CoopRoomDraft, CoopStore,
-    CoopTurnRequest, coop_room_chat_id, run_coop_turn,
+    CoopAgent, CoopAgentDraft, CoopEvent, CoopMessage, CoopRoom, CoopRoomDraft, CoopSession,
+    CoopStore, CoopTurnRequest, coop_room_chat_id, run_coop_turn,
 };
 use mint_core::load_config;
 use tauri::{AppHandle, Manager, ipc::Channel};
@@ -88,13 +88,57 @@ pub(crate) async fn coop_open_dm(
 }
 
 #[tauri::command]
+pub(crate) async fn coop_list_sessions(room_id: String) -> Result<Vec<CoopSession>, String> {
+    with_coop_store(move |store| {
+        store
+            .ensure_default_session(&room_id)
+            .map_err(|e| e.to_string())?;
+        store.list_sessions(&room_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn coop_create_session(
+    room_id: String,
+    title: Option<String>,
+) -> Result<CoopSession, String> {
+    with_coop_store(move |store| {
+        store
+            .create_session(&room_id, title.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn coop_rename_session(
+    session_id: String,
+    title: String,
+) -> Result<CoopSession, String> {
+    with_coop_store(move |store| {
+        store
+            .rename_session(&session_id, &title)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn coop_delete_session(session_id: String) -> Result<bool, String> {
+    with_coop_store(move |store| store.delete_session(&session_id).map_err(|e| e.to_string()))
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn coop_list_messages(
     room_id: String,
+    session_id: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<CoopMessage>, String> {
     with_coop_store(move |store| {
         store
-            .list_messages(&room_id, limit.unwrap_or(100))
+            .list_messages_for_session(&room_id, session_id.as_deref(), limit.unwrap_or(100))
             .map_err(|e| e.to_string())
     })
     .await

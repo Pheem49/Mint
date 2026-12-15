@@ -73,6 +73,7 @@ mod tests {
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
             active_coop_room: None,
+            active_coop_session: None,
         };
         for value in [1, 300, 3600] {
             mcp_edit_flow(
@@ -172,6 +173,7 @@ mod tests {
             plan_mode: false,
             pending_image: None,
             active_coop_room: None,
+            active_coop_session: None,
             history: vec!["msg1".into(), "msg2".into()],
             jobs: BackgroundJobs::new(),
         };
@@ -194,6 +196,7 @@ mod tests {
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
             active_coop_room: None,
+            active_coop_session: None,
         };
 
         let mut ui = MockCommandUi::new();
@@ -214,6 +217,7 @@ mod tests {
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
             active_coop_room: None,
+            active_coop_session: None,
         };
 
         for cmd in [
@@ -271,6 +275,7 @@ mod tests {
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
             active_coop_room: None,
+            active_coop_session: None,
         };
 
         // 1. /plan list with interactive selection (pick index 0, which is the newest plan2)
@@ -310,6 +315,7 @@ mod tests {
             history: Vec::new(),
             jobs: BackgroundJobs::new(),
             active_coop_room: None,
+            active_coop_session: None,
         };
         let mut ui = MockCommandUi::new();
         let res = handle_slash_command(&mut session, &mut ui, "/voice stop").await;

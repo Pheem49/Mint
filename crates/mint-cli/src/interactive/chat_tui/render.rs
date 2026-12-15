@@ -46,6 +46,10 @@ pub(super) struct RenderAreas {
     pub(super) sticky_prompt: Option<PromptJumpTarget>,
     pub(super) visible_prompt_jumps: Vec<PromptJumpTarget>,
     pub(super) visible_activity_toggles: Vec<ActivityToggleTarget>,
+    pub(super) visible_coop_targets: Vec<CoopClickTarget>,
+    pub(super) dialog_area: Option<Rect>,
+    pub(super) dialog_option_targets: Vec<(Rect, usize)>,
+    pub(super) models_popup_targets: Vec<ModelsPopupClickTarget>,
     pub(super) composer: Option<Rect>,
     pub(super) watermark: Option<Rect>,
 }
@@ -188,10 +192,22 @@ impl ChatViewState {
             spans
         }
 
-        let (main_area, mod_side_area) = mod_layout(
-            frame.area(),
-            self.mods_open && self.dialog.is_none() && self.thought_modal.is_none(),
-        );
+        let show_mods_side = self.mods_open && self.dialog.is_none() && self.thought_modal.is_none();
+        let show_coop_side = !show_mods_side
+            && self.active_coop_context.is_some()
+            && !self.coop_panel_hidden
+            && self.dialog.is_none()
+            && self.thought_modal.is_none();
+        let (main_area, mod_side_area, coop_side_area) = if show_mods_side {
+            let (m, p) = mod_layout(frame.area(), true);
+            (m, p, None)
+        } else if show_coop_side {
+            let (m, p) = coop_panel_layout(frame.area(), true);
+            (m, None, p)
+        } else {
+            let (m, p) = mod_layout(frame.area(), false);
+            (m, p, None)
+        };
         let dialog_height = if let Some(dialog) = &self.dialog {
             let filtered_len = dialog.filtered_indices().len();
             let max_allowed = main_area.height.saturating_sub(7);
@@ -284,7 +300,13 @@ impl ChatViewState {
                 }
             };
 
-        let coop_header_height: u16 = if self.active_coop_banner.is_some() { 1 } else { 0 };
+        let coop_header_height: u16 = if self.active_coop_context.is_some() {
+            if coop_side_area.is_some() { 1 } else { 2 }
+        } else if self.active_coop_banner.is_some() {
+            1
+        } else {
+            0
+        };
         let rows = if dialog_height > 0 {
             let dialog_status_height =
                 status_height.min(main_area.height.saturating_sub(6 + 1 + dialog_height));
@@ -323,7 +345,21 @@ impl ChatViewState {
                 .split(main_area)
         };
 
-        if let Some(ref banner) = self.active_coop_banner
+        let mut visible_coop_targets = Vec::new();
+        let mut dialog_area = None;
+        let mut dialog_option_targets = Vec::new();
+
+        if let Some(ref ctx) = self.active_coop_context
+            && rows[0].height > 0
+        {
+            super::coop::render_coop_header(
+                frame,
+                rows[0],
+                ctx,
+                self.coop_hover_action.as_ref(),
+                &mut visible_coop_targets,
+            );
+        } else if let Some(ref banner) = self.active_coop_banner
             && rows[0].height > 0
         {
             frame.render_widget(
@@ -681,7 +717,9 @@ impl ChatViewState {
             let visible_lines: Vec<Line> = status_lines.into_iter().skip(skip).collect();
             frame.render_widget(Paragraph::new(visible_lines), rows[2]);
         }
+        let mut models_popup_targets = Vec::new();
         if let Some(dialog) = &self.dialog {
+            dialog_area = Some(rows[3]);
             if dialog.theme_picker.is_some() {
                 frame.render_widget(
                     Paragraph::new(theme_picker_lines(dialog, rows[3].height)).block(
@@ -712,7 +750,10 @@ impl ChatViewState {
                     rows[3],
                 );
             } else if let Some(models) = &dialog.models_popup {
-                let lines = models.render_lines(rows[3].width, rows[3].height);
+                let origin = Position::new(rows[3].x, rows[3].y.saturating_add(1));
+                let (lines, targets) =
+                    models.render_lines_with_targets(origin, rows[3].width, rows[3].height);
+                models_popup_targets = targets;
                 frame.render_widget(
                     Paragraph::new(lines).block(
                         Block::default()
@@ -1042,10 +1083,12 @@ impl ChatViewState {
                         }
 
                         let end_idx = (scroll_offset + visible_rows).min(total_options);
+                        let mut rendered_option_rows: Vec<(usize, usize)> = Vec::new();
                         for idx in scroll_offset..end_idx {
                             let original_idx = filtered[idx];
                             let option_text = &dialog.options[original_idx];
                             let is_selected = idx == dialog.selected;
+                            let opt_line_idx = lines.len();
 
                             let shortcut = if dialog.filter.is_empty() && idx < 9 {
                                 format!("{}. ", idx + 1)
@@ -1086,6 +1129,7 @@ impl ChatViewState {
                                 } else {
                                     Style::default()
                                         .fg(selected_color)
+                                        .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)
                                         .add_modifier(Modifier::BOLD)
                                 };
                                 let mut spans = vec![
@@ -1123,6 +1167,33 @@ impl ChatViewState {
                                     ));
                                 }
                                 lines.push(Line::from(spans));
+                            }
+                            rendered_option_rows.push((opt_line_idx, idx));
+                        }
+
+                        // Compute exact wrapped screen Y coordinates for mouse hover & click.
+                        let dialog_inner_top = rows[3].y.saturating_add(1);
+                        let dialog_bottom = rows[3].bottom();
+                        let wrap_w = rows[3].width.max(1);
+                        for (line_idx, filtered_idx) in rendered_option_rows {
+                            let y_offset = Paragraph::new(lines[..line_idx].to_vec())
+                                .wrap(Wrap { trim: false })
+                                .line_count(wrap_w) as u16;
+                            let opt_h = Paragraph::new(vec![lines[line_idx].clone()])
+                                .wrap(Wrap { trim: false })
+                                .line_count(wrap_w)
+                                .max(1) as u16;
+                            let y = dialog_inner_top.saturating_add(y_offset);
+                            if y < dialog_bottom {
+                                dialog_option_targets.push((
+                                    Rect::new(
+                                        rows[3].x,
+                                        y,
+                                        rows[3].width,
+                                        opt_h.min(dialog_bottom.saturating_sub(y)),
+                                    ),
+                                    filtered_idx,
+                                ));
                             }
                         }
 
@@ -1292,6 +1363,15 @@ impl ChatViewState {
                 .collect::<Vec<_>>();
                 frame.render_widget(Paragraph::new(lines), rows[3]);
             }
+            let composer_placeholder = if let Some(ref ctx) = self.active_coop_context {
+                if ctx.is_dm {
+                    format!("Message {}…", ctx.room_name)
+                } else {
+                    format!("Message #{}… (@handle or @all)", ctx.room_name)
+                }
+            } else {
+                "Ask anything...".to_string()
+            };
             let input = if self.composer.is_empty() {
                 Text::from(Line::from(vec![
                     Span::styled(
@@ -1301,7 +1381,7 @@ impl ChatViewState {
                             .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(
-                        "Ask anything...",
+                        composer_placeholder,
                         Style::default().fg(crate::terminal_theme::MUTED),
                     ),
                 ]))
@@ -1672,63 +1752,67 @@ impl ChatViewState {
                 }
             }
 
-            let mode_label = if self.plan_mode {
-                " [Plan] "
+            let footer_lines = if let Some(ref ctx) = self.active_coop_context {
+                super::coop::render_coop_footer(rows[6], self, ctx, &mut visible_coop_targets)
             } else {
-                " [Agent] "
-            };
-            let path_text = format!("path: {}", self.workspace);
-            let thinking_text = format!("• {}", self.thinking_status);
-            let left_len = mode_label.chars().count()
-                + self.model.chars().count()
-                + thinking_text.chars().count()
-                + 1;
-            let right_len = path_text.chars().count();
-            let available = rows[6].width as usize;
-            let gap = available.saturating_sub(left_len + right_len);
-            let footer = if let Some(notice) = self.active_notice() {
-                Line::styled(
-                    format!(" {notice}"),
-                    Style::default()
-                        .fg(crate::terminal_theme::WARNING)
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else if self.selection_mode {
-                Line::styled(
-                    " Selection mode · ↑/↓ scroll · Enter/y copy · Esc cancel",
-                    Style::default().fg(crate::terminal_theme::WARNING),
-                )
-            } else {
-                Line::from(vec![
-                    Span::styled(
-                        mode_label,
-                        Style::default().fg(crate::terminal_theme::MUTED),
-                    ),
-                    Span::styled(
-                        &self.model,
-                        Style::default()
-                            .fg(crate::terminal_theme::ACCENT)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(" "),
-                    Span::styled(
-                        thinking_text,
-                        Style::default().fg(crate::terminal_theme::ACCENT),
-                    ),
-                    Span::raw(" ".repeat(gap)),
-                    Span::styled(path_text, Style::default().fg(crate::terminal_theme::MUTED)),
-                ])
-            };
-            let footer_lines = if rows[6].height >= 2 {
-                vec![
-                    footer,
+                let path_text = format!("path: {}", self.workspace);
+                let right_len = path_text.chars().count();
+                let available = rows[6].width as usize;
+                let footer = if let Some(notice) = self.active_notice() {
                     Line::styled(
-                        " ? /help · F7 mods · F6 classic · Ctrl+T thought · Ctrl+D exit",
-                        Style::default().fg(crate::terminal_theme::MUTED),
-                    ),
-                ]
-            } else {
-                vec![footer]
+                        format!(" {notice}"),
+                        Style::default()
+                            .fg(crate::terminal_theme::WARNING)
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else if self.selection_mode {
+                    Line::styled(
+                        " Selection mode · ↑/↓ scroll · Enter/y copy · Esc cancel",
+                        Style::default().fg(crate::terminal_theme::WARNING),
+                    )
+                } else {
+                    let mode_label = if self.plan_mode {
+                        " [Plan] "
+                    } else {
+                        " [Agent] "
+                    };
+                    let thinking_text = format!("• {}", self.thinking_status);
+                    let left_len = mode_label.chars().count()
+                        + self.model.chars().count()
+                        + thinking_text.chars().count()
+                        + 1;
+                    let gap = available.saturating_sub(left_len + right_len);
+                    Line::from(vec![
+                        Span::styled(
+                            mode_label,
+                            Style::default().fg(crate::terminal_theme::MUTED),
+                        ),
+                        Span::styled(
+                            &self.model,
+                            Style::default()
+                                .fg(crate::terminal_theme::ACCENT)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(
+                            thinking_text,
+                            Style::default().fg(crate::terminal_theme::ACCENT),
+                        ),
+                        Span::raw(" ".repeat(gap)),
+                        Span::styled(path_text, Style::default().fg(crate::terminal_theme::MUTED)),
+                    ])
+                };
+                if rows[6].height >= 2 {
+                    vec![
+                        footer,
+                        Line::styled(
+                            " ? /help · F7 mods · F6 classic · Ctrl+T thought · Ctrl+D exit",
+                            Style::default().fg(crate::terminal_theme::MUTED),
+                        ),
+                    ]
+                } else {
+                    vec![footer]
+                }
             };
             frame.render_widget(Paragraph::new(footer_lines), rows[6]);
 
@@ -1796,12 +1880,26 @@ impl ChatViewState {
                 area,
             );
         }
+        if let (Some(ctx), Some(panel_area)) = (&self.active_coop_context, coop_side_area) {
+            super::coop::render_coop_team_panel(
+                frame,
+                panel_area,
+                self,
+                ctx,
+                tick,
+                &mut visible_coop_targets,
+            );
+        }
         RenderAreas {
             transcript: Some(rows[1]),
             back_to_bottom: back_to_bottom_area,
             sticky_prompt,
             visible_prompt_jumps,
             visible_activity_toggles,
+            visible_coop_targets,
+            dialog_area,
+            dialog_option_targets,
+            models_popup_targets,
             composer: rows.get(4).copied(),
             watermark: empty_watermark_area,
         }

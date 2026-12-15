@@ -16,11 +16,15 @@ use mint_core::slash::models::{
     is_free_model, model_options_for_provider, model_options_for_provider_async,
     provider_display_name,
 };
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
 
 use super::dialog::DialogAnswer;
-use crate::terminal_theme::{ACCENT, BLUE, MUTED, SELECTION_BACKGROUND, SELECTION_TEXT, TEXT};
+use crate::terminal_theme::{
+    ACCENT, BLUE, MUTED, SELECTION_BACKGROUND, SELECTION_TEXT, TEXT, USER_MESSAGE_BACKGROUND,
+};
 
 const EFFORT_LEVELS: &[(&str, &str)] = &[
     ("off", "Off"),
@@ -32,11 +36,46 @@ const EFFORT_LEVELS: &[(&str, &str)] = &[
 
 const MAX_RECENT_MODELS: usize = 5;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelsPopupSelection {
+    pub provider: String,
+    pub model: String,
+    pub thinking_enabled: bool,
+    pub thinking_effort: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelsPopupMode {
+    /// Standard `/models`: updates Mint's global active provider/model and global thinking state.
+    GlobalActive,
+    /// Scoped picker (e.g. Co-op teammate): returns the chosen provider/model/thinking without
+    /// overwriting Mint's global single-agent active provider or model.
+    PickForTarget {
+        title: String,
+        current_provider: String,
+        current_model: String,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenRouterFilter {
     All,
     Free,
     Paid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModelsPopupMouseAction {
+    SelectTab(usize),
+    SetEffort(&'static str),
+    SetOpenRouterFilter(OpenRouterFilter),
+    SelectRow(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelsPopupClickTarget {
+    pub area: Rect,
+    pub action: ModelsPopupMouseAction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +88,7 @@ pub struct ModelRow {
 #[derive(Debug)]
 pub(crate) struct ModelsPopupState {
     pub config: MintConfig,
+    pub mode: ModelsPopupMode,
     /// Tab list: index 0 is `"all"`, followed by available provider IDs.
     pub tabs: Vec<String>,
     pub tab_idx: usize,
@@ -58,6 +98,7 @@ pub(crate) struct ModelsPopupState {
     pub openrouter_filter: OpenRouterFilter,
     pub filter: Vec<char>,
     pub selected: usize,
+    pub hovered_action: Option<ModelsPopupMouseAction>,
     pub thinking_enabled: bool,
     pub thinking_effort: String,
     effort_modified: bool,
@@ -71,6 +112,50 @@ pub(crate) struct ModelsPopupState {
 
 impl ModelsPopupState {
     pub fn new(config: MintConfig, initial_provider: Option<&str>) -> Self {
+        Self::new_with_mode(config, ModelsPopupMode::GlobalActive, initial_provider)
+    }
+
+    pub fn new_for_picker(
+        config: MintConfig,
+        title: impl Into<String>,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+    ) -> Self {
+        let resolved_provider = initial_provider
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(config.ai_provider.as_str())
+            .to_string();
+        let resolved_model = current_model
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                let mut probe = config.clone();
+                probe.ai_provider = resolved_provider.clone();
+                probe.active_model().to_string()
+            });
+        let tab_hint = initial_provider
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| resolved_provider.clone());
+        Self::new_with_mode(
+            config,
+            ModelsPopupMode::PickForTarget {
+                title: title.into(),
+                current_provider: resolved_provider,
+                current_model: resolved_model,
+            },
+            Some(tab_hint.as_str()),
+        )
+    }
+
+    fn new_with_mode(
+        config: MintConfig,
+        mode: ModelsPopupMode,
+        initial_provider: Option<&str>,
+    ) -> Self {
         let mut providers = config.available_providers();
         if providers.is_empty() {
             providers = vec![
@@ -83,6 +168,17 @@ impl ModelsPopupState {
         }
         if !providers.iter().any(|p| p == &config.ai_provider) && !config.ai_provider.is_empty() {
             providers.insert(0, config.ai_provider.clone());
+        }
+        if let ModelsPopupMode::PickForTarget {
+            ref current_provider,
+            ..
+        } = mode
+            && !current_provider.is_empty()
+            && !providers
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(current_provider))
+        {
+            providers.insert(0, current_provider.clone());
         }
 
         let mut tabs = Vec::with_capacity(providers.len() + 1);
@@ -97,17 +193,32 @@ impl ModelsPopupState {
             0 // Default to "All" tab for instant global search + recent models
         };
 
-        let (thinking_enabled, resolved_effort) = config.resolved_thinking();
+        let (thinking_enabled, resolved_effort) = match &mode {
+            ModelsPopupMode::GlobalActive => {
+                let (en, eff) = config.resolved_thinking();
+                (en, eff.to_string())
+            }
+            ModelsPopupMode::PickForTarget {
+                current_provider,
+                current_model,
+                ..
+            } => {
+                let en = config.resolved_thinking_enabled_for_model(current_provider, current_model);
+                let eff = config.resolved_thinking_effort_for_model(current_model);
+                (en, eff.to_string())
+            }
+        };
         let thinking_effort = if resolved_effort.trim().is_empty() {
             "medium".to_string()
         } else {
-            resolved_effort.to_string()
+            resolved_effort
         };
         let recent_models = load_recent_models(&config);
         let (fetch_tx, fetch_rx) = mpsc::channel();
 
         let mut state = Self {
             config,
+            mode,
             tabs,
             tab_idx,
             models_by_provider: HashMap::new(),
@@ -116,6 +227,7 @@ impl ModelsPopupState {
             openrouter_filter: OpenRouterFilter::All,
             filter: Vec::new(),
             selected: 0,
+            hovered_action: None,
             thinking_enabled,
             thinking_effort,
             effort_modified: false,
@@ -135,7 +247,7 @@ impl ModelsPopupState {
 
         if state.current_tab() == "all" {
             // Fetch live models for the active provider + primary providers in background.
-            let active = state.config.ai_provider.clone();
+            let active = state.highlighted_provider().to_string();
             state.spawn_provider_fetch(&active, false);
             for p in &all_providers {
                 if p != &active {
@@ -148,7 +260,24 @@ impl ModelsPopupState {
         }
 
         state.select_active_row();
+        state.sync_effort_from_selected_row();
         state
+    }
+
+    fn highlighted_provider(&self) -> &str {
+        match &self.mode {
+            ModelsPopupMode::GlobalActive => self.config.ai_provider.as_str(),
+            ModelsPopupMode::PickForTarget {
+                current_provider, ..
+            } => current_provider.as_str(),
+        }
+    }
+
+    fn highlighted_model(&self) -> String {
+        match &self.mode {
+            ModelsPopupMode::GlobalActive => self.configured_model_for(&self.config.ai_provider),
+            ModelsPopupMode::PickForTarget { current_model, .. } => current_model.clone(),
+        }
     }
 
     pub fn current_tab(&self) -> &str {
@@ -178,6 +307,12 @@ impl ModelsPopupState {
         let current = self.configured_model_for(provider);
         if !current.is_empty() && !presets.iter().any(|m| m == &current) {
             presets.insert(0, current);
+        }
+        if self.highlighted_provider().eq_ignore_ascii_case(provider) {
+            let target_model = self.highlighted_model();
+            if !target_model.is_empty() && !presets.iter().any(|m| m == &target_model) {
+                presets.insert(0, target_model);
+            }
         }
         self.models_by_provider
             .insert(provider.to_string(), presets);
@@ -217,6 +352,12 @@ impl ModelsPopupState {
             if !current.is_empty() && !models.iter().any(|m| m == &current) {
                 models.insert(0, current);
             }
+            if self.highlighted_provider().eq_ignore_ascii_case(&provider) {
+                let target_model = self.highlighted_model();
+                if !target_model.is_empty() && !models.iter().any(|m| m == &target_model) {
+                    models.insert(0, target_model);
+                }
+            }
             if !models.is_empty() {
                 self.models_by_provider.insert(provider.clone(), models);
             }
@@ -226,11 +367,11 @@ impl ModelsPopupState {
 
     fn select_active_row(&mut self) {
         let rows = self.filtered_rows();
-        let active_p = &self.config.ai_provider;
-        let active_m = self.configured_model_for(active_p);
+        let active_p = self.highlighted_provider().to_string();
+        let active_m = self.highlighted_model();
         if let Some(pos) = rows
             .iter()
-            .position(|r| &r.provider == active_p && r.model == active_m)
+            .position(|r| r.provider.eq_ignore_ascii_case(&active_p) && r.model == active_m)
         {
             self.selected = pos;
         } else {
@@ -400,6 +541,16 @@ impl ModelsPopupState {
         }
     }
 
+    pub(crate) fn set_effort(&mut self, key: &str) {
+        if key == "off" {
+            self.thinking_enabled = false;
+        } else {
+            self.thinking_enabled = true;
+            self.thinking_effort = key.to_string();
+        }
+        self.effort_modified = true;
+    }
+
     fn cycle_effort(&mut self) {
         let cur = self.current_effort_key();
         let idx = EFFORT_LEVELS
@@ -407,16 +558,10 @@ impl ModelsPopupState {
             .position(|(k, _)| *k == cur)
             .unwrap_or(2);
         let (next_key, _) = EFFORT_LEVELS[(idx + 1) % EFFORT_LEVELS.len()];
-        if next_key == "off" {
-            self.thinking_enabled = false;
-        } else {
-            self.thinking_enabled = true;
-            self.thinking_effort = next_key.to_string();
-        }
-        self.effort_modified = true;
+        self.set_effort(next_key);
     }
 
-    fn sync_effort_from_selected_row(&mut self) {
+    pub(crate) fn sync_effort_from_selected_row(&mut self) {
         if self.effort_modified {
             return;
         }
@@ -435,21 +580,26 @@ impl ModelsPopupState {
         };
     }
 
+    pub(crate) fn set_openrouter_filter(&mut self, filter: OpenRouterFilter) {
+        self.openrouter_filter = filter;
+        self.selected = 0;
+        self.sync_effort_from_selected_row();
+    }
+
     fn cycle_openrouter_filter(&mut self) {
-        self.openrouter_filter = match self.openrouter_filter {
+        let next = match self.openrouter_filter {
             OpenRouterFilter::All => OpenRouterFilter::Free,
             OpenRouterFilter::Free => OpenRouterFilter::Paid,
             OpenRouterFilter::Paid => OpenRouterFilter::All,
         };
-        self.selected = 0;
+        self.set_openrouter_filter(next);
     }
 
-    fn switch_tab(&mut self, delta: isize) {
-        if self.tabs.is_empty() {
+    pub(crate) fn select_tab(&mut self, idx: usize) {
+        if self.tabs.is_empty() || idx >= self.tabs.len() {
             return;
         }
-        let next = (self.tab_idx as isize + delta).rem_euclid(self.tabs.len() as isize) as usize;
-        self.tab_idx = next;
+        self.tab_idx = idx;
         self.filter.clear();
         self.selected = 0;
         self.feedback = None;
@@ -461,31 +611,82 @@ impl ModelsPopupState {
         self.sync_effort_from_selected_row();
     }
 
+    fn switch_tab(&mut self, delta: isize) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let next = (self.tab_idx as isize + delta).rem_euclid(self.tabs.len() as isize) as usize;
+        self.select_tab(next);
+    }
+
+    pub(crate) fn move_selection_up(&mut self) {
+        let len = self.filtered_rows().len();
+        if len > 0 {
+            self.selected = if self.selected == 0 {
+                len - 1
+            } else {
+                self.selected - 1
+            };
+            self.sync_effort_from_selected_row();
+        }
+    }
+
+    pub(crate) fn move_selection_down(&mut self) {
+        let len = self.filtered_rows().len();
+        if len > 0 {
+            self.selected = (self.selected + 1) % len;
+            self.sync_effort_from_selected_row();
+        }
+    }
+
     fn apply_thinking_override_for(&mut self, model: &str) {
         if self.effort_modified {
             self.config
                 .set_model_thinking(model, self.thinking_enabled, &self.thinking_effort);
-            self.config.thinking_enabled = self.thinking_enabled;
-            self.config.thinking_effort = self.thinking_effort.clone();
+            if matches!(self.mode, ModelsPopupMode::GlobalActive) {
+                self.config.thinking_enabled = self.thinking_enabled;
+                self.config.thinking_effort = self.thinking_effort.clone();
+            }
         }
     }
 
-    fn apply_selection(&mut self) -> Option<DialogAnswer> {
+    pub(crate) fn apply_selection(&mut self) -> Option<DialogAnswer> {
         let rows = self.filtered_rows();
         let row = rows.get(self.selected.min(rows.len().saturating_sub(1)))?;
         let provider = row.provider.clone();
         let model = row.model.clone();
 
         self.apply_thinking_override_for(&model);
-
-        let display = match self.config.set_active_model(&provider, Some(&model)) {
-            Ok(name) => name,
-            Err(_) => model.clone(),
-        };
         record_recent_model(&mut self.config, &provider, &model);
-        let _ = mint_core::save_config(&self.config);
-        self.applied_summary = Some(display);
-        Some(DialogAnswer::Choice(self.selected))
+
+        match &self.mode {
+            ModelsPopupMode::GlobalActive => {
+                let display = match self.config.set_active_model(&provider, Some(&model)) {
+                    Ok(name) => name,
+                    Err(_) => model.clone(),
+                };
+                let _ = mint_core::save_config(&self.config);
+                self.applied_summary = Some(display);
+                Some(DialogAnswer::Choice(self.selected))
+            }
+            ModelsPopupMode::PickForTarget { .. } => {
+                let _ = mint_core::save_config(&self.config);
+                let resolved_enabled = self
+                    .config
+                    .resolved_thinking_enabled_for_model(&provider, &model);
+                let resolved_effort = self
+                    .config
+                    .resolved_thinking_effort_for_model(&model)
+                    .to_string();
+                self.applied_summary = Some(model.clone());
+                Some(DialogAnswer::ModelSelection(ModelsPopupSelection {
+                    provider,
+                    model,
+                    thinking_enabled: resolved_enabled,
+                    thinking_effort: resolved_effort,
+                }))
+            }
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<DialogAnswer> {
@@ -537,23 +738,11 @@ impl ModelsPopupState {
                 None
             }
             KeyCode::Up => {
-                let len = self.filtered_rows().len();
-                if len > 0 {
-                    self.selected = if self.selected == 0 {
-                        len - 1
-                    } else {
-                        self.selected - 1
-                    };
-                    self.sync_effort_from_selected_row();
-                }
+                self.move_selection_up();
                 None
             }
             KeyCode::Down => {
-                let len = self.filtered_rows().len();
-                if len > 0 {
-                    self.selected = (self.selected + 1) % len;
-                    self.sync_effort_from_selected_row();
-                }
+                self.move_selection_down();
                 None
             }
             KeyCode::PageUp => {
@@ -594,14 +783,25 @@ impl ModelsPopupState {
         total.min(max_allowed.max(10))
     }
 
-    pub fn render_lines(&self, _width: u16, height: u16) -> Vec<Line<'static>> {
+    pub(crate) fn render_lines_with_targets(
+        &self,
+        origin: Position,
+        width: u16,
+        height: u16,
+    ) -> (Vec<Line<'static>>, Vec<ModelsPopupClickTarget>) {
         let rows = self.filtered_rows();
         let total = rows.len();
         let selected = self.selected.min(total.saturating_sub(1));
 
         let mut lines = Vec::new();
+        let mut targets = Vec::new();
+        let max_x = origin.x.saturating_add(width);
 
-        // Row 1: Title + loading / count
+        // Row 0: Title + loading / count
+        let title_text = match &self.mode {
+            ModelsPopupMode::GlobalActive => "Select Model",
+            ModelsPopupMode::PickForTarget { title, .. } => title.as_str(),
+        };
         let right_span = if self.loading_count > 0 {
             let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let ch = frames[self.spinner_tick % frames.len()];
@@ -622,17 +822,23 @@ impl ModelsPopupState {
         lines.push(Line::from(vec![
             Span::raw(" "),
             Span::styled(
-                "Select Model",
+                title_text.to_string(),
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ),
             right_span,
         ]));
 
-        // Row 2: Provider pill bar (starting with "All")
-        let mut prov_spans = vec![Span::styled(" Provider: ", Style::default().fg(MUTED))];
+        // Row 1: Provider pill bar (starting with "All")
+        let prov_y = origin.y.saturating_add(1);
+        let prov_prefix = " Provider: ";
+        let mut cur_x = origin
+            .x
+            .saturating_add(UnicodeWidthStr::width(prov_prefix) as u16);
+        let mut prov_spans = vec![Span::styled(prov_prefix, Style::default().fg(MUTED))];
         for (i, tab) in self.tabs.iter().enumerate() {
             if i > 0 {
                 prov_spans.push(Span::raw(" "));
+                cur_x = cur_x.saturating_add(1);
             }
             let label = if tab == "all" {
                 "All".to_string()
@@ -645,36 +851,93 @@ impl ModelsPopupState {
                 };
                 format!("{base_name}{auth_tag}")
             };
-            prov_spans.push(pill(&label, i == self.tab_idx));
+            let action = ModelsPopupMouseAction::SelectTab(i);
+            let hovered = self.hovered_action.as_ref() == Some(&action);
+            let pill_text = format!(" {label} ");
+            let pill_w = UnicodeWidthStr::width(pill_text.as_str()) as u16;
+            if cur_x < max_x {
+                let vis_w = pill_w.min(max_x.saturating_sub(cur_x));
+                if vis_w > 0 {
+                    targets.push(ModelsPopupClickTarget {
+                        area: Rect::new(cur_x, prov_y, vis_w, 1),
+                        action,
+                    });
+                }
+            }
+            cur_x = cur_x.saturating_add(pill_w);
+            prov_spans.push(pill_with_hover(&label, i == self.tab_idx, hovered));
         }
         lines.push(Line::from(prov_spans));
 
-        // Row 3: Thinking Effort pill bar (+ OpenRouter Tier filter when on openrouter)
+        // Row 2: Thinking Effort pill bar (+ OpenRouter Tier filter when on openrouter)
+        let eff_y = origin.y.saturating_add(2);
+        let eff_prefix = " Thinking: ";
+        let mut eff_x = origin
+            .x
+            .saturating_add(UnicodeWidthStr::width(eff_prefix) as u16);
         let cur_effort = self.current_effort_key();
-        let mut eff_spans = vec![Span::styled(" Thinking: ", Style::default().fg(MUTED))];
+        let mut eff_spans = vec![Span::styled(eff_prefix, Style::default().fg(MUTED))];
         for (i, (key, lbl)) in EFFORT_LEVELS.iter().enumerate() {
             if i > 0 {
                 eff_spans.push(Span::raw(" "));
+                eff_x = eff_x.saturating_add(1);
             }
-            eff_spans.push(pill(lbl, *key == cur_effort));
+            let action = ModelsPopupMouseAction::SetEffort(key);
+            let hovered = self.hovered_action.as_ref() == Some(&action);
+            let pill_text = format!(" {lbl} ");
+            let pill_w = UnicodeWidthStr::width(pill_text.as_str()) as u16;
+            if eff_x < max_x {
+                let vis_w = pill_w.min(max_x.saturating_sub(eff_x));
+                if vis_w > 0 {
+                    targets.push(ModelsPopupClickTarget {
+                        area: Rect::new(eff_x, eff_y, vis_w, 1),
+                        action,
+                    });
+                }
+            }
+            eff_x = eff_x.saturating_add(pill_w);
+            eff_spans.push(pill_with_hover(lbl, *key == cur_effort, hovered));
         }
         if self.current_tab() == "openrouter" {
-            eff_spans.push(Span::styled("  ·  Tier: ", Style::default().fg(MUTED)));
-            eff_spans.push(pill("All", self.openrouter_filter == OpenRouterFilter::All));
-            eff_spans.push(Span::raw(" "));
-            eff_spans.push(pill(
-                "Free",
-                self.openrouter_filter == OpenRouterFilter::Free,
-            ));
-            eff_spans.push(Span::raw(" "));
-            eff_spans.push(pill(
-                "Paid",
-                self.openrouter_filter == OpenRouterFilter::Paid,
-            ));
+            let tier_sep = "  ·  Tier: ";
+            eff_spans.push(Span::styled(tier_sep, Style::default().fg(MUTED)));
+            eff_x = eff_x.saturating_add(UnicodeWidthStr::width(tier_sep) as u16);
+            for (idx, (lbl, tier)) in [
+                ("All", OpenRouterFilter::All),
+                ("Free", OpenRouterFilter::Free),
+                ("Paid", OpenRouterFilter::Paid),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if idx > 0 {
+                    eff_spans.push(Span::raw(" "));
+                    eff_x = eff_x.saturating_add(1);
+                }
+                let action = ModelsPopupMouseAction::SetOpenRouterFilter(tier);
+                let hovered = self.hovered_action.as_ref() == Some(&action);
+                let pill_text = format!(" {lbl} ");
+                let pill_w = UnicodeWidthStr::width(pill_text.as_str()) as u16;
+                if eff_x < max_x {
+                    let vis_w = pill_w.min(max_x.saturating_sub(eff_x));
+                    if vis_w > 0 {
+                        targets.push(ModelsPopupClickTarget {
+                            area: Rect::new(eff_x, eff_y, vis_w, 1),
+                            action,
+                        });
+                    }
+                }
+                eff_x = eff_x.saturating_add(pill_w);
+                eff_spans.push(pill_with_hover(
+                    lbl,
+                    self.openrouter_filter == tier,
+                    hovered,
+                ));
+            }
         }
         lines.push(Line::from(eff_spans));
 
-        // Row 4: Search bar
+        // Row 3: Search bar
         let filter_text: String = self.filter.iter().collect();
         if filter_text.is_empty() {
             let placeholder = if self.current_tab() == "all" {
@@ -693,8 +956,8 @@ impl ModelsPopupState {
         lines.push(Line::raw(""));
 
         // Model list (scrollable)
-        let active_provider = &self.config.ai_provider;
-        let active_model_global = self.configured_model_for(active_provider);
+        let active_provider = self.highlighted_provider().to_string();
+        let active_model_target = self.highlighted_model();
         let feedback_extra = usize::from(self.feedback.is_some());
         let list_capacity = height.saturating_sub(9 + feedback_extra as u16).max(1) as usize;
         let scroll_start = if selected >= list_capacity {
@@ -710,15 +973,25 @@ impl ModelsPopupState {
                 Style::default().fg(MUTED),
             ));
         } else {
-            for (idx, row) in rows
+            let list_start_y = origin.y.saturating_add(lines.len() as u16);
+            for (rel_idx, (idx, row)) in rows
                 .iter()
                 .enumerate()
                 .skip(scroll_start)
                 .take(list_capacity)
+                .enumerate()
             {
+                let row_y = list_start_y.saturating_add(rel_idx as u16);
+                if width > 0 {
+                    targets.push(ModelsPopupClickTarget {
+                        area: Rect::new(origin.x, row_y, width, 1),
+                        action: ModelsPopupMouseAction::SelectRow(idx),
+                    });
+                }
+
                 let is_sel = idx == selected;
                 let is_active =
-                    &row.provider == active_provider && row.model == active_model_global;
+                    row.provider.eq_ignore_ascii_case(&active_provider) && row.model == active_model_target;
                 let prov_badge = if show_provider_badge {
                     let pname = provider_display_name(&self.config, &row.provider);
                     let mode = match auth_method_for_provider(&self.config, &row.provider) {
@@ -781,17 +1054,17 @@ impl ModelsPopupState {
         // Footer hints
         lines.push(Line::raw(""));
         lines.push(Line::styled(
-            " Enter apply · ↑/↓ navigate · ←/→ or Tab provider · Ctrl+A switch auth mode · Esc cancel",
+            " Click or Enter apply · ↑/↓ navigate · ←/→ or Tab provider · Ctrl+A auth · Esc cancel",
             Style::default().fg(MUTED),
         ));
         let second_hint = if self.current_tab() == "openrouter" {
-            " Ctrl+E thinking · Ctrl+F tier (All/Free/Paid) · Ctrl+R refresh · Type to search"
+            " Click or Ctrl+E thinking · Ctrl+F tier (All/Free/Paid) · Ctrl+R refresh · Type to search"
         } else {
-            " Ctrl+E thinking · Ctrl+R refresh · F3 / Alt+M quick open · Type to search"
+            " Click or Ctrl+E thinking · Ctrl+R refresh · Type to search"
         };
         lines.push(Line::styled(second_hint, Style::default().fg(MUTED)));
 
-        lines
+        (lines, targets)
     }
 }
 
@@ -832,7 +1105,7 @@ fn record_recent_model(config: &mut MintConfig, provider: &str, model: &str) {
     );
 }
 
-fn pill(label: &str, active: bool) -> Span<'static> {
+fn pill_with_hover(label: &str, active: bool, hovered: bool) -> Span<'static> {
     if active {
         Span::styled(
             format!(" {label} "),
@@ -840,6 +1113,11 @@ fn pill(label: &str, active: bool) -> Span<'static> {
                 .fg(SELECTION_TEXT)
                 .bg(SELECTION_BACKGROUND)
                 .add_modifier(Modifier::BOLD),
+        )
+    } else if hovered {
+        Span::styled(
+            format!(" {label} "),
+            Style::default().fg(TEXT).bg(USER_MESSAGE_BACKGROUND),
         )
     } else {
         Span::styled(format!(" {label} "), Style::default().fg(MUTED))
@@ -971,6 +1249,57 @@ mod tests {
             !popup
                 .config
                 .resolved_thinking_enabled_for_model("gemini", "gemini-4-hydrogen")
+        );
+    }
+
+    #[test]
+    fn models_popup_picker_mode_returns_selection_and_updates_model_thinking_without_clobbering_global() {
+        let mut cfg = MintConfig::default();
+        cfg.ai_provider = "gemini".into();
+        cfg.gemini_model = "gemini-4-hydrogen".into();
+        cfg.anthropic_model = "claude-sonnet-5".into();
+        cfg.thinking_enabled = true;
+        cfg.thinking_effort = "medium".into();
+
+        let mut popup = ModelsPopupState::new_for_picker(
+            cfg,
+            "Select Model · @claude",
+            Some("anthropic"),
+            Some("claude-sonnet-5"),
+        );
+        assert_eq!(popup.current_tab(), "anthropic");
+
+        // Render with mouse targets and verify Provider, Thinking, and Model row hitboxes exist.
+        let (lines, targets) = popup.render_lines_with_targets(Position::new(0, 10), 100, 16);
+        assert!(lines[0].to_string().contains("Select Model · @claude"));
+        assert!(targets.iter().any(|t| t.action == ModelsPopupMouseAction::SelectTab(0)));
+        assert!(targets.iter().any(|t| t.action == ModelsPopupMouseAction::SetEffort("high")));
+        assert!(targets.iter().any(|t| t.action == ModelsPopupMouseAction::SetEffort("off")));
+        assert!(targets.iter().any(|t| matches!(t.action, ModelsPopupMouseAction::SelectRow(_))));
+
+        // Click Thinking pill `High` and apply current selection.
+        popup.set_effort("high");
+        let answer = popup.apply_selection();
+        assert_eq!(
+            answer,
+            Some(DialogAnswer::ModelSelection(ModelsPopupSelection {
+                provider: "anthropic".into(),
+                model: "claude-sonnet-5".into(),
+                thinking_enabled: true,
+                thinking_effort: "high".into(),
+            }))
+        );
+
+        // Global single-agent provider/model and global thinking_effort must remain untouched!
+        assert_eq!(popup.config.ai_provider, "gemini");
+        assert_eq!(popup.config.gemini_model, "gemini-4-hydrogen");
+        assert_eq!(popup.config.thinking_effort, "medium");
+        // Per-model thinking override for claude-sonnet-5 is updated to High.
+        assert_eq!(
+            popup
+                .config
+                .resolved_thinking_effort_for_model("claude-sonnet-5"),
+            "high"
         );
     }
 }

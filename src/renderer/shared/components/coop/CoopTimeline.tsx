@@ -6,6 +6,7 @@ import type {
   CoopMessage,
   CoopPendingApproval,
   CoopRoom,
+  CoopSession,
 } from '../../coop/types'
 import { FormattedMessage } from '../../utils/markdown'
 import { resolveAgentModelDisplay } from '../../utils/providers'
@@ -16,10 +17,13 @@ import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 import GitBranchSelector from '../workspace/GitBranchSelector'
 import WorkspaceSelector from '../workspace/WorkspaceSelector'
 import CoopActionMenu from './CoopActionMenu'
+import CoopSessionMenu from './CoopSessionMenu'
 import { CoopAgentAvatar, CoopRoomAvatar } from './CoopRoomList'
 
 interface CoopTimelineProps {
   room: CoopRoom | null
+  sessions: CoopSession[]
+  activeSessionId: string | null
   agents: CoopAgent[]
   messages: CoopMessage[]
   progressByMessage: Record<number, any[]>
@@ -35,6 +39,10 @@ interface CoopTimelineProps {
   onToggleInspector: () => void
   onBackToList?: () => void
   onSelectWorkspace: (path?: string) => void
+  onSelectSession?: (sessionId: string) => void
+  onCreateSession?: () => void
+  onRenameSession?: (sessionId: string, title: string) => void
+  onDeleteSession?: (sessionId: string) => void
   onSendMessage: (prompt: string) => void
   onCancelRun: () => void
   onApproval: (roomId: string, token: string, approved: boolean, autoApprove?: boolean, answer?: string) => void
@@ -59,6 +67,8 @@ function parseSavedActivity(json?: string | null): any[] {
 
 export default function CoopTimeline({
   room,
+  sessions,
+  activeSessionId,
   agents,
   messages,
   progressByMessage,
@@ -74,6 +84,10 @@ export default function CoopTimeline({
   onToggleInspector,
   onBackToList,
   onSelectWorkspace,
+  onSelectSession,
+  onCreateSession,
+  onRenameSession,
+  onDeleteSession,
   onSendMessage,
   onCancelRun,
   onApproval,
@@ -211,6 +225,17 @@ export default function CoopTimeline({
         </div>
 
         <div className="coop-header-actions">
+          {onSelectSession && onCreateSession && onRenameSession && onDeleteSession && (
+            <CoopSessionMenu
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              disabled={isRunning}
+              onSelectSession={onSelectSession}
+              onCreateSession={onCreateSession}
+              onRenameSession={onRenameSession}
+              onDeleteSession={onDeleteSession}
+            />
+          )}
           {room.kind === 'channel' && onOpenRoomSettings && onDeleteRoom && (
             <CoopActionMenu
               ariaLabel={`Actions for #${room.name}`}

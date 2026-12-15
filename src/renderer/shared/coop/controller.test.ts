@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createCoopController } from './controller'
 import type { CoopTransport } from './transport'
-import type { CoopAgent, CoopMessage, CoopRoom, CoopStreamEvent } from './types'
+import type { CoopAgent, CoopMessage, CoopRoom, CoopSession, CoopStreamEvent } from './types'
 
 const atlas: CoopAgent = {
   id: 'agent-atlas',
@@ -39,9 +39,19 @@ const generalRoom: CoopRoom = {
   updatedAt: '2026-12-14T00:00:00Z',
 }
 
+const defaultSession: CoopSession = {
+  id: 'sess-1',
+  roomId: 'room-general',
+  title: 'New session',
+  messageCount: 0,
+  createdAt: '2026-12-14T00:00:00Z',
+  updatedAt: '2026-12-14T00:00:00Z',
+}
+
 function makeMessage(partial: Partial<CoopMessage> & { id: number; senderKind: CoopMessage['senderKind'] }): CoopMessage {
   return {
     roomId: 'room-general',
+    sessionId: 'sess-1',
     content: '',
     status: 'streaming',
     createdAt: '2026-12-14T00:00:00Z',
@@ -60,6 +70,19 @@ function stubTransport(events: CoopStreamEvent[]): CoopTransport {
     coopSaveRoom: async () => generalRoom,
     coopDeleteRoom: async () => true,
     coopOpenDm: async () => ({ ...generalRoom, id: 'dm-agent-forge', kind: 'dm', name: 'Forge' }),
+    coopListSessions: async (roomId) => [{ ...defaultSession, id: `sess-${roomId}`, roomId }],
+    coopCreateSession: async (roomId, title) => ({
+      ...defaultSession,
+      id: `sess-new-${roomId}`,
+      roomId,
+      title: title || 'New session',
+    }),
+    coopRenameSession: async (sessionId, title) => ({
+      ...defaultSession,
+      id: sessionId,
+      title,
+    }),
+    coopDeleteSession: async () => true,
     coopListMessages: async () => [],
     coopStreamMessage: async (_req, onEvent) => {
       for (const ev of events) onEvent(ev)
@@ -75,14 +98,16 @@ describe('createCoopController', () => {
         type: 'runStarted',
         runId: 'run-1',
         roomId: 'room-general',
+        sessionId: 'sess-room-general',
+        sessionTitle: 'Ship Friday launch',
         mode: 'lead',
-        userMessage: makeMessage({ id: 1, senderKind: 'user', content: 'Ship Friday launch', status: 'completed' }),
+        userMessage: makeMessage({ id: 1, sessionId: 'sess-room-general', senderKind: 'user', content: 'Ship Friday launch', status: 'completed' }),
       },
       {
         type: 'agentStarted',
         runId: 'run-1',
         roomId: 'room-general',
-        message: makeMessage({ id: 2, senderKind: 'agent', agentId: 'agent-atlas', agentName: 'Atlas' }),
+        message: makeMessage({ id: 2, sessionId: 'sess-room-general', senderKind: 'agent', agentId: 'agent-atlas', agentName: 'Atlas' }),
       },
       {
         type: 'delegationPlanned',
@@ -106,7 +131,7 @@ describe('createCoopController', () => {
         runId: 'run-1',
         roomId: 'room-general',
         taskId: 'del-1',
-        message: makeMessage({ id: 3, senderKind: 'agent', agentId: 'agent-forge', agentName: 'Forge' }),
+        message: makeMessage({ id: 3, sessionId: 'sess-room-general', senderKind: 'agent', agentId: 'agent-forge', agentName: 'Forge' }),
       },
       { type: 'agentChunk', runId: 'run-1', roomId: 'room-general', messageId: 2, agentId: 'agent-atlas', delta: 'Splitting ' },
       { type: 'agentChunk', runId: 'run-1', roomId: 'room-general', messageId: 3, agentId: 'agent-forge', delta: 'Build ' },
@@ -117,14 +142,14 @@ describe('createCoopController', () => {
         runId: 'run-1',
         roomId: 'room-general',
         elapsedMs: 120,
-        message: makeMessage({ id: 2, senderKind: 'agent', agentId: 'agent-atlas', agentName: 'Atlas', content: 'Splitting work.', status: 'completed' }),
+        message: makeMessage({ id: 2, sessionId: 'sess-room-general', senderKind: 'agent', agentId: 'agent-atlas', agentName: 'Atlas', content: 'Splitting work.', status: 'completed' }),
       },
       {
         type: 'agentFinished',
         runId: 'run-1',
         roomId: 'room-general',
         elapsedMs: 240,
-        message: makeMessage({ id: 3, senderKind: 'agent', agentId: 'agent-forge', agentName: 'Forge', content: 'Build green!', status: 'completed' }),
+        message: makeMessage({ id: 3, sessionId: 'sess-room-general', senderKind: 'agent', agentId: 'agent-forge', agentName: 'Forge', content: 'Build green!', status: 'completed' }),
       },
       { type: 'runFinished', runId: 'run-1', roomId: 'room-general', status: 'completed', completedAgents: 2, failedAgents: 0 },
     ]
@@ -176,14 +201,14 @@ describe('createCoopController', () => {
     const transport: CoopTransport = {
       ...stubTransport([]),
       coopListMessages: async () => [
-        makeMessage({ id: 10, senderKind: 'agent', agentId: 'agent-forge', content: '', status: 'streaming' }),
+        makeMessage({ id: 10, sessionId: 'sess-room-general', senderKind: 'agent', agentId: 'agent-forge', content: '', status: 'streaming' }),
       ],
       coopStreamMessage: async (_req, onEvent) => {
         onEvent({
           type: 'agentStarted',
           runId: 'run-live',
           roomId: 'room-general',
-          message: makeMessage({ id: 10, senderKind: 'agent', agentId: 'agent-forge', content: '', status: 'streaming' }),
+          message: makeMessage({ id: 10, sessionId: 'sess-room-general', senderKind: 'agent', agentId: 'agent-forge', content: '', status: 'streaming' }),
         })
         onEvent({
           type: 'agentChunk',
@@ -252,5 +277,122 @@ describe('createCoopController', () => {
     expect(controller.getSnapshot().messagesByRoom['room-general'].map((m) => m.content)).toEqual([
       'General history',
     ])
+  })
+
+  it('creates, switches, and isolates per-room sessions with auto-titling', async () => {
+    const sessions: CoopSession[] = [
+      { ...defaultSession, id: 'sess-a', roomId: 'room-general', title: 'Fix auth', messageCount: 1 },
+    ]
+    const msgsBySession: Record<string, CoopMessage[]> = {
+      'sess-a': [
+        makeMessage({ id: 1, sessionId: 'sess-a', senderKind: 'user', content: 'Fix auth', status: 'completed' }),
+      ],
+    }
+    const transport: CoopTransport = {
+      ...stubTransport([]),
+      coopListSessions: async () => [...sessions],
+      coopCreateSession: async (roomId, title) => {
+        const created: CoopSession = {
+          ...defaultSession,
+          id: 'sess-b',
+          roomId,
+          title: title || 'New session',
+          messageCount: 0,
+        }
+        sessions.unshift(created)
+        msgsBySession['sess-b'] = []
+        return created
+      },
+      coopListMessages: async (_roomId, _limit, sessionId) =>
+        sessionId ? msgsBySession[sessionId] ?? [] : [],
+      coopStreamMessage: async (req, onEvent) => {
+        const sid = req.sessionId || 'sess-b'
+        const userMsg = makeMessage({
+          id: 2,
+          sessionId: sid,
+          senderKind: 'user',
+          content: req.prompt,
+          status: 'completed',
+        })
+        msgsBySession[sid] = [...(msgsBySession[sid] ?? []), userMsg]
+        onEvent({
+          type: 'runStarted',
+          runId: 'run-s2',
+          roomId: req.roomId,
+          sessionId: sid,
+          sessionTitle: 'Design settings panel',
+          mode: 'lead',
+          userMessage: userMsg,
+        })
+        onEvent({
+          type: 'runFinished',
+          runId: 'run-s2',
+          roomId: req.roomId,
+          status: 'completed',
+          completedAgents: 1,
+          failedAgents: 0,
+        })
+      },
+    }
+
+    const controller = createCoopController(transport)
+    await controller.initialize()
+    expect(controller.getSnapshot().activeSessionIdByRoom['room-general']).toBe('sess-a')
+    expect(controller.getSnapshot().messagesByRoom['room-general'].map((m) => m.content)).toEqual(['Fix auth'])
+
+    // Create fresh session -> clean empty timeline
+    await controller.createSession('room-general')
+    expect(controller.getSnapshot().activeSessionIdByRoom['room-general']).toBe('sess-b')
+    expect(controller.getSnapshot().messagesByRoom['room-general']).toEqual([])
+
+    // Sending message auto-titles sess-b and keeps sess-a untouched
+    await controller.sendMessage('Design settings panel')
+    expect(
+      controller.getSnapshot().sessionsByRoom['room-general'].find((s) => s.id === 'sess-b')?.title,
+    ).toBe('Design settings panel')
+    expect(controller.getSnapshot().messagesByRoom['room-general'].map((m) => m.content)).toEqual([
+      'Design settings panel',
+    ])
+
+    // Switch back to sess-a -> resumes previous session cleanly
+    await controller.selectSession('room-general', 'sess-a')
+    expect(controller.getSnapshot().activeSessionIdByRoom['room-general']).toBe('sess-a')
+    expect(controller.getSnapshot().messagesByRoom['room-general'].map((m) => m.content)).toEqual(['Fix auth'])
+  })
+
+  it('clears cached room delegations when deleting the active session', async () => {
+    let sessions: CoopSession[] = [
+      { ...defaultSession, id: 'sess-1', roomId: 'room-general', title: 'Session 1', messageCount: 1 },
+      { ...defaultSession, id: 'sess-2', roomId: 'room-general', title: 'Session 2', messageCount: 1 },
+    ]
+    const task1 = {
+      id: 'del-1',
+      runId: 'run-1',
+      agentId: 'agent-forge',
+      agentHandle: 'forge',
+      agentName: 'Forge',
+      instruction: 'Stale task from sess-1',
+      status: 'completed' as const,
+    }
+    const transport: CoopTransport = {
+      ...stubTransport([]),
+      coopListSessions: async () => [...sessions],
+      coopDeleteSession: async (sessionId) => {
+        sessions = sessions.filter((s) => s.id !== sessionId)
+        return true
+      },
+      coopListMessages: async (_roomId, _limit, sessionId) =>
+        sessionId === 'sess-1'
+          ? [makeMessage({ id: 10, sessionId: 'sess-1', status: 'completed', delegations: [task1] })]
+          : [makeMessage({ id: 20, sessionId: 'sess-2', status: 'completed', delegations: [] })],
+    }
+
+    const controller = createCoopController(transport)
+    await controller.initialize()
+    expect(controller.getSnapshot().delegationsByRoom['room-general']).toHaveLength(1)
+
+    await controller.deleteSession('room-general', 'sess-1')
+    expect(controller.getSnapshot().activeSessionIdByRoom['room-general']).toBe('sess-2')
+    expect(controller.getSnapshot().delegationsByRoom['room-general'] ?? []).toEqual([])
   })
 })

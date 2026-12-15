@@ -3925,4 +3925,222 @@ mod swarm_panel_tests {
             Some("@all")
         );
     }
+
+    #[test]
+    fn coop_right_side_team_panel_renders_agents_models_and_click_targets() {
+        use super::coop::{
+            CoopUiAction, action_to_slash_command, resolve_coop_hover, resolve_coop_left_click,
+            resolve_coop_right_click,
+        };
+
+        let mut state_val = ChatViewState::default();
+        state_val.provider = "Google Gemini".into();
+        state_val.model = "gemini-4-hydrogen".into();
+        state_val.workspace = "~/vscode/Project/Cosplay • branch: Rust".into();
+        let state = Arc::new(Mutex::new(state_val));
+        let handle = ChatTui::handle(state.clone());
+
+        handle.set_coop_context(Some(CoopViewContext {
+            room_name: "general".into(),
+            session_title: "Fix auth".into(),
+            is_dm: false,
+            routing_mode: "Lead-led".into(),
+            workspace_label: "~/vscode/Project/Cosplay • branch: Rust".into(),
+            members: vec![
+                CoopMemberBadge {
+                    handle: "gemini".into(),
+                    name: "Gemini".into(),
+                    role: "Team lead".into(),
+                    provider: "gemini".into(),
+                    model: "gemini-4-hydrogen".into(),
+                    effort: Some("Medium".into()),
+                    color_hex: "#4285f4".into(),
+                    is_lead: true,
+                },
+                CoopMemberBadge {
+                    handle: "claude".into(),
+                    name: "Claude".into(),
+                    role: "Builder".into(),
+                    provider: "anthropic".into(),
+                    model: "claude-sonnet-5".into(),
+                    effort: Some("Medium".into()),
+                    color_hex: "#d97757".into(),
+                    is_lead: false,
+                },
+            ],
+        }));
+
+        // Wide terminal: renders right-side Co-op Team card, hides single-agent Active AI header,
+        // exposes OpenCode-style mouse targets, and uses native Mint TUI workspace/branch format.
+        let mut areas = RenderAreas::default();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(108, 28)).unwrap();
+        {
+            let locked = state.lock().unwrap();
+            terminal
+                .draw(|f| {
+                    areas = locked.render(f);
+                })
+                .unwrap();
+        }
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("Co-op Team (2)"), "screen missing right team card: {screen}");
+        assert!(screen.contains("Fix auth"));
+        assert!(screen.contains("@gemini"));
+        assert!(screen.contains("gemini-4-hydrogen"));
+        assert!(screen.contains("@claude"));
+        assert!(screen.contains("claude-sonnet-5"));
+        assert!(screen.contains("Message #general"));
+        assert!(screen.contains("[Co-op]"));
+        assert!(screen.contains("path: ~/vscode/Project/Cosplay • branch: Rust"));
+        assert!(screen.contains("Switch"));
+        assert!(screen.contains("+ New"));
+        assert!(screen.contains("Leave"));
+        assert!(screen.contains("F4 team"));
+        assert!(
+            !screen.contains("Active AI: Google Gemini"),
+            "single-agent banner must be hidden in Co-op mode"
+        );
+
+        let find_target = |expected: &CoopUiAction| {
+            areas
+                .visible_coop_targets
+                .iter()
+                .find(|t| &t.action == expected)
+                .unwrap_or_else(|| panic!("missing click target for {expected:?}"))
+                .clone()
+        };
+
+        // Clicking `@claude` name row inserts `@claude ` into the composer.
+        let claude_mention = find_target(&CoopUiAction::Mention("claude".into()));
+        let mention_pos = Position::new(claude_mention.area.x, claude_mention.area.y);
+        assert_eq!(
+            resolve_coop_hover(&areas.visible_coop_targets, mention_pos),
+            Some(CoopUiAction::Mention("claude".into()))
+        );
+        assert_eq!(
+            resolve_coop_left_click(&areas.visible_coop_targets, mention_pos),
+            Some(CoopUiAction::Mention("claude".into()))
+        );
+        // Right-clicking anywhere on the `@claude` card opens the agent action menu directly.
+        assert_eq!(
+            resolve_coop_right_click(&areas.visible_coop_targets, mention_pos),
+            Some("claude".into())
+        );
+        {
+            let mut locked = state.lock().unwrap();
+            locked.insert_coop_mention("claude");
+            assert_eq!(locked.composer_text(), "@claude ");
+        }
+
+        // Clicking the model row dispatches 1-click `/co-op model @claude`.
+        let claude_model = find_target(&CoopUiAction::ChangeModel("claude".into()));
+        let model_pos = Position::new(claude_model.area.x, claude_model.area.y);
+        let model_action = resolve_coop_left_click(&areas.visible_coop_targets, model_pos).unwrap();
+        assert_eq!(action_to_slash_command(&model_action), Some("/co-op model @claude".into()));
+        // Right-clicking the model row also opens the agent action menu.
+        assert_eq!(
+            resolve_coop_right_click(&areas.visible_coop_targets, model_pos),
+            Some("claude".into())
+        );
+
+        // Clicking `[⋯]` dispatches `/co-op agent @claude`.
+        let claude_menu = find_target(&CoopUiAction::AgentMenu("claude".into()));
+        let menu_action = resolve_coop_left_click(
+            &areas.visible_coop_targets,
+            Position::new(claude_menu.area.x, claude_menu.area.y),
+        )
+        .unwrap();
+        assert_eq!(action_to_slash_command(&menu_action), Some("/co-op agent @claude".into()));
+
+        // Top bar `#general`, `Fix auth` session pill, `+` new session, `Lead-led`, bottom `[Switch]`, `[+ New]`, `[Leave]`, and `F4 team` all have targets.
+        for (action, expected_cmd) in [
+            (CoopUiAction::SwitchRoom, Some("/co-op")),
+            (CoopUiAction::SwitchSession, Some("/co-op sessions")),
+            (CoopUiAction::NewSession, Some("/co-op new-session")),
+            (CoopUiAction::ToggleMode, Some("/co-op mode")),
+            (CoopUiAction::NewMenu, Some("/co-op new")),
+            (CoopUiAction::LeaveCoop, Some("/co-op leave")),
+            (CoopUiAction::ToggleTeamPanel, None),
+        ] {
+            let target = find_target(&action);
+            let clicked = resolve_coop_left_click(
+                &areas.visible_coop_targets,
+                Position::new(target.area.x, target.area.y),
+            )
+            .unwrap();
+            assert_eq!(clicked, action);
+            assert_eq!(action_to_slash_command(&clicked).as_deref(), expected_cmd);
+        }
+
+        // Narrow terminal (<84 inner width): gracefully hides side panel and falls back to compact top roster strip.
+        let mut narrow_areas = RenderAreas::default();
+        let mut narrow_term = Terminal::new(ratatui::backend::TestBackend::new(76, 22)).unwrap();
+        {
+            let locked = state.lock().unwrap();
+            narrow_term
+                .draw(|f| {
+                    narrow_areas = locked.render(f);
+                })
+                .unwrap();
+        }
+        let narrow_screen: String = narrow_term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            !narrow_screen.contains("Co-op Team (2)"),
+            "side panel should collapse on narrow terminals"
+        );
+        assert!(narrow_screen.contains("@gemini"));
+        assert!(narrow_screen.contains("gemini-4-hydrogen"));
+        assert!(narrow_screen.contains("[Co-op]"));
+    }
+
+    #[test]
+    fn choice_dialog_exposes_mouse_hitboxes_and_confirms_clicked_option() {
+        let mut state = ChatViewState::default();
+        let (tx, _rx) = mpsc::channel();
+        state.dialog = Some(DialogState::new_choice(
+            "Co-op Multi-Agent Workspace",
+            "Pick a channel or manage teammates:",
+            vec![
+                "#general — lead · 3 agents".into(),
+                "@claude · Claude [DM] — Builder · claude-sonnet-5".into(),
+                "+ New Team Channel — Create a multi-agent Co-op channel".into(),
+            ],
+            None,
+            tx,
+        ));
+
+        let mut areas = RenderAreas::default();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(96, 26)).unwrap();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+
+        assert!(areas.dialog_area.is_some());
+        assert_eq!(areas.dialog_option_targets.len(), 3);
+        let (second_rect, second_idx) = areas.dialog_option_targets[1];
+        assert_eq!(second_idx, 1);
+        assert!(second_rect.height >= 1 && second_rect.width >= 10);
+
+        // Confirming the clicked filtered index returns DialogAnswer::Choice(1).
+        let answer = state
+            .dialog
+            .as_mut()
+            .unwrap()
+            .confirm_filtered_index(second_idx);
+        assert_eq!(answer, Some(DialogAnswer::Choice(1)));
+    }
 }

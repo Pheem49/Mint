@@ -4,6 +4,7 @@ import type {
   CoopMessage,
   CoopRoom,
   CoopRoomDraft,
+  CoopSession,
   CoopStreamEvent,
   CoopTurnRequest,
 } from './types'
@@ -23,7 +24,11 @@ export interface CoopTransport {
   coopSaveRoom: (draft: CoopRoomDraft) => Promise<CoopRoom>
   coopDeleteRoom: (roomId: string) => Promise<boolean>
   coopOpenDm: (agentId: string, workspacePath?: string | null) => Promise<CoopRoom>
-  coopListMessages: (roomId: string, limit?: number) => Promise<CoopMessage[]>
+  coopListSessions: (roomId: string) => Promise<CoopSession[]>
+  coopCreateSession: (roomId: string, title?: string | null) => Promise<CoopSession>
+  coopRenameSession: (sessionId: string, title: string) => Promise<CoopSession>
+  coopDeleteSession: (sessionId: string) => Promise<boolean>
+  coopListMessages: (roomId: string, limit?: number, sessionId?: string | null) => Promise<CoopMessage[]>
   coopStreamMessage: (
     request: CoopTurnRequest,
     onEvent: (event: CoopStreamEvent) => void,
@@ -199,14 +204,77 @@ export function createCoopTransport(env: CoopTransportEnvironment): CoopTranspor
       return data.room
     },
 
-    async coopListMessages(roomId, limit = 100) {
+    async coopListSessions(roomId) {
       if (env.isNative()) {
         const { invoke } = await import('@tauri-apps/api/core')
-        return invoke<CoopMessage[]>('coop_list_messages', { roomId, limit })
+        return invoke<CoopSession[]>('coop_list_sessions', { roomId })
       }
+      const data = await readJsonOrThrow<{ sessions: CoopSession[] }>(
+        await env.fetch(`${env.apiBase()}/coop/rooms/${encodeURIComponent(roomId)}/sessions`),
+      )
+      return data.sessions ?? []
+    },
+
+    async coopCreateSession(roomId, title) {
+      if (env.isNative()) {
+        const { invoke } = await import('@tauri-apps/api/core')
+        return invoke<CoopSession>('coop_create_session', {
+          roomId,
+          title: title ?? null,
+        })
+      }
+      const data = await readJsonOrThrow<{ session: CoopSession }>(
+        await env.fetch(`${env.apiBase()}/coop/rooms/${encodeURIComponent(roomId)}/sessions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: title ?? null }),
+        }),
+      )
+      return data.session
+    },
+
+    async coopRenameSession(sessionId, title) {
+      if (env.isNative()) {
+        const { invoke } = await import('@tauri-apps/api/core')
+        return invoke<CoopSession>('coop_rename_session', { sessionId, title })
+      }
+      const data = await readJsonOrThrow<{ session: CoopSession }>(
+        await env.fetch(`${env.apiBase()}/coop/sessions/${encodeURIComponent(sessionId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title }),
+        }),
+      )
+      return data.session
+    },
+
+    async coopDeleteSession(sessionId) {
+      if (env.isNative()) {
+        const { invoke } = await import('@tauri-apps/api/core')
+        return invoke<boolean>('coop_delete_session', { sessionId })
+      }
+      const data = await readJsonOrThrow<{ deleted: boolean }>(
+        await env.fetch(`${env.apiBase()}/coop/sessions/${encodeURIComponent(sessionId)}`, {
+          method: 'DELETE',
+        }),
+      )
+      return Boolean(data.deleted)
+    },
+
+    async coopListMessages(roomId, limit = 100, sessionId) {
+      if (env.isNative()) {
+        const { invoke } = await import('@tauri-apps/api/core')
+        return invoke<CoopMessage[]>('coop_list_messages', {
+          roomId,
+          sessionId: sessionId ?? null,
+          limit,
+        })
+      }
+      const qs = new URLSearchParams({ limit: String(limit) })
+      if (sessionId) qs.set('sessionId', sessionId)
       const data = await readJsonOrThrow<{ messages: CoopMessage[] }>(
         await env.fetch(
-          `${env.apiBase()}/coop/rooms/${encodeURIComponent(roomId)}/messages?limit=${limit}`,
+          `${env.apiBase()}/coop/rooms/${encodeURIComponent(roomId)}/messages?${qs.toString()}`,
         ),
       )
       return data.messages ?? []
@@ -226,6 +294,7 @@ export function createCoopTransport(env: CoopTransportEnvironment): CoopTranspor
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            sessionId: request.sessionId ?? null,
             prompt: request.prompt,
             workspacePath: request.workspacePath ?? null,
             userName: request.userName ?? null,

@@ -130,10 +130,20 @@ pub(crate) fn initialize(connection: &Connection) -> Result<(), rusqlite::Error>
         CREATE INDEX IF NOT EXISTS idx_coop_messages_room ON coop_messages(room_id, id ASC);
         CREATE INDEX IF NOT EXISTS idx_coop_messages_run ON coop_messages(run_id);
 
+        CREATE TABLE IF NOT EXISTS coop_sessions (
+            id TEXT PRIMARY KEY,
+            room_id TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT 'New session',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_coop_sessions_room ON coop_sessions(room_id, updated_at DESC);
+
         CREATE TABLE IF NOT EXISTS coop_delegations (
             id TEXT PRIMARY KEY,
             run_id TEXT NOT NULL,
             room_id TEXT NOT NULL,
+            session_id TEXT,
             agent_id TEXT NOT NULL,
             agent_handle TEXT NOT NULL,
             agent_name TEXT NOT NULL,
@@ -147,10 +157,129 @@ pub(crate) fn initialize(connection: &Connection) -> Result<(), rusqlite::Error>
         CREATE INDEX IF NOT EXISTS idx_coop_delegations_run ON coop_delegations(run_id);",
     )?;
 
+    add_column_if_missing(connection, "coop_messages", "session_id", "TEXT")?;
+    add_column_if_missing(connection, "coop_runs", "session_id", "TEXT")?;
+    add_column_if_missing(connection, "coop_delegations", "session_id", "TEXT")?;
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_coop_messages_session ON coop_messages(room_id, session_id, id ASC)",
+        [],
+    )?;
+
     seed_default_roster_if_needed(connection)?;
     migrate_legacy_starter_agents_to_providers(connection)?;
     sanitize_legacy_read_only_tools(connection)?;
+    backfill_legacy_coop_sessions(connection)?;
     Ok(())
+}
+
+fn add_column_if_missing(
+    connection: &Connection,
+    table: &str,
+    column: &str,
+    col_type: &str,
+) -> Result<(), rusqlite::Error> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut stmt = connection.prepare(&pragma)?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    drop(stmt);
+    if !exists {
+        let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {col_type}");
+        connection.execute(&alter, [])?;
+    }
+    Ok(())
+}
+
+/// Ensures every existing room with pre-session (`session_id IS NULL`) messages
+/// receives a default session so historical conversations remain intact and isolated
+/// from newly created sessions.
+fn backfill_legacy_coop_sessions(connection: &Connection) -> Result<(), rusqlite::Error> {
+    let mut stmt = connection.prepare(
+        "SELECT DISTINCT room_id FROM coop_messages WHERE session_id IS NULL",
+    )?;
+    let room_ids: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))?
+        .filter_map(Result::ok)
+        .collect();
+    drop(stmt);
+
+    for room_id in room_ids {
+        let session_id = format!("sess-legacy-{room_id}");
+        let first_prompt: Option<String> = connection
+            .query_row(
+                "SELECT content FROM coop_messages
+                 WHERE room_id = ?1 AND session_id IS NULL AND sender_kind = 'user'
+                 ORDER BY id ASC LIMIT 1",
+                params![room_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let title = first_prompt
+            .as_deref()
+            .map(derive_session_title_from_prompt)
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "Previous session".to_string());
+
+        let (min_created, max_updated): (String, String) = connection
+            .query_row(
+                "SELECT COALESCE(MIN(created_at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        COALESCE(MAX(updated_at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 FROM coop_messages
+                 WHERE room_id = ?1 AND session_id IS NULL",
+                params![room_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+
+        connection.execute(
+            "INSERT OR IGNORE INTO coop_sessions (id, room_id, title, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, room_id, title, min_created, max_updated],
+        )?;
+        connection.execute(
+            "UPDATE coop_messages SET session_id = ?2 WHERE room_id = ?1 AND session_id IS NULL",
+            params![room_id, session_id],
+        )?;
+        connection.execute(
+            "UPDATE coop_runs SET session_id = ?2 WHERE room_id = ?1 AND session_id IS NULL",
+            params![room_id, session_id],
+        )?;
+        connection.execute(
+            "UPDATE coop_delegations SET session_id = ?2 WHERE room_id = ?1 AND session_id IS NULL",
+            params![room_id, session_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn derive_session_title_from_prompt(prompt: &str) -> String {
+    let single_line = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.is_empty() {
+        return "New session".to_string();
+    }
+    // Strip leading `@handle` / `@all` mentions when meaningful task text follows.
+    let mut tokens = single_line.split_whitespace().peekable();
+    while let Some(tok) = tokens.peek() {
+        if tok.starts_with('@') && tok.len() > 1 {
+            tokens.next();
+        } else {
+            break;
+        }
+    }
+    let remainder = tokens.collect::<Vec<_>>().join(" ");
+    let base = if remainder.is_empty() {
+        single_line
+    } else {
+        remainder
+    };
+    let mut chars = base.chars();
+    let head: String = chars.by_ref().take(48).collect();
+    if chars.next().is_some() {
+        format!("{}…", head.trim_end())
+    } else {
+        head
+    }
 }
 
 /// Canonical read-only tool preset derived directly from `crate::swarm::READ_ONLY_ACTIONS`

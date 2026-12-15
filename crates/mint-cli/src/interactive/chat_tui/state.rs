@@ -99,6 +99,9 @@ pub(crate) struct ChatViewState {
     pub(super) expanded_activity_groups: std::collections::BTreeSet<usize>,
     pub(super) hovered_activity_group: Option<usize>,
     pub(crate) active_coop_banner: Option<String>,
+    pub(crate) active_coop_context: Option<CoopViewContext>,
+    pub(crate) coop_panel_hidden: bool,
+    pub(crate) coop_hover_action: Option<CoopUiAction>,
     pub(super) active_coop_entries: std::collections::HashMap<i64, usize>,
     pub(crate) coop_mentions: Vec<(String, String)>,
 }
@@ -128,7 +131,29 @@ impl TuiHandle {
     pub fn set_coop_banner(&self, banner: Option<String>) {
         if let Ok(mut state) = self.state.lock() {
             state.active_coop_banner = banner;
+            if state.active_coop_banner.is_none() {
+                state.active_coop_context = None;
+            }
             state.active_coop_entries.clear();
+        }
+    }
+
+    pub fn set_coop_context(&self, ctx: Option<CoopViewContext>) {
+        if let Ok(mut state) = self.state.lock() {
+            if ctx.is_some() {
+                state.coop_panel_hidden = false;
+            }
+            state.coop_hover_action = None;
+            state.active_coop_context = ctx;
+            state.active_coop_entries.clear();
+        }
+    }
+
+    pub fn set_coop_session_title(&self, title: impl Into<String>) {
+        if let Ok(mut state) = self.state.lock()
+            && let Some(ctx) = state.active_coop_context.as_mut()
+        {
+            ctx.session_title = title.into();
         }
     }
 
@@ -2232,7 +2257,31 @@ impl ChatViewState {
         all_lines
     }
 
+    pub(crate) fn insert_coop_mention(&mut self, handle: &str) {
+        let clean = handle.trim().trim_start_matches('@');
+        if clean.is_empty() {
+            return;
+        }
+        let needs_leading_space = !self.composer.is_empty()
+            && self
+                .composer
+                .get(self.cursor.saturating_sub(1))
+                .is_some_and(|c| !c.is_whitespace());
+        let insert_text = if needs_leading_space {
+            format!(" @{clean} ")
+        } else {
+            format!("@{clean} ")
+        };
+        let insert_chars: Vec<char> = insert_text.chars().collect();
+        let pos = self.cursor.min(self.composer.len());
+        self.composer.splice(pos..pos, insert_chars.iter().copied());
+        self.cursor = pos + insert_chars.len();
+    }
+
     pub(super) fn banner_lines(&self, width: u16) -> Vec<Line<'static>> {
+        if self.active_coop_context.is_some() {
+            return Vec::new();
+        }
         let line1_text = format!(
             "[Mint] v{} | Active AI: {}",
             env!("CARGO_PKG_VERSION"),

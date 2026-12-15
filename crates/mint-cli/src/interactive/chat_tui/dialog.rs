@@ -108,6 +108,7 @@ pub(crate) enum DialogAnswer {
     Choice(usize),
     Choices(Vec<usize>),
     Text(String),
+    ModelSelection(ModelsPopupSelection),
     Cancel,
 }
 
@@ -366,6 +367,44 @@ impl DialogState {
         }
     }
 
+    pub fn new_models_picker(
+        config: mint_core::MintConfig,
+        title: impl Into<String>,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        let title_str = title.into();
+        Self {
+            title: title_str.clone(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: Some(ModelsPopupState::new_for_picker(
+                config,
+                title_str,
+                initial_provider,
+                current_model,
+            )),
+            memory_popup: None,
+            skill_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
     pub fn new_memory_popup(
         config: mint_core::MintConfig,
         workspace_dir: std::path::PathBuf,
@@ -484,6 +523,18 @@ impl DialogState {
                     *val = !*val;
                 }
             }
+        }
+    }
+
+    pub fn confirm_filtered_index(&mut self, filtered_idx: usize) -> Option<DialogAnswer> {
+        let filtered = self.filtered_indices();
+        let &original_idx = filtered.get(filtered_idx)?;
+        self.selected = filtered_idx;
+        if self.checked.is_some() {
+            self.toggle_checked();
+            None
+        } else {
+            Some(DialogAnswer::Choice(original_idx))
         }
     }
 

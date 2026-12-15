@@ -30,6 +30,7 @@ use unicode_width::UnicodeWidthStr;
 use super::composer::normalize_prompt_newlines;
 
 mod auth_popup;
+mod coop;
 mod dialog;
 mod memory_popup;
 mod models_popup;
@@ -49,18 +50,23 @@ mod tests;
 pub(crate) use self::state::SwarmAgentUiState;
 pub(crate) use self::{
     auth_popup::AuthPopupState,
+    coop::{CoopMemberBadge, CoopViewContext},
     dialog::{DialogAnswer, DialogState},
     memory_popup::{MemoryPopupState, MemoryPopupTab},
-    models_popup::ModelsPopupState,
+    models_popup::{ModelsPopupSelection, ModelsPopupState},
     skill_popup::{SkillPopupState, format_skill_display_path, resolve_skill_summary},
-    state::format_coop_speaker_header,
-    state::{ChatViewState, SwarmUiStatus, TuiHandle},
+    state::{ChatViewState, SwarmUiStatus, TuiHandle, format_coop_speaker_header},
     thought::ThoughtModalState,
     transcript::{TranscriptEntry, TranscriptRole},
     usage_popup::{UsagePopupState, UsagePopupTab},
 };
 use self::{
+    coop::{
+        CoopClickTarget, CoopUiAction, action_to_slash_command, coop_panel_layout,
+        resolve_coop_hover, resolve_coop_left_click, resolve_coop_right_click,
+    },
     dialog::{resume_picker_lines, theme_picker_lines},
+    models_popup::{ModelsPopupClickTarget, ModelsPopupMouseAction},
     render::{ActivityToggleTarget, PromptJumpTarget, RenderAreas, mod_layout},
     selection::{
         CopyMethod, MouseSelection, ScreenPoint, TextClipboard, TranscriptSelection,
@@ -107,6 +113,12 @@ pub(crate) struct ChatTui {
     sticky_prompt_jump: Option<PromptJumpTarget>,
     visible_prompt_jumps: Vec<PromptJumpTarget>,
     visible_activity_toggles: Vec<ActivityToggleTarget>,
+    visible_coop_targets: Vec<CoopClickTarget>,
+    dialog_area: Option<Rect>,
+    dialog_option_targets: Vec<(Rect, usize)>,
+    models_popup_targets: Vec<ModelsPopupClickTarget>,
+    pending_mouse_prompt: Option<String>,
+    suppress_next_mouse_up: bool,
     composer_area: Option<Rect>,
     watermark_area: Option<Rect>,
     clipboard: TextClipboard,
@@ -311,6 +323,12 @@ impl ChatTui {
                     sticky_prompt_jump: None,
                     visible_prompt_jumps: Vec::new(),
                     visible_activity_toggles: Vec::new(),
+                    visible_coop_targets: Vec::new(),
+                    dialog_area: None,
+                    dialog_option_targets: Vec::new(),
+                    models_popup_targets: Vec::new(),
+                    pending_mouse_prompt: None,
+                    suppress_next_mouse_up: false,
                     composer_area: None,
                     watermark_area: None,
                     clipboard: TextClipboard::default(),
@@ -368,6 +386,10 @@ impl ChatTui {
         self.sticky_prompt_jump = areas.sticky_prompt;
         self.visible_prompt_jumps = areas.visible_prompt_jumps;
         self.visible_activity_toggles = areas.visible_activity_toggles;
+        self.visible_coop_targets = areas.visible_coop_targets;
+        self.dialog_area = areas.dialog_area;
+        self.dialog_option_targets = areas.dialog_option_targets;
+        self.models_popup_targets = areas.models_popup_targets;
         self.composer_area = areas.composer;
         self.watermark_area = areas.watermark;
         if invalidated {
@@ -380,6 +402,7 @@ impl ChatTui {
         &mut self,
         mouse: event::MouseEvent,
         state: &mut ChatViewState,
+        allow_coop_actions: bool,
     ) -> Result<bool> {
         use event::{MouseButton, MouseEventKind};
 
@@ -392,6 +415,7 @@ impl ChatTui {
         }
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                self.suppress_next_mouse_up = false;
                 let inside_frame = self
                     .last_frame
                     .as_ref()
@@ -434,13 +458,34 @@ impl ChatTui {
                 Ok(self.mouse_selection.dragging)
             }
             MouseEventKind::Up(MouseButton::Left) => {
+                if self.suppress_next_mouse_up {
+                    self.suppress_next_mouse_up = false;
+                    self.clear_mouse_selection();
+                    return Ok(true);
+                }
                 if let Some(selected) = self.transcript_selection.as_mut() {
                     selected.update(point);
                     selected.dragging = false;
                 }
                 if !self.mouse_selection.finish(point) {
                     self.transcript_selection = None;
-                    if activate_activity_toggle(state, &self.visible_activity_toggles, point)
+                    let pos = Position::new(point.column, point.row);
+                    if allow_coop_actions
+                        && let Some(action) = resolve_coop_left_click(&self.visible_coop_targets, pos)
+                    {
+                        match action {
+                            CoopUiAction::Mention(handle) => state.insert_coop_mention(&handle),
+                            CoopUiAction::ToggleTeamPanel => {
+                                state.coop_panel_hidden = !state.coop_panel_hidden;
+                            }
+                            other => {
+                                if let Some(cmd) = action_to_slash_command(&other) {
+                                    self.pending_mouse_prompt = Some(cmd);
+                                }
+                            }
+                        }
+                        self.clear_mouse_selection();
+                    } else if activate_activity_toggle(state, &self.visible_activity_toggles, point)
                         || activate_visible_prompt_jump(state, &self.visible_prompt_jumps, point)
                     {
                         self.clear_mouse_selection();
@@ -478,6 +523,16 @@ impl ChatTui {
                     })
                     .unwrap_or_default();
                 if text.trim().is_empty() {
+                    if allow_coop_actions {
+                        let pos = Position::new(point.column, point.row);
+                        if let Some(handle) =
+                            resolve_coop_right_click(&self.visible_coop_targets, pos)
+                        {
+                            self.pending_mouse_prompt = Some(format!("/co-op agent @{handle}"));
+                            self.clear_mouse_selection();
+                            return Ok(true);
+                        }
+                    }
                     return Ok(false);
                 }
                 if text.len() > COPY_LIMIT {
@@ -497,21 +552,28 @@ impl ChatTui {
                 Ok(true)
             }
             MouseEventKind::Moved => {
+                let pos = Position::new(point.column, point.row);
                 let hovered = self
                     .visible_activity_toggles
                     .iter()
-                    .find(|t| t.area.contains(Position::new(point.column, point.row)))
+                    .find(|t| t.area.contains(pos))
                     .map(|t| t.group_key);
+                let coop_hovered = resolve_coop_hover(&self.visible_coop_targets, pos);
+                let mut changed = false;
                 if state.hovered_activity_group != hovered {
                     state.hovered_activity_group = hovered;
-                    Ok(true)
-                } else {
-                    Ok(false)
+                    changed = true;
                 }
+                if state.coop_hover_action != coop_hovered {
+                    state.coop_hover_action = coop_hovered;
+                    changed = true;
+                }
+                Ok(changed)
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 self.clear_mouse_selection();
                 state.hovered_activity_group = None;
+                state.coop_hover_action = None;
                 Ok(false)
             }
             _ => Ok(false),
@@ -850,7 +912,7 @@ impl ChatTui {
             if let event::Event::Mouse(m) = input_event
                 && m.kind == event::MouseEventKind::Moved
             {
-                if self.handle_selection_mouse(m, &mut state)? {
+                if self.handle_selection_mouse(m, &mut state, true)? {
                     redraw = true;
                 }
                 continue;
@@ -881,7 +943,14 @@ impl ChatTui {
                         watermark_started = Some(std::time::Instant::now());
                         continue;
                     }
-                    if self.handle_selection_mouse(m, &mut state)? {
+                    if self.handle_selection_mouse(m, &mut state, true)? {
+                        if let Some(cmd) = self.pending_mouse_prompt.take() {
+                            return Ok(Some(InteractiveInput {
+                                text: cmd,
+                                pasted_image: None,
+                                switch_mode: false,
+                            }));
+                        }
                         continue;
                     }
                     route_mouse_wheel(
@@ -921,6 +990,13 @@ impl ChatTui {
 
                     self.clear_mouse_selection();
 
+                    if key.code == KeyCode::F(4)
+                        && state.dialog.is_none()
+                        && state.active_coop_context.is_some()
+                    {
+                        state.coop_panel_hidden = !state.coop_panel_hidden;
+                        continue;
+                    }
                     if key.code == KeyCode::F(7) && state.dialog.is_none() {
                         state.mods_open = !state.mods_open;
                         state.mod_input = None;
@@ -1274,6 +1350,169 @@ impl ChatTui {
         }
     }
 
+    fn handle_dialog_mouse(
+        &mut self,
+        mouse: event::MouseEvent,
+        state: &mut ChatViewState,
+        allow_outside_dismiss: bool,
+    ) -> bool {
+        use event::{MouseButton, MouseEventKind};
+        let Some(dialog) = state.dialog.as_mut() else {
+            return false;
+        };
+        let pos = Position::new(mouse.column, mouse.row);
+
+        if let Some(models) = dialog.models_popup.as_mut() {
+            match mouse.kind {
+                MouseEventKind::Moved => {
+                    let hit = self
+                        .models_popup_targets
+                        .iter()
+                        .find(|t| t.area.contains(pos))
+                        .map(|t| t.action.clone());
+                    if models.hovered_action != hit {
+                        models.hovered_action = hit.clone();
+                    }
+                    if let Some(ModelsPopupMouseAction::SelectRow(idx)) = hit {
+                        if models.selected != idx {
+                            models.selected = idx;
+                            models.sync_effort_from_selected_row();
+                        }
+                    }
+                    // Consume hover inside the modal so underlying Co-op targets don't highlight.
+                    return true;
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(action) = self
+                        .models_popup_targets
+                        .iter()
+                        .find(|t| t.area.contains(pos))
+                        .map(|t| t.action.clone())
+                    {
+                        match action {
+                            ModelsPopupMouseAction::SelectTab(idx) => {
+                                models.select_tab(idx);
+                            }
+                            ModelsPopupMouseAction::SetEffort(key) => {
+                                models.set_effort(key);
+                            }
+                            ModelsPopupMouseAction::SetOpenRouterFilter(filter) => {
+                                models.set_openrouter_filter(filter);
+                            }
+                            ModelsPopupMouseAction::SelectRow(idx) => {
+                                models.selected = idx;
+                                if let Some(answer) = models.apply_selection() {
+                                    if let Some(dialog) = state.dialog.take() {
+                                        let _ = dialog.reply.send(answer);
+                                    }
+                                    self.suppress_next_mouse_up = true;
+                                }
+                            }
+                        }
+                        self.clear_mouse_selection();
+                        return true;
+                    }
+                    if allow_outside_dismiss
+                        && let Some(area) = self.dialog_area
+                        && !area.contains(pos)
+                    {
+                        if let Some(dialog) = state.dialog.take() {
+                            let _ = dialog.reply.send(DialogAnswer::Cancel);
+                        }
+                        self.suppress_next_mouse_up = true;
+                        self.clear_mouse_selection();
+                        return true;
+                    }
+                    return false;
+                }
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                    if self.dialog_area.is_some_and(|area| area.contains(pos)) {
+                        match mouse.kind {
+                            MouseEventKind::ScrollUp => models.move_selection_up(),
+                            MouseEventKind::ScrollDown => models.move_selection_down(),
+                            _ => {}
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+
+        if dialog.input.is_some()
+            || dialog.usage_popup.is_some()
+            || dialog.auth_popup.is_some()
+            || dialog.memory_popup.is_some()
+            || dialog.skill_popup.is_some()
+            || dialog.resume_picker.is_some()
+            || dialog.theme_picker.is_some()
+        {
+            return false;
+        }
+        match mouse.kind {
+            MouseEventKind::Moved => {
+                if let Some(&(_, filtered_idx)) = self
+                    .dialog_option_targets
+                    .iter()
+                    .find(|(rect, _)| rect.contains(pos))
+                {
+                    if dialog.selected != filtered_idx {
+                        dialog.selected = filtered_idx;
+                    }
+                    return true;
+                }
+                false
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(&(_, filtered_idx)) = self
+                    .dialog_option_targets
+                    .iter()
+                    .find(|(rect, _)| rect.contains(pos))
+                {
+                    if let Some(answer) = dialog.confirm_filtered_index(filtered_idx) {
+                        if let Some(dialog) = state.dialog.take() {
+                            let _ = dialog.reply.send(answer);
+                        }
+                        self.suppress_next_mouse_up = true;
+                    }
+                    self.clear_mouse_selection();
+                    return true;
+                }
+                // Clicking outside the dialog dismisses regular pickers (same as Esc).
+                if allow_outside_dismiss
+                    && let Some(area) = self.dialog_area
+                    && !area.contains(pos)
+                    && dialog.checked.is_none()
+                    && !dialog.is_tool_details
+                {
+                    if let Some(dialog) = state.dialog.take() {
+                        let _ = dialog.reply.send(DialogAnswer::Cancel);
+                    }
+                    self.suppress_next_mouse_up = true;
+                    self.clear_mouse_selection();
+                    return true;
+                }
+                false
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                if self.dialog_area.is_some_and(|area| area.contains(pos))
+                    && dialog.body_max_scroll.get() == 0
+                    && !dialog.options.is_empty()
+                {
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => dialog.select_up(),
+                        MouseEventKind::ScrollDown => dialog.select_down(),
+                        _ => {}
+                    }
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn handle_dialog_event(
         &mut self,
         input_event: event::Event,
@@ -1281,7 +1520,10 @@ impl ChatTui {
     ) -> Result<()> {
         match input_event {
             event::Event::Mouse(mouse) => {
-                if !self.handle_selection_mouse(mouse, state)? {
+                if self.handle_dialog_mouse(mouse, state, true) {
+                    return Ok(());
+                }
+                if !self.handle_selection_mouse(mouse, state, false)? {
                     route_mouse_wheel(
                         state,
                         mouse.kind,
@@ -1468,6 +1710,34 @@ impl ChatTui {
         }
     }
 
+    pub fn pick_model_popup(
+        &mut self,
+        handle: &TuiHandle,
+        config: &mut mint_core::MintConfig,
+        title: &str,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+    ) -> Result<Option<ModelsPopupSelection>> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_models_picker(
+                config.clone(),
+                title,
+                initial_provider,
+                current_model,
+                reply,
+            ));
+        }
+        let answer = self.wait_for_dialog_answer(handle, response)?;
+        if let Ok(reloaded) = mint_core::load_config() {
+            *config = reloaded;
+        }
+        match answer {
+            DialogAnswer::ModelSelection(selection) => Ok(Some(selection)),
+            _ => Ok(None),
+        }
+    }
+
     pub fn show_memory_popup(
         &mut self,
         handle: &TuiHandle,
@@ -1633,7 +1903,10 @@ impl ChatTui {
                     event::Event::Resize(_, _) => self.clear_mouse_selection(),
                     event::Event::Mouse(mouse) => {
                         if let Ok(mut state) = handle.state.lock() {
-                            if self.handle_selection_mouse(mouse, &mut state)? {
+                            if self.handle_dialog_mouse(mouse, &mut state, false) {
+                                continue;
+                            }
+                            if self.handle_selection_mouse(mouse, &mut state, false)? {
                                 continue;
                             }
                             route_mouse_wheel(

@@ -9,10 +9,10 @@ use uuid::Uuid;
 use crate::memory::normalize_sqlite_utc_timestamp;
 use crate::{MemoryError, MemoryStore};
 
-use super::schema::provider_identity;
+use super::schema::{derive_session_title_from_prompt, provider_identity};
 use super::types::{
     CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopMessage, CoopRoom, CoopRoomDraft,
-    CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind,
+    CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind, CoopSession,
 };
 
 #[derive(Clone)]
@@ -178,7 +178,11 @@ impl CoopStore {
             params![agent_id],
         )?;
         let dm_room_id = dm_room_id_for_agent(agent_id);
+        conn.execute("DELETE FROM coop_delegations WHERE room_id = ?1", params![dm_room_id])?;
         conn.execute("DELETE FROM coop_messages WHERE room_id = ?1", params![dm_room_id])?;
+        conn.execute("DELETE FROM coop_runs WHERE room_id = ?1", params![dm_room_id])?;
+        conn.execute("DELETE FROM coop_sessions WHERE room_id = ?1", params![dm_room_id])?;
+        conn.execute("DELETE FROM coop_room_members WHERE room_id = ?1", params![dm_room_id])?;
         conn.execute("DELETE FROM coop_rooms WHERE id = ?1", params![dm_room_id])?;
         let deleted = conn.execute("DELETE FROM coop_agents WHERE id = ?1", params![agent_id])?;
         Ok(deleted > 0)
@@ -359,8 +363,116 @@ impl CoopStore {
         conn.execute("DELETE FROM coop_delegations WHERE room_id = ?1", params![room_id])?;
         conn.execute("DELETE FROM coop_messages WHERE room_id = ?1", params![room_id])?;
         conn.execute("DELETE FROM coop_runs WHERE room_id = ?1", params![room_id])?;
+        conn.execute("DELETE FROM coop_sessions WHERE room_id = ?1", params![room_id])?;
         conn.execute("DELETE FROM coop_room_members WHERE room_id = ?1", params![room_id])?;
         let deleted = conn.execute("DELETE FROM coop_rooms WHERE id = ?1", params![room_id])?;
+        Ok(deleted > 0)
+    }
+
+    // ── Room Sessions ──
+
+    pub fn list_sessions(&self, room_id: &str) -> Result<Vec<CoopSession>, MemoryError> {
+        let conn = self.memory.connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT s.id, s.room_id, s.title, s.created_at, s.updated_at,
+                    (SELECT COUNT(*) FROM coop_messages m WHERE m.session_id = s.id) AS msg_count,
+                    (SELECT content FROM coop_messages m WHERE m.session_id = s.id ORDER BY m.id DESC LIMIT 1) AS last_preview
+             FROM coop_sessions s
+             WHERE s.room_id = ?1
+             ORDER BY s.updated_at DESC, s.created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![room_id], map_session_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn get_session(&self, session_id: &str) -> Result<Option<CoopSession>, MemoryError> {
+        let conn = self.memory.connection()?;
+        conn.query_row(
+            "SELECT s.id, s.room_id, s.title, s.created_at, s.updated_at,
+                    (SELECT COUNT(*) FROM coop_messages m WHERE m.session_id = s.id) AS msg_count,
+                    (SELECT content FROM coop_messages m WHERE m.session_id = s.id ORDER BY m.id DESC LIMIT 1) AS last_preview
+             FROM coop_sessions s
+             WHERE s.id = ?1",
+            params![session_id],
+            map_session_row,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn ensure_default_session(&self, room_id: &str) -> Result<CoopSession, MemoryError> {
+        let existing = self.list_sessions(room_id)?;
+        if let Some(first) = existing.into_iter().next() {
+            return Ok(first);
+        }
+        self.create_session(room_id, None)
+    }
+
+    pub fn create_session(
+        &self,
+        room_id: &str,
+        title: Option<&str>,
+    ) -> Result<CoopSession, MemoryError> {
+        if self.get_room(room_id)?.is_none() {
+            return Err(MemoryError::Coop(format!(
+                "Co-op room '{room_id}' not found"
+            )));
+        }
+        let clean_title = title
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("New session");
+        let id = format!("sess-{}", Uuid::new_v4().simple());
+        let conn = self.memory.connection()?;
+        conn.execute(
+            "INSERT INTO coop_sessions (id, room_id, title)
+             VALUES (?1, ?2, ?3)",
+            params![id, room_id, clean_title],
+        )?;
+        self.get_session(&id)?
+            .ok_or_else(|| MemoryError::Coop("Failed to read back created Co-op session".into()))
+    }
+
+    pub fn rename_session(
+        &self,
+        session_id: &str,
+        title: &str,
+    ) -> Result<CoopSession, MemoryError> {
+        let clean_title = title.trim();
+        if clean_title.is_empty() {
+            return Err(MemoryError::Coop("Session title cannot be empty".into()));
+        }
+        let conn = self.memory.connection()?;
+        let updated = conn.execute(
+            "UPDATE coop_sessions
+             SET title = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?1",
+            params![session_id, clean_title],
+        )?;
+        if updated == 0 {
+            return Err(MemoryError::Coop(format!(
+                "Co-op session '{session_id}' not found"
+            )));
+        }
+        self.get_session(session_id)?
+            .ok_or_else(|| MemoryError::Coop("Failed to read back renamed Co-op session".into()))
+    }
+
+    pub fn delete_session(&self, session_id: &str) -> Result<bool, MemoryError> {
+        let conn = self.memory.connection()?;
+        conn.execute(
+            "DELETE FROM coop_delegations WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_messages WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_runs WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        let deleted = conn.execute("DELETE FROM coop_sessions WHERE id = ?1", params![session_id])?;
         Ok(deleted > 0)
     }
 
@@ -397,40 +509,61 @@ impl CoopStore {
     }
 
     pub fn list_messages(&self, room_id: &str, limit: usize) -> Result<Vec<CoopMessage>, MemoryError> {
+        self.list_messages_for_session(room_id, None, limit)
+    }
+
+    pub fn list_messages_for_session(
+        &self,
+        room_id: &str,
+        session_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CoopMessage>, MemoryError> {
+        let resolved_session = match session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => Some(sid.to_string()),
+            None => self.list_sessions(room_id)?.into_iter().next().map(|s| s.id),
+        };
         let conn = self.memory.connection()?;
         let cap = limit.clamp(1, 500) as i64;
-        let mut stmt = conn.prepare(
-            "SELECT id, room_id, run_id, sender_kind, agent_id, agent_handle, agent_name,
-                    agent_role, agent_color, agent_avatar, provider, model, content, status,
-                    agent_activity_json, parent_message_id, created_at, updated_at
-             FROM (
-                SELECT * FROM coop_messages WHERE room_id = ?1 ORDER BY id DESC LIMIT ?2
-             )
-             ORDER BY id ASC",
-        )?;
 
         let mut delegations_by_run: HashMap<String, Vec<CoopDelegationTask>> = HashMap::new();
-        let mut del_stmt = conn.prepare(
-            "SELECT id, run_id, agent_id, agent_handle, agent_name, instruction, status, summary, elapsed_ms
-             FROM coop_delegations
-             WHERE room_id = ?1
-             ORDER BY created_at ASC, id ASC",
-        )?;
-        for row in del_stmt.query_map(params![room_id], map_delegation_row)? {
-            let task = row?;
-            delegations_by_run
-                .entry(task.run_id.clone())
-                .or_default()
-                .push(task);
+        if let Some(ref sid) = resolved_session {
+            let mut del_stmt = conn.prepare(
+                "SELECT id, run_id, agent_id, agent_handle, agent_name, instruction, status, summary, elapsed_ms
+                 FROM coop_delegations
+                 WHERE room_id = ?1 AND session_id = ?2
+                 ORDER BY created_at ASC, id ASC",
+            )?;
+            for row in del_stmt.query_map(params![room_id, sid], map_delegation_row)? {
+                let task = row?;
+                delegations_by_run
+                    .entry(task.run_id.clone())
+                    .or_default()
+                    .push(task);
+            }
+        } else {
+            let mut del_stmt = conn.prepare(
+                "SELECT id, run_id, agent_id, agent_handle, agent_name, instruction, status, summary, elapsed_ms
+                 FROM coop_delegations
+                 WHERE room_id = ?1
+                 ORDER BY created_at ASC, id ASC",
+            )?;
+            for row in del_stmt.query_map(params![room_id], map_delegation_row)? {
+                let task = row?;
+                delegations_by_run
+                    .entry(task.run_id.clone())
+                    .or_default()
+                    .push(task);
+            }
         }
 
-        let mut attached_runs = std::collections::HashSet::new();
-        let rows = stmt.query_map(params![room_id, cap], |row| {
-            let sender_raw: String = row.get(3)?;
-            let status_raw: String = row.get(13)?;
-            let created_raw: String = row.get(16)?;
-            let updated_raw: String = row.get(17)?;
-            let run_id: Option<String> = row.get(2)?;
+        let map_row = |row: &rusqlite::Row<'_>,
+                       attached_runs: &mut std::collections::HashSet<String>|
+         -> Result<CoopMessage, rusqlite::Error> {
+            let sender_raw: String = row.get(4)?;
+            let status_raw: String = row.get(14)?;
+            let created_raw: String = row.get(17)?;
+            let updated_raw: String = row.get(18)?;
+            let run_id: Option<String> = row.get(3)?;
             let sender_kind = CoopSenderKind::parse(&sender_raw);
             let delegations = if sender_kind == CoopSenderKind::User {
                 run_id
@@ -445,26 +578,57 @@ impl CoopStore {
             Ok(CoopMessage {
                 id: row.get(0)?,
                 room_id: row.get(1)?,
+                session_id: row.get(2)?,
                 run_id,
                 sender_kind,
-                agent_id: row.get(4)?,
-                agent_handle: row.get(5)?,
-                agent_name: row.get(6)?,
-                agent_role: row.get(7)?,
-                agent_color: row.get(8)?,
-                agent_avatar: row.get(9)?,
-                provider: row.get(10)?,
-                model: row.get(11)?,
-                content: row.get(12)?,
+                agent_id: row.get(5)?,
+                agent_handle: row.get(6)?,
+                agent_name: row.get(7)?,
+                agent_role: row.get(8)?,
+                agent_color: row.get(9)?,
+                agent_avatar: row.get(10)?,
+                provider: row.get(11)?,
+                model: row.get(12)?,
+                content: row.get(13)?,
                 status: CoopRunStatus::parse(&status_raw),
-                agent_activity_json: row.get(14)?,
+                agent_activity_json: row.get(15)?,
                 delegations,
-                parent_message_id: row.get(15)?,
+                parent_message_id: row.get(16)?,
                 created_at: normalize_sqlite_utc_timestamp(&created_raw),
                 updated_at: normalize_sqlite_utc_timestamp(&updated_raw),
             })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        };
+
+        let mut attached_runs = std::collections::HashSet::new();
+        if let Some(ref sid) = resolved_session {
+            let mut stmt = conn.prepare(
+                "SELECT id, room_id, session_id, run_id, sender_kind, agent_id, agent_handle, agent_name,
+                        agent_role, agent_color, agent_avatar, provider, model, content, status,
+                        agent_activity_json, parent_message_id, created_at, updated_at
+                 FROM (
+                    SELECT * FROM coop_messages WHERE room_id = ?1 AND session_id = ?2 ORDER BY id DESC LIMIT ?3
+                 )
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map(params![room_id, sid, cap], |row| {
+                map_row(row, &mut attached_runs)
+            })?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, room_id, session_id, run_id, sender_kind, agent_id, agent_handle, agent_name,
+                        agent_role, agent_color, agent_avatar, provider, model, content, status,
+                        agent_activity_json, parent_message_id, created_at, updated_at
+                 FROM (
+                    SELECT * FROM coop_messages WHERE room_id = ?1 ORDER BY id DESC LIMIT ?2
+                 )
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map(params![room_id, cap], |row| {
+                map_row(row, &mut attached_runs)
+            })?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        }
     }
 
     pub fn create_run(
@@ -474,11 +638,22 @@ impl CoopStore {
         trigger_message_id: i64,
         mode: &str,
     ) -> Result<(), MemoryError> {
+        self.create_run_in_session(run_id, room_id, None, trigger_message_id, mode)
+    }
+
+    pub fn create_run_in_session(
+        &self,
+        run_id: &str,
+        room_id: &str,
+        session_id: Option<&str>,
+        trigger_message_id: i64,
+        mode: &str,
+    ) -> Result<(), MemoryError> {
         let conn = self.memory.connection()?;
         conn.execute(
-            "INSERT INTO coop_runs (id, room_id, trigger_message_id, mode, status)
-             VALUES (?1, ?2, ?3, ?4, 'running')",
-            params![run_id, room_id, trigger_message_id, mode],
+            "INSERT INTO coop_runs (id, room_id, session_id, trigger_message_id, mode, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'running')",
+            params![run_id, room_id, session_id, trigger_message_id, mode],
         )?;
         Ok(())
     }
@@ -500,13 +675,51 @@ impl CoopStore {
         run_id: &str,
         content: &str,
     ) -> Result<CoopMessage, MemoryError> {
+        let session = self.ensure_default_session(room_id)?;
+        self.insert_user_message_in_session(room_id, &session.id, run_id, content)
+    }
+
+    pub fn insert_user_message_in_session(
+        &self,
+        room_id: &str,
+        session_id: &str,
+        run_id: &str,
+        content: &str,
+    ) -> Result<CoopMessage, MemoryError> {
         let conn = self.memory.connection()?;
         conn.execute(
-            "INSERT INTO coop_messages (room_id, run_id, sender_kind, content, status)
-             VALUES (?1, ?2, 'user', ?3, 'completed')",
-            params![room_id, run_id, content],
+            "INSERT INTO coop_messages (room_id, session_id, run_id, sender_kind, content, status)
+             VALUES (?1, ?2, ?3, 'user', ?4, 'completed')",
+            params![room_id, session_id, run_id, content],
         )?;
         let id = conn.last_insert_rowid();
+        // Auto-title session from the first user prompt if still using the default placeholder.
+        let current_title: Option<String> = conn
+            .query_row(
+                "SELECT title FROM coop_sessions WHERE id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(title) = current_title {
+            let trimmed = title.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("new session") {
+                let derived = derive_session_title_from_prompt(content);
+                conn.execute(
+                    "UPDATE coop_sessions
+                     SET title = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1",
+                    params![session_id, derived],
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE coop_sessions
+                     SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1",
+                    params![session_id],
+                )?;
+            }
+        }
         conn.execute(
             "UPDATE coop_rooms SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
             params![room_id],
@@ -524,14 +737,38 @@ impl CoopStore {
         model: &str,
         parent_message_id: Option<i64>,
     ) -> Result<CoopMessage, MemoryError> {
+        let session = self.ensure_default_session(room_id)?;
+        self.insert_agent_message_in_session(
+            room_id,
+            &session.id,
+            run_id,
+            agent,
+            provider,
+            model,
+            parent_message_id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_agent_message_in_session(
+        &self,
+        room_id: &str,
+        session_id: &str,
+        run_id: &str,
+        agent: &CoopAgent,
+        provider: &str,
+        model: &str,
+        parent_message_id: Option<i64>,
+    ) -> Result<CoopMessage, MemoryError> {
         let conn = self.memory.connection()?;
         conn.execute(
             "INSERT INTO coop_messages
-                (room_id, run_id, sender_kind, agent_id, agent_handle, agent_name, agent_role,
+                (room_id, session_id, run_id, sender_kind, agent_id, agent_handle, agent_name, agent_role,
                  agent_color, agent_avatar, provider, model, content, status, parent_message_id)
-             VALUES (?1, ?2, 'agent', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '', 'streaming', ?11)",
+             VALUES (?1, ?2, ?3, 'agent', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', 'streaming', ?12)",
             params![
                 room_id,
+                session_id,
                 run_id,
                 agent.id,
                 agent.handle,
@@ -578,6 +815,12 @@ impl CoopStore {
             ],
         )?;
         conn.execute(
+            "UPDATE coop_sessions
+             SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = (SELECT session_id FROM coop_messages WHERE id = ?1)",
+            params![message_id],
+        )?;
+        conn.execute(
             "UPDATE coop_rooms
              SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              WHERE id = (SELECT room_id FROM coop_messages WHERE id = ?1)",
@@ -592,11 +835,20 @@ impl CoopStore {
         room_id: &str,
         task: &CoopDelegationTask,
     ) -> Result<(), MemoryError> {
+        self.save_delegation_in_session(room_id, None, task)
+    }
+
+    pub fn save_delegation_in_session(
+        &self,
+        room_id: &str,
+        session_id: Option<&str>,
+        task: &CoopDelegationTask,
+    ) -> Result<(), MemoryError> {
         let conn = self.memory.connection()?;
         conn.execute(
             "INSERT INTO coop_delegations
-                (id, run_id, room_id, agent_id, agent_handle, agent_name, instruction, status, summary, elapsed_ms, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                (id, run_id, room_id, session_id, agent_id, agent_handle, agent_name, instruction, status, summary, elapsed_ms, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
              ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status,
                 summary = excluded.summary,
@@ -606,6 +858,7 @@ impl CoopStore {
                 task.id,
                 task.run_id,
                 room_id,
+                session_id,
                 task.agent_id,
                 task.agent_handle,
                 task.agent_name,
@@ -621,34 +874,35 @@ impl CoopStore {
     fn get_message(&self, message_id: i64) -> Result<Option<CoopMessage>, MemoryError> {
         let conn = self.memory.connection()?;
         conn.query_row(
-            "SELECT id, room_id, run_id, sender_kind, agent_id, agent_handle, agent_name,
+            "SELECT id, room_id, session_id, run_id, sender_kind, agent_id, agent_handle, agent_name,
                     agent_role, agent_color, agent_avatar, provider, model, content, status,
                     agent_activity_json, parent_message_id, created_at, updated_at
              FROM coop_messages WHERE id = ?1",
             params![message_id],
             |row| {
-                let sender_raw: String = row.get(3)?;
-                let status_raw: String = row.get(13)?;
-                let created_raw: String = row.get(16)?;
-                let updated_raw: String = row.get(17)?;
+                let sender_raw: String = row.get(4)?;
+                let status_raw: String = row.get(14)?;
+                let created_raw: String = row.get(17)?;
+                let updated_raw: String = row.get(18)?;
                 Ok(CoopMessage {
                     id: row.get(0)?,
                     room_id: row.get(1)?,
-                    run_id: row.get(2)?,
+                    session_id: row.get(2)?,
+                    run_id: row.get(3)?,
                     sender_kind: CoopSenderKind::parse(&sender_raw),
-                    agent_id: row.get(4)?,
-                    agent_handle: row.get(5)?,
-                    agent_name: row.get(6)?,
-                    agent_role: row.get(7)?,
-                    agent_color: row.get(8)?,
-                    agent_avatar: row.get(9)?,
-                    provider: row.get(10)?,
-                    model: row.get(11)?,
-                    content: row.get(12)?,
+                    agent_id: row.get(5)?,
+                    agent_handle: row.get(6)?,
+                    agent_name: row.get(7)?,
+                    agent_role: row.get(8)?,
+                    agent_color: row.get(9)?,
+                    agent_avatar: row.get(10)?,
+                    provider: row.get(11)?,
+                    model: row.get(12)?,
+                    content: row.get(13)?,
                     status: CoopRunStatus::parse(&status_raw),
-                    agent_activity_json: row.get(14)?,
+                    agent_activity_json: row.get(15)?,
                     delegations: Vec::new(),
-                    parent_message_id: row.get(15)?,
+                    parent_message_id: row.get(16)?,
                     created_at: normalize_sqlite_utc_timestamp(&created_raw),
                     updated_at: normalize_sqlite_utc_timestamp(&updated_raw),
                 })
@@ -720,6 +974,25 @@ fn map_agent_row(row: &rusqlite::Row<'_>) -> Result<CoopAgent, rusqlite::Error> 
         system_prompt: row.get(8)?,
         tools,
         source_subagent: row.get(10)?,
+        created_at: normalize_sqlite_utc_timestamp(&created_raw),
+        updated_at: normalize_sqlite_utc_timestamp(&updated_raw),
+    })
+}
+
+fn map_session_row(row: &rusqlite::Row<'_>) -> Result<CoopSession, rusqlite::Error> {
+    let created_raw: String = row.get(3)?;
+    let updated_raw: String = row.get(4)?;
+    let count_raw: i64 = row.get(5)?;
+    let preview_raw: Option<String> = row.get(6)?;
+    Ok(CoopSession {
+        id: row.get(0)?,
+        room_id: row.get(1)?,
+        title: row.get(2)?,
+        message_count: usize::try_from(count_raw).unwrap_or(0),
+        last_message_preview: preview_raw
+            .as_deref()
+            .map(|raw| truncate_preview(raw, 80))
+            .filter(|s| !s.is_empty()),
         created_at: normalize_sqlite_utc_timestamp(&created_raw),
         updated_at: normalize_sqlite_utc_timestamp(&updated_raw),
     })

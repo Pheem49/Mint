@@ -2672,6 +2672,10 @@ export const {
   coopSaveRoom,
   coopDeleteRoom,
   coopOpenDm,
+  coopListSessions,
+  coopCreateSession,
+  coopRenameSession,
+  coopDeleteSession,
   coopListMessages,
   coopStreamMessage,
   coopCancelRun,
@@ -2690,7 +2694,7 @@ export const { getConversationSources, saveSourceAttachments } = createSourcesTr
 // Enforce compile-time check against the shared platform interface
 const _apiCheck: MintPlatformApi = {
   listLibrary, getLibraryItem, setLibraryTrashed, removeLibraryItem, readLibraryFile,
-  coopListAgents, coopSaveAgent, coopDeleteAgent, coopImportSubagent, coopListRooms, coopSaveRoom, coopDeleteRoom, coopOpenDm, coopListMessages, coopStreamMessage, coopCancelRun,
+  coopListAgents, coopSaveAgent, coopDeleteAgent, coopImportSubagent, coopListRooms, coopSaveRoom, coopDeleteRoom, coopOpenDm, coopListSessions, coopCreateSession, coopRenameSession, coopDeleteSession, coopListMessages, coopStreamMessage, coopCancelRun,
   subagentsListLive, subagentsGetLive, subagentsStopLive, subagentsMessageLive, subscribeLiveSubagents,
   getConversationSources, saveSourceAttachments,
   modsOperation,

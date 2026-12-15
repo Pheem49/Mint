@@ -99,6 +99,7 @@ pub struct InteractiveSession {
     pub history: Vec<String>,          // previously submitted input lines, oldest first
     pub jobs: BackgroundJobs,          // /bg jobs running (or finished) outside the prompt loop
     pub active_coop_room: Option<String>, // active Co-op channel/DM room id when in /co-op mode
+    pub active_coop_session: Option<String>, // active Co-op room session id (isolates context per task)
 }
 
 pub struct InteractiveInput {
@@ -192,6 +193,7 @@ async fn run_interactive_coop_turn(
         .map_err(|e| anyhow::anyhow!("Failed to open Co-op store: {e}"))?;
     let request = mint_core::coop::CoopTurnRequest {
         room_id: room_id.clone(),
+        session_id: session.active_coop_session.clone(),
         prompt: prompt.clone(),
         workspace_path: Some(session.current_dir.to_string_lossy().to_string()),
         user_name: None,
@@ -204,8 +206,20 @@ async fn run_interactive_coop_turn(
         let agent_names_by_id: Arc<Mutex<std::collections::HashMap<String, String>>> =
             Arc::new(Mutex::new(std::collections::HashMap::new()));
         let emit_names = agent_names_by_id.clone();
+        let resolved_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let emit_session_id = resolved_session_id.clone();
 
         let emit = Arc::new(move |event: mint_core::coop::CoopEvent| match event {
+            mint_core::coop::CoopEvent::RunStarted {
+                session_id,
+                session_title,
+                ..
+            } => {
+                if let Ok(mut guard) = emit_session_id.lock() {
+                    *guard = Some(session_id);
+                }
+                emit_handle.set_coop_session_title(session_title);
+            }
             mint_core::coop::CoopEvent::DelegationPlanned { tasks, .. } => {
                 let summary: Vec<String> = tasks
                     .iter()
@@ -313,12 +327,24 @@ async fn run_interactive_coop_turn(
         if let Ok(rules) = approve_rules_for_sync.lock() {
             session.config.permission_rules = rules.clone();
         }
+        if let Ok(guard) = resolved_session_id.lock()
+            && let Some(sid) = guard.as_ref()
+        {
+            session.active_coop_session = Some(sid.clone());
+        }
         let queued = handle.take_queued();
         let draft = handle.draft();
         result?.map_err(|e| anyhow::anyhow!(e))?;
         Ok((queued, draft))
     } else {
-        let emit = Arc::new(|event: mint_core::coop::CoopEvent| match event {
+        let resolved_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let emit_session_id = resolved_session_id.clone();
+        let emit = Arc::new(move |event: mint_core::coop::CoopEvent| match event {
+            mint_core::coop::CoopEvent::RunStarted { session_id, .. } => {
+                if let Ok(mut guard) = emit_session_id.lock() {
+                    *guard = Some(session_id);
+                }
+            }
             mint_core::coop::CoopEvent::AgentFinished { message, .. } => {
                 println!(
                     "\n[{} · {}]\n{}\n",
@@ -342,6 +368,11 @@ async fn run_interactive_coop_turn(
         mint_core::coop::run_coop_turn(&session.config, &store, request, approve, emit)
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
+        if let Ok(guard) = resolved_session_id.lock()
+            && let Some(sid) = guard.as_ref()
+        {
+            session.active_coop_session = Some(sid.clone());
+        }
         Ok((Vec::new(), None))
     }
 }
@@ -571,6 +602,7 @@ pub async fn run_interactive_chat_with_session(
         history: load_prompt_history(),
         jobs: BackgroundJobs::new(),
         active_coop_room: None,
+        active_coop_session: None,
     };
 
     crate::companion_navigation::configure(&session.chat_id);

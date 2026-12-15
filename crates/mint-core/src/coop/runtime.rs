@@ -287,8 +287,26 @@ where
     }
 
     let workspace_root = resolve_workspace_root(&room, request.workspace_path.as_deref());
+    let active_session = match request
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(sid) => match store.get_session(sid).map_err(|e| e.to_string())? {
+            Some(found) if found.room_id == room.id => found,
+            _ => store
+                .ensure_default_session(&room.id)
+                .map_err(|e| e.to_string())?,
+        },
+        None => store
+            .ensure_default_session(&room.id)
+            .map_err(|e| e.to_string())?,
+    };
+    let session_id = active_session.id.clone();
+
     let history = store
-        .list_messages(&room.id, 24)
+        .list_messages_for_session(&room.id, Some(&session_id), 24)
         .unwrap_or_default();
 
     let run_id = format!("run-{}", Uuid::new_v4().simple());
@@ -309,13 +327,21 @@ where
     };
 
     let user_msg = store
-        .insert_user_message(&room.id, &run_id, &prompt)
+        .insert_user_message_in_session(&room.id, &session_id, &run_id, &prompt)
         .map_err(|e| e.to_string())?;
-    let _ = store.create_run(&run_id, &room.id, user_msg.id, mode_label);
+    let _ = store.create_run_in_session(&run_id, &room.id, Some(&session_id), user_msg.id, mode_label);
+    let session_title = store
+        .get_session(&session_id)
+        .ok()
+        .flatten()
+        .map(|s| s.title)
+        .unwrap_or(active_session.title);
 
     emit(CoopEvent::RunStarted {
         run_id: run_id.clone(),
         room_id: room.id.clone(),
+        session_id: session_id.clone(),
+        session_title,
         mode: mode_label.to_string(),
         user_message: user_msg.clone(),
     });
@@ -329,6 +355,7 @@ where
                     config,
                     store,
                     &room,
+                    &session_id,
                     &run_id,
                     user_msg.id,
                     &workspace_root,
@@ -357,6 +384,7 @@ where
                     config,
                     store,
                     &room,
+                    &session_id,
                     &run_id,
                     user_msg.id,
                     &workspace_root,
@@ -386,7 +414,7 @@ where
                     })
                     .collect();
                 for t in &tasks {
-                    let _ = store.save_delegation(&room.id, t);
+                    let _ = store.save_delegation_in_session(&room.id, Some(&session_id), t);
                 }
                 emit(CoopEvent::DelegationPlanned {
                     run_id: run_id.clone(),
@@ -404,6 +432,7 @@ where
                     config,
                     store,
                     &room,
+                    &session_id,
                     &run_id,
                     user_msg.id,
                     &workspace_root,
@@ -422,6 +451,7 @@ where
                     config,
                     store,
                     &room,
+                    &session_id,
                     &members,
                     &run_id,
                     user_msg.id,
@@ -440,6 +470,7 @@ where
                     config,
                     store,
                     &room,
+                    &session_id,
                     &members,
                     &run_id,
                     user_msg.id,
@@ -503,6 +534,7 @@ async fn run_lead_mode<Approve, Emit>(
     config: &MintConfig,
     store: &CoopStore,
     room: &CoopRoom,
+    session_id: &str,
     members: &[CoopAgent],
     run_id: &str,
     trigger_message_id: i64,
@@ -559,6 +591,7 @@ where
             config,
             store,
             room,
+            session_id,
             run_id,
             trigger_message_id,
             workspace_root,
@@ -604,7 +637,7 @@ where
                 summary: None,
                 elapsed_ms: None,
             };
-            let _ = store.save_delegation(&room.id, &task);
+            let _ = store.save_delegation_in_session(&room.id, Some(session_id), &task);
             planned_tasks.push(task.clone());
             batch.push((teammate, assignment.task, Some(task)));
         }
@@ -621,12 +654,15 @@ where
         tasks: planned_tasks,
     });
 
-    // Reload recent history so teammates also see the Lead's reply!
-    let updated_history = store.list_messages(&room.id, 24).unwrap_or_else(|_| history.to_vec());
+    // Reload recent history from THIS session only so teammates see the Lead's reply without cross-session bleed!
+    let updated_history = store
+        .list_messages_for_session(&room.id, Some(session_id), 24)
+        .unwrap_or_else(|_| history.to_vec());
     let (w_ok, w_fail) = execute_agent_batch(
         config,
         store,
         room,
+        session_id,
         run_id,
         trigger_message_id,
         workspace_root,
@@ -649,6 +685,7 @@ async fn run_broadcast_mode<Approve, Emit>(
     config: &MintConfig,
     store: &CoopStore,
     room: &CoopRoom,
+    session_id: &str,
     members: &[CoopAgent],
     run_id: &str,
     trigger_message_id: i64,
@@ -702,7 +739,7 @@ where
             summary: None,
             elapsed_ms: None,
         };
-        let _ = store.save_delegation(&room.id, &task);
+        let _ = store.save_delegation_in_session(&room.id, Some(session_id), &task);
         planned_tasks.push(task.clone());
         batch.push((member, task_text, Some(task)));
     }
@@ -720,6 +757,7 @@ where
         config,
         store,
         room,
+        session_id,
         run_id,
         trigger_message_id,
         workspace_root,
@@ -800,6 +838,7 @@ async fn execute_agent_batch<Approve, Emit>(
     config: &MintConfig,
     store: &CoopStore,
     room: &CoopRoom,
+    session_id: &str,
     run_id: &str,
     trigger_message_id: i64,
     workspace_root: &Path,
@@ -825,6 +864,7 @@ where
             let cfg = config.clone();
             let st = store.clone();
             let rm = room.clone();
+            let sid = session_id.to_string();
             let rid = run_id.to_string();
             let root = workspace_root.to_path_buf();
             let hist = history.to_vec();
@@ -843,7 +883,7 @@ where
                 if run_control::cancelled() {
                     if let Some(mut task) = delegation {
                         task.status = CoopRunStatus::Cancelled;
-                        let _ = st.save_delegation(&rm.id, &task);
+                        let _ = st.save_delegation_in_session(&rm.id, Some(&sid), &task);
                         emit_cb(CoopEvent::DelegationUpdated {
                             run_id: rid.clone(),
                             room_id: rm.id.clone(),
@@ -856,6 +896,7 @@ where
                     &cfg,
                     &st,
                     &rm,
+                    &sid,
                     &rid,
                     trigger_message_id,
                     &root,
@@ -888,6 +929,7 @@ async fn execute_single_agent<Approve, Emit>(
     config: &MintConfig,
     store: &CoopStore,
     room: &CoopRoom,
+    session_id: &str,
     run_id: &str,
     trigger_message_id: i64,
     workspace_root: &Path,
@@ -916,7 +958,7 @@ where
 
     if let Some(ref mut task) = delegation {
         task.status = CoopRunStatus::Running;
-        let _ = store.save_delegation(&room.id, task);
+        let _ = store.save_delegation_in_session(&room.id, Some(session_id), task);
         emit(CoopEvent::DelegationUpdated {
             run_id: run_id.to_string(),
             room_id: room.id.clone(),
@@ -924,8 +966,9 @@ where
         });
     }
 
-    let msg_row = match store.insert_agent_message(
+    let msg_row = match store.insert_agent_message_in_session(
         &room.id,
+        session_id,
         run_id,
         agent,
         &provider_name,
@@ -975,8 +1018,9 @@ where
 
     let perms = AgentPermissions::from_tools(agent.tools.as_deref());
     let agent_chat_id = format!(
-        "{}::subagent::{}::{}",
+        "{}::session::{}::subagent::{}::{}",
         coop_room_chat_id(&room.id),
+        session_id,
         agent.id,
         run_id
     );
@@ -1125,7 +1169,7 @@ where
                 task.status = CoopRunStatus::Completed;
                 task.elapsed_ms = Some(elapsed_ms);
                 task.summary = Some(display_content.chars().take(180).collect());
-                let _ = store.save_delegation(&room.id, &task);
+                let _ = store.save_delegation_in_session(&room.id, Some(session_id), &task);
                 emit(CoopEvent::DelegationUpdated {
                     run_id: run_id.to_string(),
                     room_id: room.id.clone(),
@@ -1169,7 +1213,7 @@ where
                 task.status = status;
                 task.elapsed_ms = Some(elapsed_ms);
                 task.summary = Some(err_msg.chars().take(180).collect());
-                let _ = store.save_delegation(&room.id, &task);
+                let _ = store.save_delegation_in_session(&room.id, Some(session_id), &task);
                 emit(CoopEvent::DelegationUpdated {
                     run_id: run_id.to_string(),
                     room_id: room.id.clone(),
