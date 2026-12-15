@@ -67,6 +67,20 @@ shown by `mint web --tailscale` and try again.
   </tr>
 </table>
 
+### Co-op Multi-Agent Workspace
+<table width="100%">
+  <tr>
+    <td align="center" width="50%"><b>Desktop &amp; Web Co-op Rooms</b></td>
+    <td align="center" width="50%"><b>Full-Screen TUI (`/co-op`)</b></td>
+  </tr>
+  <tr>
+    <td><img src="../assets/Mint_Coop.png" alt="Co-op Desktop and Web multi-agent rooms" /></td>
+    <td><img src="../assets/Mint_Coop_TUI.png" alt="Co-op Full-Screen TUI" /></td>
+  </tr>
+</table>
+
+Run `/co-op` in the terminal (or open **Co-op** in Desktop / Web) to collaborate with multiple AI agents in shared channels (`#general`, custom rooms) or Direct Messages. Each room supports isolated **Room Sessions** (`/co-op sessions`, `/co-op new-session`) so you can start fresh tasks without mixing context, per-agent model & **Thinking Effort** controls, and mouse-interactive navigation in the full-screen TUI.
+
 ## Desktop Assistant
 
 The desktop app adds Spotlight, a system tray widget, and a background

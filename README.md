@@ -31,6 +31,17 @@ with a choice of cloud providers or local models through Ollama.
   </tr>
 </table>
 
+<table width="100%">
+  <tr>
+    <th width="50%">Co-op Multi-Agent Workspace (Desktop &amp; Web)</th>
+    <th width="50%">Co-op Interactive TUI</th>
+  </tr>
+  <tr>
+    <td><img src="assets/Mint_Coop.png" alt="Mint Co-op multi-agent workspace with per-room sessions" /></td>
+    <td><img src="assets/Mint_Coop_TUI.png" alt="Mint Co-op mouse-interactive full-screen TUI" /></td>
+  </tr>
+</table>
+
 [Release notes](Release_Note.md) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/Pheem49/Mint/discussions)
 
 ## Install
@@ -87,6 +98,9 @@ Use `/help` to explore commands. See the [usage guide](docs/USAGE.md) for more.
 
 - **Code and verify:** inspect files, navigate symbols, edit code, run tests,
   and delegate focused work to subagents, with Git checkpoints and approval gates.
+- **Collaborate in Co-op rooms:** orchestrate multiple models and CLI agents together
+  (Lead-led, Broadcast, or Direct Messages) with isolated per-room sessions,
+  per-agent Thinking Effort controls, and mouse-interactive TUI + Desktop/Web parity.
 - **Work across interfaces:** use the full-screen terminal, native Desktop,
   Web UI, or messaging bridges, backed by the same Rust core.
 - **Choose your models:** connect OpenAI, Anthropic, Gemini, Ollama,
