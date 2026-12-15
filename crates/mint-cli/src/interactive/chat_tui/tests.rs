@@ -287,6 +287,7 @@ mod dialog_tests {
         let tui = TuiHandle {
             state: Arc::clone(&state),
             interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(Mutex::new(Vec::new())),
         };
         let mut events = vec![
@@ -327,6 +328,7 @@ mod dialog_tests {
         let tui = TuiHandle {
             state: Arc::clone(&state),
             interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(Mutex::new(Vec::new())),
         };
         let update = mint_core::AgentProgress::ExecutionUpdate {
@@ -1738,17 +1740,187 @@ mod dialog_tests {
     }
 
     #[test]
-    fn queued_message_shows_in_composer_bottom_title() {
+    fn queued_message_shows_in_queue_tray_above_composer() {
         let mut state = ChatViewState::default();
-        state.queued_count = 1;
-        state.queued_preview = Some("run next test".into());
+        state.queued_items = vec!["run next test".into()];
         let rendered = thought_screen(&state, 80, 24).join("\n");
-        assert!(rendered.contains("Queued (1): \"run next test\" · Ctrl+D drop"));
+        assert!(rendered.contains("▸ Queued (1)"));
+        assert!(rendered.contains("[↵ Send now · Ctrl+S]"));
+        assert!(rendered.contains("[✕ Drop · Ctrl+D]"));
+        assert!(rendered.contains("1. run next test"));
 
-        state.queued_count = 2;
-        state.queued_preview = Some("deploy app".into());
+        state.queued_items = vec![
+            "run next test".into(),
+            "deploy app".into(),
+            "check logs".into(),
+            "notify team".into(),
+        ];
         let rendered2 = thought_screen(&state, 80, 24).join("\n");
-        assert!(rendered2.contains("Queued (2): \"deploy app\" · Ctrl+D drop"));
+        assert!(rendered2.contains("▸ Queued (4)"));
+        assert!(rendered2.contains("1. run next test"));
+        assert!(rendered2.contains("2. deploy app"));
+        assert!(rendered2.contains("+2 more queued…"));
+    }
+
+    #[test]
+    fn queue_tray_mouse_clicks_send_now_and_drop() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        handle.seed_queued(vec!["first".into(), "second".into()]);
+
+        let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|frame| {
+                areas = state.lock().unwrap().render(frame);
+            })
+            .unwrap();
+        assert_eq!(areas.queue_tray_targets.len(), 2);
+
+        let drop_rect = areas
+            .queue_tray_targets
+            .iter()
+            .find(|(_, a)| *a == QueueTrayAction::Drop)
+            .map(|(r, _)| *r)
+            .expect("Drop button target");
+        let send_rect = areas
+            .queue_tray_targets
+            .iter()
+            .find(|(_, a)| *a == QueueTrayAction::SendNow)
+            .map(|(r, _)| *r)
+            .expect("SendNow button target");
+
+        // Left-clicking Drop removes "second".
+        {
+            let mut guard = state.lock().unwrap();
+            let handled = handle_queue_tray_mouse(
+                &areas.queue_tray_targets,
+                event::MouseEvent {
+                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                    column: drop_rect.x,
+                    row: drop_rect.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                &handle,
+                &mut guard,
+                false,
+            );
+            assert!(handled);
+            assert_eq!(guard.queued_items, vec!["first".to_string()]);
+        }
+        assert!(!handle.take_force_send());
+
+        // Left-clicking Send now triggers Force Send.
+        {
+            let mut guard = state.lock().unwrap();
+            let handled = handle_queue_tray_mouse(
+                &areas.queue_tray_targets,
+                event::MouseEvent {
+                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                    column: send_rect.x,
+                    row: send_rect.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                &handle,
+                &mut guard,
+                false,
+            );
+            assert!(handled);
+        }
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["first".to_string()]);
+    }
+
+    #[test]
+    fn busy_composer_force_send_interrupts_and_keeps_queue() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        handle.seed_queued(vec!["เสร็จยังอะ".into()]);
+
+        {
+            let mut guard = state.lock().unwrap();
+            assert_eq!(guard.queued_items, vec!["เสร็จยังอะ".to_string()]);
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+                80,
+                false,
+            );
+        }
+
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["เสร็จยังอะ".to_string()]);
+    }
+
+    #[test]
+    fn busy_composer_force_send_with_ctrl_enter_and_empty_alt_enter() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+
+        // Typing text + Ctrl+Enter queues it and triggers force-send immediately.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.replace_composer(0..0, "send this now");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+                80,
+                false,
+            );
+            assert!(guard.composer.is_empty());
+        }
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["send this now".to_string()]);
+
+        // Alt+Enter with non-empty composer still inserts a newline (not force-send).
+        handle.seed_queued(vec!["queued one".into()]);
+        {
+            let mut guard = state.lock().unwrap();
+            guard.replace_composer(0..0, "line1");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+                80,
+                false,
+            );
+            assert_eq!(guard.composer_text(), "line1\n");
+        }
+        assert!(!handle.take_interrupted());
+        assert!(!handle.take_force_send());
+
+        // Alt+Enter with empty composer + queued item triggers force-send.
+        {
+            let mut guard = state.lock().unwrap();
+            let len = guard.composer.len();
+            guard.replace_composer(0..len, "");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+                80,
+                false,
+            );
+        }
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["queued one".to_string()]);
+    }
+
+    #[test]
+    fn restore_queued_to_composer_preserves_messages_and_existing_draft() {
+        let mut state = ChatViewState::default();
+        state.replace_composer(0..0, "draft tail");
+        state.restore_queued_to_composer(&["first queued".into(), "second queued".into()]);
+        assert_eq!(
+            state.composer_text(),
+            "first queued\nsecond queued\ndraft tail"
+        );
     }
 
     #[test]

@@ -55,6 +55,19 @@ pub const DIM: &str = terminal_theme::ANSI_MUTED;
 pub const ERROR: &str = terminal_theme::ANSI_ERROR;
 pub const WARN: &str = terminal_theme::ANSI_WARNING;
 
+#[derive(Debug, Default)]
+pub(crate) struct TurnOutcome {
+    /// Queued follow-up messages captured before the turn ended.
+    pub queued: Vec<String>,
+    /// Unsubmitted draft text remaining in the composer.
+    pub draft: Option<String>,
+    /// True when the user triggered Force Send (interrupt current turn and
+    /// immediately dispatch the queued message(s)).
+    pub force_send: bool,
+    /// Present when the turn ended with an error or interruption.
+    pub error: Option<anyhow::Error>,
+}
+
 pub(crate) async fn run_code_agent_with_saved_image(
     task: &str,
     current_dir: &Path,
@@ -62,13 +75,14 @@ pub(crate) async fn run_code_agent_with_saved_image(
     image_data_uri: Option<String>,
     video_data_uri: Option<String>,
     options: agent::AgentOptions,
-) -> Result<(Vec<String>, Option<String>)> {
+) -> TurnOutcome {
     // Follow-up messages the user typed into the queueing box while this
     // turn was still running (see `agent::run_code_agent_with_options`)
-    // land here; the caller is responsible for dispatching them. On error
-    // the queue is dropped along with the interrupted turn.
+    // land here; the caller is responsible for dispatching or restoring them
+    // even when the turn is interrupted or fails.
     let queue = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let draft = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let tui_handle = options.tui.clone();
     let target_chat_id = options
         .chat_id
         .clone()
@@ -96,25 +110,53 @@ pub(crate) async fn run_code_agent_with_saved_image(
         std::sync::Arc::clone(&draft),
     )
     .await;
-    result?;
-    // This turn just committed a row to the session's chat_id
-    // — raise live_sync's watermark past it so the next poll tick doesn't mistake
-    // the user's own just-sent message for one that arrived from another surface.
-    if let Ok(memory) = mint_core::MemoryStore::open_default()
-        && let Ok(rows) = memory.recent_interactions_for_chat(
-            &mint_core::scoped_chat_id(&target_chat_id, Some(&current_dir.to_string_lossy())),
-            1,
-        )
-        && let Some(row) = rows.first()
-    {
-        mint_core::live_sync::note_own_interaction(row.id);
-    }
-    let queued = queue
+    let force_send = tui_handle
+        .as_ref()
+        .map(|tui| tui.take_force_send())
+        .unwrap_or(false);
+    let mut queued = queue
         .lock()
         .map(|mut q| std::mem::take(&mut *q))
         .unwrap_or_default();
-    let draft = draft.lock().map(|mut d| d.take()).unwrap_or_default();
-    Ok((queued, draft))
+    if let Some(tui) = tui_handle.as_ref() {
+        queued.extend(tui.take_queued());
+    }
+    let draft = draft
+        .lock()
+        .map(|mut d| d.take())
+        .unwrap_or_default()
+        .or_else(|| tui_handle.as_ref().and_then(|tui| tui.draft()));
+    match result {
+        Ok(_) => {
+            // This turn just committed a row to the session's chat_id
+            // — raise live_sync's watermark past it so the next poll tick doesn't mistake
+            // the user's own just-sent message for one that arrived from another surface.
+            if let Ok(memory) = mint_core::MemoryStore::open_default()
+                && let Ok(rows) = memory.recent_interactions_for_chat(
+                    &mint_core::scoped_chat_id(
+                        &target_chat_id,
+                        Some(&current_dir.to_string_lossy()),
+                    ),
+                    1,
+                )
+                && let Some(row) = rows.first()
+            {
+                mint_core::live_sync::note_own_interaction(row.id);
+            }
+            TurnOutcome {
+                queued,
+                draft,
+                force_send,
+                error: None,
+            }
+        }
+        Err(error) => TurnOutcome {
+            queued,
+            draft,
+            force_send,
+            error: Some(error),
+        },
+    }
 }
 
 pub(crate) fn apply_temporary_model_override(config: &mut MintConfig, model_str: &str) {

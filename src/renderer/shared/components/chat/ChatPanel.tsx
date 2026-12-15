@@ -1240,6 +1240,16 @@ export default function ChatPanel({
 
   const submitOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    const isForceSendShortcut =
+      (event.ctrlKey || event.metaKey || event.altKey) &&
+      queuedPrompts.length > 0 &&
+      !message.trim() &&
+      Boolean(onSteerQueuedPrompt)
+    if (isForceSendShortcut) {
+      event.preventDefault()
+      onSteerQueuedPrompt?.(queuedPrompts[0].id)
+      return
+    }
     event.preventDefault()
     event.currentTarget.form?.requestSubmit()
   }

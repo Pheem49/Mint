@@ -1606,6 +1606,13 @@ pub async fn run_code_agent_with_options(
                 .or_else(|| (!status.draft.is_empty()).then(|| status.draft.iter().collect()));
         }
         clear_live_status(&mut status);
+    } else if let Some(tui) = options.tui.as_ref() {
+        if let Ok(mut out) = queued_out.lock() {
+            *out = tui.take_queued();
+        }
+        if let Ok(mut out) = draft_out.lock() {
+            *out = tui.draft();
+        }
     }
     let mut res = res.map_err(|e| anyhow!("{}", e))?;
     if let Ok(status) = live_status.lock() {

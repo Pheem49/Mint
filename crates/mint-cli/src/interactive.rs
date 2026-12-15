@@ -129,7 +129,8 @@ async fn run_interactive_agent_turn(
     session: &mut InteractiveSession,
     pinned_mcp_server: Option<String>,
     tui: &mut Option<FullScreenUi>,
-) -> Result<(Vec<String>, Option<String>)> {
+    pending_inputs: &mut std::collections::VecDeque<String>,
+) -> crate::TurnOutcome {
     let mut options = agent::AgentOptions {
         fast_mode: session.fast_mode,
         plan_mode: session.plan_mode,
@@ -141,7 +142,15 @@ async fn run_interactive_agent_turn(
     };
     let image = session.pending_image.take();
     if let Some((terminal, state, handle)) = tui.as_mut() {
-        terminal.resume()?;
+        if let Err(error) = terminal.resume() {
+            return crate::TurnOutcome {
+                error: Some(error),
+                ..Default::default()
+            };
+        }
+        if !pending_inputs.is_empty() {
+            handle.seed_queued(pending_inputs.drain(..));
+        }
         options.tui = Some(handle.clone());
         let current_dir = session.current_dir.clone();
         let config = session.config.clone();
@@ -161,7 +170,15 @@ async fn run_interactive_agent_turn(
             session.plan_mode = state.plan_mode;
             state.advance_sync_cursor();
         }
-        result?
+        match result {
+            Ok(outcome) => outcome,
+            Err(error) => crate::TurnOutcome {
+                queued: handle.take_queued(),
+                draft: handle.draft(),
+                force_send: handle.take_force_send(),
+                error: Some(error),
+            },
+        }
     } else {
         crate::run_code_agent_with_saved_image(
             &task,
@@ -183,14 +200,79 @@ fn report_interactive_turn_error(tui: &Option<FullScreenUi>, error: &anyhow::Err
     }
 }
 
+/// Applies the result of a completed, interrupted, or force-sent turn:
+/// - **Force Send** (`Ctrl+S` / `Ctrl+Enter` / `Alt+Enter`): interrupts the
+///   active turn and dispatches the queued message(s) immediately.
+/// - **Normal interrupt / error** (`Esc`, `Ctrl+C`, API failure): preserves
+///   queued message(s) by restoring them into the composer instead of dropping
+///   them.
+/// - **Normal completion**: enqueues any follow-up prompts for the next turn.
+fn apply_turn_outcome(
+    outcome: crate::TurnOutcome,
+    pending_inputs: &mut std::collections::VecDeque<String>,
+    pending_draft: &mut Option<String>,
+    tui: &Option<FullScreenUi>,
+) {
+    if outcome.force_send {
+        if outcome.error.is_some() {
+            if let Some((_, _, handle)) = tui {
+                handle.push_notice("Interrupted current turn · Sending queued message…");
+            } else {
+                println!("{DIM}Interrupted current turn · Sending queued message…{RESET}");
+            }
+        }
+        pending_inputs.extend(outcome.queued);
+        *pending_draft = outcome.draft;
+        return;
+    }
+
+    if let Some(error) = outcome.error {
+        report_interactive_turn_error(tui, &error);
+        if !outcome.queued.is_empty() {
+            let count = outcome.queued.len();
+            let label = if count == 1 {
+                "1 queued message".to_string()
+            } else {
+                format!("{count} queued messages")
+            };
+            if let Some((_, _, handle)) = tui {
+                handle.restore_queued_to_composer(&outcome.queued);
+                handle.set_notice(format!("Restored {label} to input"));
+            } else {
+                let mut combined = outcome.queued.join("\n");
+                if let Some(existing) = outcome.draft.filter(|d| !d.is_empty()) {
+                    combined.push('\n');
+                    combined.push_str(&existing);
+                }
+                *pending_draft = Some(combined);
+                println!("{DIM}Restored {label} to input{RESET}");
+            }
+        } else {
+            *pending_draft = outcome.draft;
+        }
+        return;
+    }
+
+    pending_inputs.extend(outcome.queued);
+    *pending_draft = outcome.draft;
+}
+
 async fn run_interactive_coop_turn(
     prompt: String,
     room_id: String,
     session: &mut InteractiveSession,
     tui: &mut Option<FullScreenUi>,
-) -> Result<(Vec<String>, Option<String>)> {
-    let store = mint_core::coop::CoopStore::open_default()
-        .map_err(|e| anyhow::anyhow!("Failed to open Co-op store: {e}"))?;
+    pending_inputs: &mut std::collections::VecDeque<String>,
+) -> crate::TurnOutcome {
+    let store = match mint_core::coop::CoopStore::open_default() {
+        Ok(store) => store,
+        Err(e) => {
+            return crate::TurnOutcome {
+                error: Some(anyhow::anyhow!("Failed to open Co-op store: {e}")),
+                ..Default::default()
+            };
+        }
+    };
     let request = mint_core::coop::CoopTurnRequest {
         room_id: room_id.clone(),
         session_id: session.active_coop_session.clone(),
@@ -202,6 +284,9 @@ async fn run_interactive_coop_turn(
 
     if let Some((terminal, _state, handle)) = tui.as_mut() {
         handle.clear_coop_swarm();
+        if !pending_inputs.is_empty() {
+            handle.seed_queued(pending_inputs.drain(..));
+        }
         let emit_handle = handle.clone();
         let agent_names_by_id: Arc<Mutex<std::collections::HashMap<String, String>>> =
             Arc::new(Mutex::new(std::collections::HashMap::new()));
@@ -334,8 +419,18 @@ async fn run_interactive_coop_turn(
         }
         let queued = handle.take_queued();
         let draft = handle.draft();
-        result?.map_err(|e| anyhow::anyhow!(e))?;
-        Ok((queued, draft))
+        let force_send = handle.take_force_send();
+        let error = match result {
+            Ok(Ok(_)) => None,
+            Ok(Err(e)) => Some(anyhow::anyhow!(e)),
+            Err(e) => Some(e),
+        };
+        crate::TurnOutcome {
+            queued,
+            draft,
+            force_send,
+            error,
+        }
     } else {
         let resolved_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let emit_session_id = resolved_session_id.clone();
@@ -365,15 +460,19 @@ async fn run_interactive_coop_turn(
                 Ok(mint_core::ApprovalOutcome::Denied)
             },
         );
-        mint_core::coop::run_coop_turn(&session.config, &store, request, approve, emit)
+        let error = mint_core::coop::run_coop_turn(&session.config, &store, request, approve, emit)
             .await
-            .map_err(|e| anyhow::anyhow!(e))?;
+            .err()
+            .map(|e| anyhow::anyhow!(e));
         if let Ok(guard) = resolved_session_id.lock()
             && let Some(sid) = guard.as_ref()
         {
             session.active_coop_session = Some(sid.clone());
         }
-        Ok((Vec::new(), None))
+        crate::TurnOutcome {
+            error,
+            ..Default::default()
+        }
     }
 }
 
@@ -1010,20 +1109,15 @@ pub async fn run_interactive_chat_with_session(
                     ui.push_notice(notice);
                     drop(ui);
 
-                    match run_interactive_agent_turn(
+                    let outcome = run_interactive_agent_turn(
                         task_with_skill,
                         &mut session,
                         pinned_mcp_server.clone(),
                         &mut tui,
+                        &mut pending_inputs,
                     )
-                    .await
-                    {
-                        Ok((queued, draft)) => {
-                            pending_inputs.extend(queued);
-                            pending_draft = draft;
-                        }
-                        Err(error) => report_interactive_turn_error(&tui, &error),
-                    }
+                    .await;
+                    apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
                 } else {
                     ui.push_notice(format!("{DIM}Skill '{}' cancelled{RESET}", skill.name));
                 }
@@ -1058,20 +1152,15 @@ pub async fn run_interactive_chat_with_session(
             }
             Some(SlashResult::ForwardToAgent(task)) => {
                 println!();
-                match run_interactive_agent_turn(
+                let outcome = run_interactive_agent_turn(
                     task,
                     &mut session,
                     pinned_mcp_server.clone(),
                     &mut tui,
+                    &mut pending_inputs,
                 )
-                .await
-                {
-                    Ok((queued, draft)) => {
-                        pending_inputs.extend(queued);
-                        pending_draft = draft;
-                    }
-                    Err(error) => report_interactive_turn_error(&tui, &error),
-                }
+                .await;
+                apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
                 continue;
             }
             None => {} // Not a slash command, fall through
@@ -1079,13 +1168,15 @@ pub async fn run_interactive_chat_with_session(
 
         // If currently inside a Co-op room (/co-op), route non-slash messages to the Co-op team runtime.
         if let Some(room_id) = session.active_coop_room.clone() {
-            match run_interactive_coop_turn(query_str, room_id, &mut session, &mut tui).await {
-                Ok((queued, draft)) => {
-                    pending_inputs.extend(queued);
-                    pending_draft = draft;
-                }
-                Err(error) => report_interactive_turn_error(&tui, &error),
-            }
+            let outcome = run_interactive_coop_turn(
+                query_str,
+                room_id,
+                &mut session,
+                &mut tui,
+                &mut pending_inputs,
+            )
+            .await;
+            apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
             continue;
         }
 
@@ -1093,20 +1184,15 @@ pub async fn run_interactive_chat_with_session(
         // Note: /code is fully handled by handle_slash_command above
         // (its "/code" arm always returns Some(...)), so no separate
         // "/code " fallback is needed here.
-        match run_interactive_agent_turn(
+        let outcome = run_interactive_agent_turn(
             query_str,
             &mut session,
             pinned_mcp_server.clone(),
             &mut tui,
+            &mut pending_inputs,
         )
-        .await
-        {
-            Ok((queued, draft)) => {
-                pending_inputs.extend(queued);
-                pending_draft = draft;
-            }
-            Err(error) => report_interactive_turn_error(&tui, &error),
-        }
+        .await;
+        apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
     }
 
     Ok(())
@@ -1185,5 +1271,35 @@ mod tests {
             let truncated = truncate_utf8(thai_input, len);
             assert!(!truncated.is_empty());
         }
+    }
+
+    #[test]
+    fn apply_turn_outcome_force_send_dispatches_queue_despite_interrupt_error() {
+        let mut pending_inputs = std::collections::VecDeque::new();
+        let mut pending_draft = None;
+        let outcome = crate::TurnOutcome {
+            queued: vec!["เสร็จยังอะ".into()],
+            draft: Some("partial".into()),
+            force_send: true,
+            error: Some(anyhow::anyhow!("interrupted by user (Esc / Ctrl+C)")),
+        };
+        apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &None);
+        assert_eq!(pending_inputs.into_iter().collect::<Vec<_>>(), vec!["เสร็จยังอะ"]);
+        assert_eq!(pending_draft.as_deref(), Some("partial"));
+    }
+
+    #[test]
+    fn apply_turn_outcome_normal_interrupt_restores_queue_instead_of_dropping() {
+        let mut pending_inputs = std::collections::VecDeque::new();
+        let mut pending_draft = None;
+        let outcome = crate::TurnOutcome {
+            queued: vec!["เสร็จยังอะ".into()],
+            draft: Some("draft".into()),
+            force_send: false,
+            error: Some(anyhow::anyhow!("interrupted by user (Esc / Ctrl+C)")),
+        };
+        apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &None);
+        assert!(pending_inputs.is_empty(), "Esc should not auto-send queued items");
+        assert_eq!(pending_draft.as_deref(), Some("เสร็จยังอะ\ndraft"));
     }
 }

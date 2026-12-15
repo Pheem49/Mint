@@ -88,8 +88,8 @@ pub(crate) struct ChatViewState {
     pub(super) tool_viewer: Option<usize>,
     pub(super) watermark_frame: u8,
     pub(super) watermark_animating: bool,
-    pub(crate) queued_count: usize,
-    pub(crate) queued_preview: Option<String>,
+    pub(crate) queued_items: Vec<String>,
+    pub(super) hovered_queue_action: Option<QueueTrayAction>,
     pub(crate) theme: crate::terminal_theme::TuiTheme,
     pub(super) assistant_pacer: Option<crate::agent::ProgressiveMarkdownPacer>,
     pub(super) active_assistant_entry: Option<usize>,
@@ -114,10 +114,17 @@ pub(crate) fn format_coop_speaker_header(agent_name: &str, agent_role: &str, mod
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueueTrayAction {
+    SendNow,
+    Drop,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct TuiHandle {
     pub(crate) state: Arc<Mutex<ChatViewState>>,
     pub(super) interrupted: Arc<AtomicBool>,
+    pub(super) force_send: Arc<AtomicBool>,
     pub(super) queued: Arc<Mutex<Vec<String>>>,
 }
 
@@ -457,11 +464,33 @@ impl TuiHandle {
     pub fn take_interrupted(&self) -> bool {
         self.interrupted.swap(false, Ordering::Relaxed)
     }
+    pub fn request_force_send(&self) {
+        self.force_send.store(true, Ordering::Relaxed);
+        self.interrupted.store(true, Ordering::Relaxed);
+    }
+    pub fn take_force_send(&self) -> bool {
+        self.force_send.swap(false, Ordering::Relaxed)
+    }
+    pub fn seed_queued(&self, items: impl IntoIterator<Item = String>) {
+        if let Ok(mut queued) = self.queued.lock() {
+            queued.extend(items);
+            let snapshot = queued.clone();
+            drop(queued);
+            if let Ok(mut state) = self.state.lock() {
+                state.queued_items = snapshot;
+            }
+        }
+    }
     pub fn take_queued(&self) -> Vec<String> {
         self.queued
             .lock()
             .map(|mut queued| std::mem::take(&mut *queued))
             .unwrap_or_default()
+    }
+    pub fn restore_queued_to_composer(&self, queued: &[String]) {
+        if let Ok(mut state) = self.state.lock() {
+            state.restore_queued_to_composer(queued);
+        }
     }
     pub fn draft(&self) -> Option<String> {
         self.state
@@ -1019,6 +1048,19 @@ impl ChatViewState {
         self.expanded_paste = None;
         self.cursor = 0;
         text
+    }
+    pub(crate) fn restore_queued_to_composer(&mut self, queued: &[String]) {
+        if queued.is_empty() {
+            return;
+        }
+        let mut combined = queued.join("\n");
+        let existing = self.composer_text();
+        if !existing.is_empty() {
+            combined.push('\n');
+            combined.push_str(&existing);
+        }
+        let len = self.composer.len();
+        self.replace_composer(0..len, &combined);
     }
     pub(super) fn open_paste(&mut self) -> bool {
         let Some(index) = self

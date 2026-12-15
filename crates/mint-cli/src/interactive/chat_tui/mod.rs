@@ -68,6 +68,7 @@ use self::{
     dialog::{resume_picker_lines, theme_picker_lines},
     models_popup::{ModelsPopupClickTarget, ModelsPopupMouseAction},
     render::{ActivityToggleTarget, PromptJumpTarget, RenderAreas, mod_layout},
+    state::QueueTrayAction,
     selection::{
         CopyMethod, MouseSelection, ScreenPoint, TextClipboard, TranscriptSelection,
         apply_mouse_selection, input_index_at, selected_cells_match, selected_screen_text,
@@ -117,6 +118,7 @@ pub(crate) struct ChatTui {
     dialog_area: Option<Rect>,
     dialog_option_targets: Vec<(Rect, usize)>,
     models_popup_targets: Vec<ModelsPopupClickTarget>,
+    queue_tray_targets: Vec<(Rect, QueueTrayAction)>,
     pending_mouse_prompt: Option<String>,
     suppress_next_mouse_up: bool,
     composer_area: Option<Rect>,
@@ -327,6 +329,7 @@ impl ChatTui {
                     dialog_area: None,
                     dialog_option_targets: Vec::new(),
                     models_popup_targets: Vec::new(),
+                    queue_tray_targets: Vec::new(),
                     pending_mouse_prompt: None,
                     suppress_next_mouse_up: false,
                     composer_area: None,
@@ -390,6 +393,7 @@ impl ChatTui {
         self.dialog_area = areas.dialog_area;
         self.dialog_option_targets = areas.dialog_option_targets;
         self.models_popup_targets = areas.models_popup_targets;
+        self.queue_tray_targets = areas.queue_tray_targets;
         self.composer_area = areas.composer;
         self.watermark_area = areas.watermark;
         if invalidated {
@@ -1346,6 +1350,7 @@ impl ChatTui {
         TuiHandle {
             state,
             interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -1870,8 +1875,12 @@ impl ChatTui {
             let mut revealing = false;
             if let Ok(mut state) = handle.state.lock() {
                 if let Ok(queued) = handle.queued.lock() {
-                    state.queued_count = queued.len();
-                    state.queued_preview = queued.last().cloned();
+                    if state.queued_items != *queued {
+                        state.queued_items = queued.clone();
+                        if state.queued_items.is_empty() {
+                            state.hovered_queue_action = None;
+                        }
+                    }
                 }
                 state.tick_assistant_reveal_if_due(std::time::Duration::from_millis(18));
                 revealing = state.has_pending_assistant_reveal();
@@ -1888,8 +1897,8 @@ impl ChatTui {
                     }
                     still_revealing = state.has_pending_assistant_reveal();
                     if !still_revealing {
-                        state.queued_count = 0;
-                        state.queued_preview = None;
+                        state.queued_items.clear();
+                        state.hovered_queue_action = None;
                         self.draw_state(&state)?;
                     }
                 }
@@ -1904,6 +1913,15 @@ impl ChatTui {
                     event::Event::Mouse(mouse) => {
                         if let Ok(mut state) = handle.state.lock() {
                             if self.handle_dialog_mouse(mouse, &mut state, false) {
+                                continue;
+                            }
+                            if handle_queue_tray_mouse(
+                                &self.queue_tray_targets,
+                                mouse,
+                                handle,
+                                &mut state,
+                                task.is_finished(),
+                            ) {
                                 continue;
                             }
                             if self.handle_selection_mouse(mouse, &mut state, false)? {
@@ -1973,34 +1991,13 @@ impl ChatTui {
                             let size = self.terminal.size()?;
                             let composer_width =
                                 state.composer_width(Rect::new(0, 0, size.width, size.height));
-                            if state.edit_composer_key(key) {
-                                continue;
-                            }
-                            match key.code {
-                                KeyCode::Char('d')
-                                    if key.modifiers.contains(KeyModifiers::CONTROL) =>
-                                {
-                                    if let Ok(mut queued) = handle.queued.lock() {
-                                        queued.pop();
-                                        state.queued_count = queued.len();
-                                        state.queued_preview = queued.last().cloned();
-                                    }
-                                }
-                                KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
-                                    if state.navigate_composer(key, composer_width) => {}
-                                KeyCode::End => state.scroll_from_bottom = 0,
-                                KeyCode::Enter => {
-                                    if !state.composer.is_empty() {
-                                        let text = state.take_prompt();
-                                        if let Ok(mut queued) = handle.queued.lock() {
-                                            queued.push(text);
-                                            state.queued_count = queued.len();
-                                            state.queued_preview = queued.last().cloned();
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
+                            handle_busy_composer_key(
+                                handle,
+                                &mut state,
+                                key,
+                                composer_width,
+                                task.is_finished(),
+                            );
                         }
                     }
                     _ => {}
@@ -2041,5 +2038,122 @@ impl ChatTui {
 impl Drop for ChatTui {
     fn drop(&mut self) {
         self.suspend();
+    }
+}
+
+fn trigger_force_send(handle: &TuiHandle, state: &mut ChatViewState, task_finished: bool) {
+    if !state.composer.is_empty() {
+        let text = state.take_prompt();
+        if let Ok(mut queued) = handle.queued.lock() {
+            queued.push(text);
+            state.queued_items = queued.clone();
+        }
+    }
+    let has_queued = handle
+        .queued
+        .lock()
+        .map(|queued| !queued.is_empty())
+        .unwrap_or(false);
+    if has_queued {
+        if task_finished {
+            state.flush_assistant_reveal();
+        } else {
+            state.set_notice("Interrupting turn to send queued message…");
+            handle.request_force_send();
+        }
+    }
+}
+
+fn drop_last_queued(handle: &TuiHandle, state: &mut ChatViewState) {
+    if let Ok(mut queued) = handle.queued.lock() {
+        queued.pop();
+        state.queued_items = queued.clone();
+        if state.queued_items.is_empty() {
+            state.hovered_queue_action = None;
+        }
+    }
+}
+
+/// Handles hover and left-click actions on the Queue Tray buttons
+/// (`[↵ Send now · Ctrl+S]` and `[✕ Drop · Ctrl+D]`).
+fn handle_queue_tray_mouse(
+    targets: &[(Rect, QueueTrayAction)],
+    mouse: event::MouseEvent,
+    handle: &TuiHandle,
+    state: &mut ChatViewState,
+    task_finished: bool,
+) -> bool {
+    let pos = Position::new(mouse.column, mouse.row);
+    let hit = targets
+        .iter()
+        .find(|(rect, _)| rect.contains(pos))
+        .map(|(_, action)| *action);
+    match mouse.kind {
+        event::MouseEventKind::Moved => {
+            state.hovered_queue_action = hit;
+            false
+        }
+        event::MouseEventKind::Down(event::MouseButton::Left) => {
+            if let Some(action) = hit {
+                match action {
+                    QueueTrayAction::SendNow => trigger_force_send(handle, state, task_finished),
+                    QueueTrayAction::Drop => drop_last_queued(handle, state),
+                }
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Handles composer keystrokes while an agent/co-op turn is running in
+/// `drive_agent`: typing drafts, queueing follow-ups (`Enter`), dropping the
+/// latest queued prompt (`Ctrl+D`), and Force-Sending (`Ctrl+S`, `Ctrl+Enter`,
+/// or `Alt+Enter` when the composer is empty).
+pub(super) fn handle_busy_composer_key(
+    handle: &TuiHandle,
+    state: &mut ChatViewState,
+    key: event::KeyEvent,
+    composer_width: usize,
+    task_finished: bool,
+) {
+    use event::{KeyCode, KeyModifiers};
+
+    let is_force_send = (key.code == KeyCode::Char('s')
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT))
+        || (key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::CONTROL))
+        || (key.code == KeyCode::Enter
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && state.composer.is_empty());
+
+    if is_force_send {
+        trigger_force_send(handle, state, task_finished);
+        return;
+    }
+
+    if state.edit_composer_key(key) {
+        return;
+    }
+
+    match key.code {
+        KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            drop_last_queued(handle, state);
+        }
+        KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
+            if state.navigate_composer(key, composer_width) => {}
+        KeyCode::End => state.scroll_from_bottom = 0,
+        KeyCode::Enter => {
+            if !state.composer.is_empty() {
+                let text = state.take_prompt();
+                if let Ok(mut queued) = handle.queued.lock() {
+                    queued.push(text);
+                    state.queued_items = queued.clone();
+                }
+            }
+        }
+        _ => {}
     }
 }

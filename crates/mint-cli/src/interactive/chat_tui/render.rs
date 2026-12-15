@@ -50,6 +50,7 @@ pub(super) struct RenderAreas {
     pub(super) dialog_area: Option<Rect>,
     pub(super) dialog_option_targets: Vec<(Rect, usize)>,
     pub(super) models_popup_targets: Vec<ModelsPopupClickTarget>,
+    pub(super) queue_tray_targets: Vec<(Rect, QueueTrayAction)>,
     pub(super) composer: Option<Rect>,
     pub(super) watermark: Option<Rect>,
 }
@@ -282,13 +283,29 @@ impl ChatViewState {
                 )
             })
             .collect();
+        let queue_tray_height: u16 = if self.queued_items.is_empty()
+            || self.dialog.is_some()
+            || self.thought_modal.is_some()
+        {
+            0
+        } else {
+            let visible_items = self.queued_items.len().min(3) as u16;
+            let max_avail = main_area
+                .height
+                .saturating_sub(6 + status_height + suggestion_height + composer_height + 2);
+            if max_avail == 0 {
+                0
+            } else {
+                (1 + visible_items).min(max_avail)
+            }
+        };
         let total_panel_items = self.swarm_agents.len() + active_worktrees.len();
         let swarm_height =
             if total_panel_items == 0 || self.dialog.is_some() || self.thought_modal.is_some() {
                 0
             } else {
                 let max_avail = main_area.height.saturating_sub(
-                    6 + 3 + status_height + suggestion_height + composer_height + 1,
+                    6 + 3 + status_height + suggestion_height + queue_tray_height + composer_height + 1,
                 );
                 if max_avail == 0 {
                     0
@@ -338,6 +355,7 @@ impl ChatViewState {
                     Constraint::Min(3),
                     Constraint::Length(status_height),
                     Constraint::Length(suggestion_height),
+                    Constraint::Length(queue_tray_height),
                     Constraint::Length(composer_height),
                     Constraint::Length(swarm_height),
                     Constraint::Length(footer_height),
@@ -348,6 +366,7 @@ impl ChatViewState {
         let mut visible_coop_targets = Vec::new();
         let mut dialog_area = None;
         let mut dialog_option_targets = Vec::new();
+        let mut queue_tray_targets = Vec::new();
 
         if let Some(ref ctx) = self.active_coop_context
             && rows[0].height > 0
@@ -1427,34 +1446,17 @@ impl ChatViewState {
                     composer_rows.len(),
                 ));
             }
+            if rows[4].height > 0 && !self.queued_items.is_empty() {
+                render_queue_tray(
+                    frame,
+                    rows[4],
+                    &self.queued_items,
+                    self.hovered_queue_action,
+                    &mut queue_tray_targets,
+                );
+            }
             if !self.collapsed_pastes.is_empty() || self.expanded_paste.is_some() {
                 input_block = input_block.title_bottom(" F2: open/collapse paste ");
-            }
-            if self.queued_count > 0 {
-                let preview = self
-                    .queued_preview
-                    .as_deref()
-                    .unwrap_or("")
-                    .chars()
-                    .take(30)
-                    .collect::<String>();
-                let text = if preview.is_empty() {
-                    format!(" Queued ({}) · Ctrl+D drop ", self.queued_count)
-                } else {
-                    format!(
-                        " Queued ({}): \"{}\" · Ctrl+D drop ",
-                        self.queued_count, preview
-                    )
-                };
-                input_block = input_block.title_bottom(
-                    Line::styled(
-                        text,
-                        Style::default()
-                            .fg(crate::terminal_theme::ACCENT)
-                            .add_modifier(Modifier::BOLD),
-                    )
-                    .alignment(ratatui::layout::Alignment::Left),
-                );
             }
             // Rows already wrap at the content width. A second word-wrap
             // pass would change blank-row and cursor/scroll positions.
@@ -1462,11 +1464,11 @@ impl ChatViewState {
                 Paragraph::new(input)
                     .scroll((composer_scroll as u16, 0))
                     .block(input_block),
-                rows[4],
+                rows[5],
             );
 
-            if rows[5].height > 0 {
-                if rows[5].height == 1 {
+            if rows[6].height > 0 {
+                if rows[6].height == 1 {
                     let running_count = self
                         .swarm_agents
                         .iter()
@@ -1507,7 +1509,7 @@ impl ChatViewState {
                             ),
                         ])
                     };
-                    frame.render_widget(Paragraph::new(line), rows[5]);
+                    frame.render_widget(Paragraph::new(line), rows[6]);
                 } else {
                     let any_subagent_running = self
                         .swarm_agents
@@ -1545,8 +1547,8 @@ impl ChatViewState {
                     const SPINNER_CHARS: &[char] =
                         &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
                     let spinner = SPINNER_CHARS[tick % SPINNER_CHARS.len()];
-                    let inner_width = (rows[5].width as usize).saturating_sub(2);
-                    let max_items = (rows[5].height as usize).saturating_sub(2);
+                    let inner_width = (rows[6].width as usize).saturating_sub(2);
+                    let max_items = (rows[6].height as usize).saturating_sub(2);
                     let total_items = total_panel_items;
                     let has_overflow = total_items > max_items;
                     let take_count = if has_overflow {
@@ -1748,16 +1750,16 @@ impl ChatViewState {
                         ]));
                     }
 
-                    frame.render_widget(Paragraph::new(lines).block(block), rows[5]);
+                    frame.render_widget(Paragraph::new(lines).block(block), rows[6]);
                 }
             }
 
             let footer_lines = if let Some(ref ctx) = self.active_coop_context {
-                super::coop::render_coop_footer(rows[6], self, ctx, &mut visible_coop_targets)
+                super::coop::render_coop_footer(rows[7], self, ctx, &mut visible_coop_targets)
             } else {
                 let path_text = format!("path: {}", self.workspace);
                 let right_len = path_text.chars().count();
-                let available = rows[6].width as usize;
+                let available = rows[7].width as usize;
                 let footer = if let Some(notice) = self.active_notice() {
                     Line::styled(
                         format!(" {notice}"),
@@ -1802,7 +1804,7 @@ impl ChatViewState {
                         Span::styled(path_text, Style::default().fg(crate::terminal_theme::MUTED)),
                     ])
                 };
-                if rows[6].height >= 2 {
+                if rows[7].height >= 2 {
                     vec![
                         footer,
                         Line::styled(
@@ -1814,7 +1816,7 @@ impl ChatViewState {
                     vec![footer]
                 }
             };
-            frame.render_widget(Paragraph::new(footer_lines), rows[6]);
+            frame.render_widget(Paragraph::new(footer_lines), rows[7]);
 
             if !self.selection_mode {
                 let row_start = self.cursor.saturating_sub(cursor_col);
@@ -1825,8 +1827,8 @@ impl ChatViewState {
                         .as_str(),
                 );
                 frame.set_cursor_position(Position::new(
-                    rows[4].x + 3 + visual_col as u16,
-                    rows[4].y
+                    rows[5].x + 3 + visual_col as u16,
+                    rows[5].y
                         + 1
                         + cursor_row
                             .saturating_sub(composer_scroll)
@@ -1900,8 +1902,167 @@ impl ChatViewState {
             dialog_area,
             dialog_option_targets,
             models_popup_targets,
-            composer: rows.get(4).copied(),
+            queue_tray_targets,
+            composer: rows.get(5).copied(),
             watermark: empty_watermark_area,
         }
     }
+}
+
+fn truncate_display_width(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    let collapsed: String = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if UnicodeWidthStr::width(collapsed.as_str()) <= max_width {
+        return collapsed;
+    }
+    let budget = max_width.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in collapsed.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + w > budget {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+fn render_queue_tray(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    items: &[String],
+    hovered: Option<QueueTrayAction>,
+    targets: &mut Vec<(Rect, QueueTrayAction)>,
+) {
+    if area.height == 0 || area.width < 12 || items.is_empty() {
+        return;
+    }
+
+    let width = area.width as usize;
+    let count_label = format!(" ({})", items.len());
+    let left_prefix = " ▸ ";
+    let left_title = "Queued";
+    let left_width = UnicodeWidthStr::width(left_prefix)
+        + UnicodeWidthStr::width(left_title)
+        + UnicodeWidthStr::width(count_label.as_str());
+
+    let (send_label, drop_label) = if width >= 58 {
+        ("[↵ Send now · Ctrl+S]", "[✕ Drop · Ctrl+D]")
+    } else {
+        ("[↵ Send · ^S]", "[✕ ^D]")
+    };
+    let send_width = UnicodeWidthStr::width(send_label);
+    let drop_width = UnicodeWidthStr::width(drop_label);
+    let actions_gap = 1usize;
+    let right_margin = 1usize;
+    let total_right_width = send_width + actions_gap + drop_width + right_margin;
+
+    let mut header_spans = vec![
+        Span::styled(
+            left_prefix,
+            Style::default()
+                .fg(crate::terminal_theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            left_title,
+            Style::default()
+                .fg(crate::terminal_theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            count_label,
+            Style::default().fg(crate::terminal_theme::MUTED),
+        ),
+    ];
+
+    if width >= left_width + total_right_width + 1 {
+        let gap = width - left_width - total_right_width;
+        let send_x = area.x + (left_width + gap) as u16;
+        let drop_x = send_x + (send_width + actions_gap) as u16;
+
+        let send_style = if hovered == Some(QueueTrayAction::SendNow) {
+            Style::default()
+                .fg(crate::terminal_theme::ACCENT)
+                .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(crate::terminal_theme::ACCENT)
+                .add_modifier(Modifier::BOLD)
+        };
+        let drop_style = if hovered == Some(QueueTrayAction::Drop) {
+            Style::default()
+                .fg(Color::Red)
+                .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(crate::terminal_theme::MUTED)
+        };
+
+        header_spans.push(Span::raw(" ".repeat(gap)));
+        header_spans.push(Span::styled(send_label, send_style));
+        header_spans.push(Span::raw(" ".repeat(actions_gap)));
+        header_spans.push(Span::styled(drop_label, drop_style));
+
+        targets.push((
+            Rect::new(send_x, area.y, send_width as u16, 1),
+            QueueTrayAction::SendNow,
+        ));
+        targets.push((
+            Rect::new(drop_x, area.y, drop_width as u16, 1),
+            QueueTrayAction::Drop,
+        ));
+    }
+
+    let mut lines = vec![Line::from(header_spans)];
+
+    let max_item_rows = (area.height as usize).saturating_sub(1);
+    if max_item_rows > 0 {
+        let overflow = items.len() > max_item_rows;
+        let shown = if overflow {
+            max_item_rows.saturating_sub(1)
+        } else {
+            items.len()
+        };
+        for (idx, item) in items.iter().take(shown).enumerate() {
+            let num = format!("{}. ", idx + 1);
+            let prefix_width = 4 + UnicodeWidthStr::width(num.as_str()); // "  │ " + "1. "
+            let text_budget = width.saturating_sub(prefix_width + 1);
+            let preview = truncate_display_width(item, text_budget);
+            lines.push(Line::from(vec![
+                Span::styled(
+                    "  │ ",
+                    Style::default().fg(crate::terminal_theme::ACCENT),
+                ),
+                Span::styled(num, Style::default().fg(crate::terminal_theme::MUTED)),
+                Span::styled(preview, Style::default().fg(crate::terminal_theme::TEXT)),
+            ]));
+        }
+        if overflow {
+            let hidden = items.len().saturating_sub(shown);
+            lines.push(Line::from(vec![
+                Span::styled(
+                    "  │ ",
+                    Style::default().fg(crate::terminal_theme::MUTED),
+                ),
+                Span::styled(
+                    format!("+{hidden} more queued…"),
+                    Style::default().fg(crate::terminal_theme::MUTED),
+                ),
+            ]));
+        }
+    }
+
+    frame.render_widget(Paragraph::new(lines), area);
 }
