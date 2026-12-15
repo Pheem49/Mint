@@ -610,7 +610,7 @@
 .coop-messages-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 20px 24px;
+  padding: 18px max(20px, calc((100% - 840px) / 2)) 24px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -687,17 +687,20 @@
 }
 
 .coop-msg-row.is-user {
-  justify-content: flex-end;
+  justify-content: stretch;
+  width: 100%;
 }
 
 .coop-user-bubble {
-  max-width: min(74%, 640px);
-  padding: 10px 14px;
-  border-radius: 16px;
+  width: 100%;
+  max-width: none;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
   background: var(--bg-surface-raised);
   color: var(--text-primary);
-  font-size: 0.88rem;
-  line-height: 1.5;
+  font-size: 0.9rem;
+  line-height: 1.55;
 }
 
 .coop-msg-avatar {
@@ -709,10 +712,10 @@
 .coop-agent-col {
   flex: 1;
   min-width: 0;
-  max-width: min(84%, 760px);
+  max-width: none;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .coop-agent-meta {
@@ -749,12 +752,12 @@
 }
 
 .coop-agent-bubble {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: 14px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 0.88rem;
-  line-height: 1.55;
+  font-size: 0.9rem;
+  line-height: 1.6;
 }
 
 .coop-typing-placeholder {
@@ -788,7 +791,7 @@
 
 /* ── Composer (aligned with Mint Chat composer card) ── */
 .coop-composer-wrap {
-  padding: 10px 16px 14px;
+  padding: 10px max(20px, calc((100% - 840px) / 2)) 14px;
 }
 
 .coop-composer-box {
@@ -1066,9 +1069,10 @@
 .coop-member-card {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 8px 9px;
-  border-radius: var(--radius-sm, 8px);
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-surface-subtle);
 }
 
@@ -1088,6 +1092,7 @@
 .model-selector-container.variant-coop-modal {
   display: block;
   width: 100%;
+  height: auto;
 }
 
 .coop-model-picker-trigger {
@@ -1254,7 +1259,7 @@
 .coop-modal-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .coop-form-grid {
@@ -1266,31 +1271,78 @@
 .coop-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   font-size: 0.76rem;
+  font-weight: 500;
   color: var(--text-secondary);
 }
 
 .coop-field input[type='text'],
 .coop-field select,
 .coop-field textarea {
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: var(--radius-sm, 8px);
   border: 1px solid var(--border-default);
   background: var(--bg-input, var(--bg-canvas));
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.82rem;
+  outline: none;
+  transition: border-color 0.14s ease;
+}
+
+.coop-field input[type='text']:focus,
+.coop-field select:focus,
+.coop-field textarea:focus {
+  border-color: var(--border-strong, var(--accent-default, #10b981));
+}
+
+.coop-field textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.coop-workspace-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coop-workspace-input-row input[type='text'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.coop-browse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.coop-browse-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong, var(--border-default));
 }
 
 .coop-checklist {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 160px;
+  gap: 4px;
+  max-height: 168px;
   overflow-y: auto;
   padding: 6px;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-surface-subtle);
 }
 
@@ -1298,9 +1350,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
   font-size: 0.81rem;
   color: var(--text-primary);
   cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.coop-check-row:hover {
+  background: var(--bg-surface-hover);
 }
 
 .coop-swatch-row {
@@ -1769,4 +1828,89 @@
   color: var(--text-primary);
   font-size: 0.8rem;
   outline: none;
+}
+
+.coop-tools-panel .tool-surface-tab {
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+.coop-tools-panel.tool-surface-page {
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: 25;
+  width: var(--coop-tools-width, 340px);
+  flex: 0 0 var(--coop-tools-width, 340px);
+  box-shadow: none;
+}
+
+.coop-tools-panel.tool-surface-page.is-maximized {
+  position: absolute !important;
+  inset: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: auto !important;
+  flex: none !important;
+  z-index: 35 !important;
+  border-left: 0;
+}
+
+.coop-tools-pane-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.coop-usage-drawer-loading {
+  padding: 24px 16px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+@media (max-width: 1080px) {
+  .coop-tools-panel .tool-surface-tab {
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+.coop-tools-panel.tool-surface-page {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(var(--coop-tools-width, 360px), 100%);
+    flex: none;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+@media (max-width: 760px) {
+  .coop-page.mobile-pane-list .coop-tools-panel .tool-surface-tab {
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+.coop-tools-panel.tool-surface-page {
+    display: none;
+  }
+
+  .coop-tools-panel .tool-surface-tab {
+  min-width: 0;
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+.coop-tools-panel.tool-surface-page {
+    width: 100%;
+    left: 0;
+    border-left: 0;
+  }
 }

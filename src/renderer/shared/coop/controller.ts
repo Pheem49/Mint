@@ -280,6 +280,8 @@ export function applyCoopStreamEvent(state: CoopState, event: CoopStreamEvent): 
 
 export function createCoopController(transport: CoopTransport) {
   let state: CoopState = emptyState()
+  let initialized = false
+  let initializePromise: Promise<void> | null = null
   const listeners = new Set<() => void>()
 
   const emit = () => {
@@ -352,28 +354,36 @@ export function createCoopController(transport: CoopTransport) {
       }
     },
 
-    async initialize() {
-      setState((prev) => ({ ...prev, loading: true, error: null }))
-      try {
-        const [agents, rooms] = await Promise.all([
-          transport.coopListAgents(),
-          transport.coopListRooms(),
-        ])
-        const activeRoomId =
-          state.activeRoomId && rooms.some((r) => r.id === state.activeRoomId)
-            ? state.activeRoomId
-            : rooms[0]?.id ?? null
-        setState((prev) => ({ ...prev, agents, rooms, activeRoomId, loading: false }))
-        if (activeRoomId) {
-          await loadRoomSessionAndMessages(activeRoomId)
+    async initialize(force = false) {
+      if (initialized && !force) return
+      if (initializePromise) return initializePromise
+      initializePromise = (async () => {
+        setState((prev) => ({ ...prev, loading: true, error: null }))
+        try {
+          const [agents, rooms] = await Promise.all([
+            transport.coopListAgents(),
+            transport.coopListRooms(),
+          ])
+          const activeRoomId =
+            state.activeRoomId && rooms.some((r) => r.id === state.activeRoomId)
+              ? state.activeRoomId
+              : rooms[0]?.id ?? null
+          setState((prev) => ({ ...prev, agents, rooms, activeRoomId, loading: false }))
+          if (activeRoomId) {
+            await loadRoomSessionAndMessages(activeRoomId)
+          }
+          initialized = true
+        } catch (err: any) {
+          setState((prev) => ({
+            ...prev,
+            loading: false,
+            error: err?.message || String(err),
+          }))
+        } finally {
+          initializePromise = null
         }
-      } catch (err: any) {
-        setState((prev) => ({
-          ...prev,
-          loading: false,
-          error: err?.message || String(err),
-        }))
-      }
+      })()
+      return initializePromise
     },
 
     async selectRoom(roomId: string) {
@@ -570,4 +580,19 @@ export function createCoopController(transport: CoopTransport) {
       }))
     },
   }
+}
+
+export type CoopController = ReturnType<typeof createCoopController>
+
+let sharedCoopController: CoopController | null = null
+
+export function getSharedCoopController(transport: CoopTransport): CoopController {
+  if (!sharedCoopController) {
+    sharedCoopController = createCoopController(transport)
+  }
+  return sharedCoopController
+}
+
+export function resetSharedCoopController() {
+  sharedCoopController = null
 }

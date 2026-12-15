@@ -7,7 +7,15 @@ import {
 } from '../../platform'
 import { SubscriptionQuotaList } from '../usage/SubscriptionQuotaSection'
 
-export const UsagePanel: React.FC = () => {
+export interface UsagePanelProps {
+  onOpenFullDashboard?: () => void
+  fullDashboardLabel?: string
+}
+
+export const UsagePanel: React.FC<UsagePanelProps> = ({
+  onOpenFullDashboard,
+  fullDashboardLabel = 'Full Dashboard',
+}) => {
   const [report, setReport] = useState<ProviderUsageReport | null>(null)
   const [summary30d, setSummary30d] = useState<UsageAnalyticsReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -101,7 +109,13 @@ export const UsagePanel: React.FC = () => {
         <button
           type="button"
           className="btn-secondary btn-small"
-          onClick={() => window.dispatchEvent(new CustomEvent('mint:open-usage-dashboard'))}
+          onClick={() => {
+            if (onOpenFullDashboard) {
+              onOpenFullDashboard()
+            } else {
+              window.dispatchEvent(new CustomEvent('mint:open-usage-dashboard'))
+            }
+          }}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -110,7 +124,7 @@ export const UsagePanel: React.FC = () => {
             fontSize: '11.5px',
           }}
         >
-          <span>Full Dashboard</span>
+          <span>{fullDashboardLabel}</span>
           <ArrowUpRight size={12} />
         </button>
       </div>

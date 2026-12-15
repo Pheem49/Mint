@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { conversationPlatform, coopPlatform } from '../../platform'
-import { createCoopController } from '../../coop/controller'
+import { getSharedCoopController } from '../../coop/controller'
 import type { CoopAgent } from '../../coop/types'
 import CoopRoomList from './CoopRoomList'
 import CoopTimeline from './CoopTimeline'
-import CoopInspector from './CoopInspector'
+import CoopToolsPanel, {
+  createCoopToolTab,
+  type CoopToolKind,
+  type CoopToolTab,
+} from './CoopToolsPanel'
 import { CoopAgentModal, CoopCreateRoomModal, CoopImportSubagentModal } from './CoopModals'
 import '../../css/coop.css'
 
 interface CoopPageProps {
+  hidden?: boolean
   settingsConfig: any
   availableProviders: string[]
   activeProvider?: string
@@ -20,6 +25,7 @@ interface CoopPageProps {
 }
 
 export default function CoopPage({
+  hidden = false,
   settingsConfig,
   availableProviders,
   activeProvider,
@@ -29,23 +35,17 @@ export default function CoopPage({
   onBrowseWorkspace,
   onUpdateSettings,
 }: CoopPageProps) {
-  const controllerRef = useRef<ReturnType<typeof createCoopController> | null>(null)
-  if (!controllerRef.current) {
-    controllerRef.current = createCoopController(coopPlatform)
-  }
-  const controller = controllerRef.current
+  const controller = getSharedCoopController(coopPlatform)
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   )
 
-  const [inspectorOpen, setInspectorOpen] = useState(true)
-  const [inspectorTabRequest, setInspectorTabRequest] = useState<{
-    roomId: string
-    tab: 'team' | 'settings'
-    seq: number
-  } | null>(null)
+  const [toolsPanelOpen, setToolsPanelOpen] = useState(true)
+  const [toolTabs, setToolTabs] = useState<CoopToolTab[]>(() => [createCoopToolTab('team')])
+  const [activeToolTabId, setActiveToolTabId] = useState<CoopToolKind | null>('team')
+  const [toolsPanelWidth, setToolsPanelWidth] = useState(360)
   const [mobilePane, setMobilePane] = useState<'list' | 'timeline'>('timeline')
   const [agentModal, setAgentModal] = useState<{ open: boolean; agent: CoopAgent | null }>({
     open: false,
@@ -55,10 +55,48 @@ export default function CoopPage({
   const [importSubagentOpen, setImportSubagentOpen] = useState(false)
   const [draftInsert, setDraftInsert] = useState<{ text: string; seq: number } | null>(null)
   const autoApproveRoomsRef = useRef<Set<string>>(new Set())
+  const wasAnyRoomRunningRef = useRef(false)
+
+  const openCoopTool = (kind: CoopToolKind) => {
+    setToolsPanelOpen(true)
+    setToolTabs((prev) =>
+      prev.some((tab) => tab.id === kind) ? prev : [...prev, createCoopToolTab(kind)],
+    )
+    setActiveToolTabId(kind)
+    setMobilePane('timeline')
+  }
+
+  const closeCoopToolTab = (id: CoopToolKind) => {
+    setToolTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === id)
+      const next = prev.filter((t) => t.id !== id)
+      if (activeToolTabId === id) {
+        const fallback = next[idx] ?? next[idx - 1] ?? next[0] ?? null
+        setActiveToolTabId(fallback ? fallback.id : null)
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     void controller.initialize()
   }, [controller])
+
+  useEffect(() => {
+    const onOpenUsage = () => {
+      openCoopTool('usage')
+    }
+    window.addEventListener('mint:open-usage-dashboard', onOpenUsage)
+    return () => window.removeEventListener('mint:open-usage-dashboard', onOpenUsage)
+  }, [])
+
+  const anyRoomRunning = Object.values(state.runningByRoom).some(Boolean)
+  useEffect(() => {
+    if (wasAnyRoomRunningRef.current && !anyRoomRunning) {
+      window.dispatchEvent(new CustomEvent('mint:usage-updated'))
+    }
+    wasAnyRoomRunningRef.current = anyRoomRunning
+  }, [anyRoomRunning])
 
   useEffect(() => {
     if (state.pendingApprovals.length === 0) return
@@ -132,7 +170,11 @@ export default function CoopPage({
   }
 
   return (
-    <div className={`coop-page mobile-pane-${mobilePane}`}>
+    <div
+      className={`coop-page mobile-pane-${mobilePane}`}
+      style={hidden ? { display: 'none' } : undefined}
+      aria-hidden={hidden || undefined}
+    >
       <CoopRoomList
         rooms={state.rooms}
         agents={state.agents}
@@ -152,13 +194,7 @@ export default function CoopPage({
         onDeleteAgent={(agentId) => void controller.deleteAgent(agentId)}
         onOpenRoomSettings={(roomId) => {
           void controller.selectRoom(roomId)
-          setInspectorOpen(true)
-          setInspectorTabRequest((prev) => ({
-            roomId,
-            tab: 'settings',
-            seq: (prev?.seq ?? 0) + 1,
-          }))
-          setMobilePane('timeline')
+          openCoopTool('settings')
         }}
         onDeleteRoom={(roomId) => void controller.deleteRoom(roomId)}
         onCreateRoom={() => setCreateRoomOpen(true)}
@@ -180,9 +216,10 @@ export default function CoopPage({
         fallbackWorkspacePath={workspacePath}
         settingsConfig={settingsConfig}
         activeProvider={activeProvider}
-        inspectorOpen={inspectorOpen}
+        inspectorOpen={toolsPanelOpen}
         error={state.error}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        onToggleInspector={() => setToolsPanelOpen((v) => !v)}
+        onOpenUsageAnalytics={() => openCoopTool('usage')}
         onBackToList={() => setMobilePane('list')}
         onSelectWorkspace={(p) => void handleSelectWorkspace(p)}
         onSelectSession={(sessionId) => {
@@ -210,13 +247,8 @@ export default function CoopPage({
         onOpenDm={(agentId) => void controller.openDm(agentId, activeRoom?.workspacePath || workspacePath)}
         onEditAgent={(agent) => setAgentModal({ open: true, agent })}
         onDeleteAgent={(agentId) => void controller.deleteAgent(agentId)}
-        onOpenRoomSettings={(roomId) => {
-          setInspectorOpen(true)
-          setInspectorTabRequest((prev) => ({
-            roomId,
-            tab: 'settings',
-            seq: (prev?.seq ?? 0) + 1,
-          }))
+        onOpenRoomSettings={() => {
+          openCoopTool('settings')
         }}
         onDeleteRoom={(roomId) => void controller.deleteRoom(roomId)}
         onToggleRoutingMode={
@@ -238,35 +270,51 @@ export default function CoopPage({
         draftInsert={draftInsert}
       />
 
-      {inspectorOpen && activeRoom && (
-        <CoopInspector
-          room={activeRoom}
-          agents={state.agents}
-          delegations={delegations}
-          settingsConfig={settingsConfig}
-          availableProviders={availableProviders}
-          activeProvider={activeProvider}
-          tabRequest={inspectorTabRequest}
-          onUpdateSettings={onUpdateSettings}
-          onMentionAgent={(handle) =>
-            setDraftInsert((prev) => ({ text: handle, seq: (prev?.seq ?? 0) + 1 }))
-          }
-          onOpenDm={(agentId) => void controller.openDm(agentId, activeRoom.workspacePath || workspacePath)}
-          onEditAgent={(agent) => setAgentModal({ open: true, agent })}
-          onDeleteAgent={async (agentId) => {
-            await controller.deleteAgent(agentId)
-          }}
-          onSaveAgent={async (draft) => {
-            await controller.saveAgent(draft)
-          }}
-          onSaveRoom={async (draft) => {
-            await controller.saveRoom(draft)
-          }}
-          onDeleteRoom={async (roomId) => {
-            await controller.deleteRoom(roomId)
-          }}
-        />
-      )}
+      <CoopToolsPanel
+        open={toolsPanelOpen}
+        room={activeRoom}
+        tabs={toolTabs}
+        activeTabId={activeToolTabId}
+        panelWidth={toolsPanelWidth}
+        agents={state.agents}
+        delegations={delegations}
+        settingsConfig={settingsConfig}
+        availableProviders={availableProviders}
+        activeProvider={activeProvider}
+        recentWorkspacePaths={recentWorkspacePaths}
+        onBrowseWorkspace={onBrowseWorkspace}
+        onSelectTab={(id) => setActiveToolTabId(id)}
+        onOpenTool={openCoopTool}
+        onCloseTab={closeCoopToolTab}
+        onCloseOtherTabs={(id) => {
+          setToolTabs((prev) => prev.filter((tab) => tab.id === id))
+          setActiveToolTabId(id)
+        }}
+        onCloseAllTabs={() => {
+          setToolTabs([])
+          setActiveToolTabId(null)
+        }}
+        onClosePanel={() => setToolsPanelOpen(false)}
+        onResizePanel={(width) => setToolsPanelWidth(width)}
+        onUpdateSettings={onUpdateSettings}
+        onMentionAgent={(handle) =>
+          setDraftInsert((prev) => ({ text: handle, seq: (prev?.seq ?? 0) + 1 }))
+        }
+        onOpenDm={(agentId) => void controller.openDm(agentId, activeRoom?.workspacePath || workspacePath)}
+        onEditAgent={(agent) => setAgentModal({ open: true, agent })}
+        onDeleteAgent={async (agentId) => {
+          await controller.deleteAgent(agentId)
+        }}
+        onSaveAgent={async (draft) => {
+          await controller.saveAgent(draft)
+        }}
+        onSaveRoom={async (draft) => {
+          await controller.saveRoom(draft)
+        }}
+        onDeleteRoom={async (roomId) => {
+          await controller.deleteRoom(roomId)
+        }}
+      />
 
       {agentModal.open && (
         <CoopAgentModal

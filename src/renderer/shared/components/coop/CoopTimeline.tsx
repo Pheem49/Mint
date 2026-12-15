@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Square, PanelRight, ChevronLeft, Users, Radio, Crown, Pencil, Trash2, AtSign, SlidersHorizontal } from 'lucide-react'
+import { ArrowUp, Square, PanelRight, ChevronLeft, Users, Radio, Crown, Pencil, Trash2, AtSign, SlidersHorizontal, Gauge } from 'lucide-react'
 import type {
   CoopAgent,
   CoopDelegationTask,
@@ -10,6 +10,7 @@ import type {
 } from '../../coop/types'
 import { FormattedMessage } from '../../utils/markdown'
 import { resolveAgentModelDisplay } from '../../utils/providers'
+import { formatSessionDividerLabel, shouldShowSessionDivider } from '../../utils/ui'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { ApprovalCard } from '../chat/ApprovalCard'
 import SlashSuggestions, { type SlashSuggestionsHandle } from '../chat/SlashSuggestions'
@@ -37,6 +38,7 @@ interface CoopTimelineProps {
   inspectorOpen: boolean
   error: string | null
   onToggleInspector: () => void
+  onOpenUsageAnalytics?: () => void
   onBackToList?: () => void
   onSelectWorkspace: (path?: string) => void
   onSelectSession?: (sessionId: string) => void
@@ -82,6 +84,7 @@ export default function CoopTimeline({
   inspectorOpen,
   error,
   onToggleInspector,
+  onOpenUsageAnalytics,
   onBackToList,
   onSelectWorkspace,
   onSelectSession,
@@ -100,10 +103,34 @@ export default function CoopTimeline({
   draftInsert,
 }: CoopTimelineProps) {
   const [draft, setDraft] = useState('')
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const [activityDrawerOverrides, setActivityDrawerOverrides] = useState<
+    Record<number, { open: boolean; whileStreaming: boolean }>
+  >({})
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const suggestionsRef = useRef<SlashSuggestionsHandle | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  const updateScrollButtonVisibility = () => {
+    const el = scrollContainerRef.current
+    if (!el) {
+      setShowScrollToBottom(false)
+      return
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowScrollToBottom(distanceFromBottom > 120)
+  }
+
+  const scrollToBottom = () => {
+    const el = scrollContainerRef.current
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }
+    setShowScrollToBottom(false)
+  }
 
   const streamingContentLen = useMemo(
     () =>
@@ -132,6 +159,11 @@ export default function CoopTimeline({
       el.scrollTop = el.scrollHeight
     }
   }, [streamingContentLen])
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(updateScrollButtonVisibility)
+    return () => window.cancelAnimationFrame(frameId)
+  }, [room?.id, activeSessionId, messages.length, streamingContentLen])
 
   const roomMembers = useMemo(
     () =>
@@ -242,6 +274,16 @@ export default function CoopTimeline({
               alwaysVisible
               className="coop-header-dots"
               items={[
+                ...(onOpenUsageAnalytics
+                  ? [
+                      {
+                        id: 'usage',
+                        label: 'Usage & Quota Analytics',
+                        icon: <Gauge size={13} />,
+                        onSelect: onOpenUsageAnalytics,
+                      },
+                    ]
+                  : []),
                 {
                   id: 'settings',
                   label: 'Room Settings',
@@ -265,6 +307,16 @@ export default function CoopTimeline({
               alwaysVisible
               className="coop-header-dots"
               items={[
+                ...(onOpenUsageAnalytics
+                  ? [
+                      {
+                        id: 'usage',
+                        label: 'Usage & Quota Analytics',
+                        icon: <Gauge size={13} />,
+                        onSelect: onOpenUsageAnalytics,
+                      },
+                    ]
+                  : []),
                 {
                   id: 'edit',
                   label: 'Edit Agent',
@@ -306,7 +358,11 @@ export default function CoopTimeline({
         </div>
       )}
 
-      <div className="coop-messages-scroll" ref={scrollContainerRef}>
+      <div
+        className="coop-messages-scroll"
+        ref={scrollContainerRef}
+        onScroll={updateScrollButtonVisibility}
+      >
         {messages.length === 0 ? (
           <div className="coop-welcome-card">
             <CoopRoomAvatar
@@ -355,14 +411,33 @@ export default function CoopTimeline({
             )}
           </div>
         ) : (
-          messages.map((msg) => {
+          messages.map((msg, index) => {
+            const divider =
+              index > 0 &&
+              shouldShowSessionDivider(messages[index - 1].createdAt, msg.createdAt) ? (
+                <div className="system-event-divider">
+                  <div className="system-event-line" />
+                  <div className="system-event-pill">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="12" cy="12" r="9" />
+                      <polyline points="12 7 12 12 15.5 14" />
+                    </svg>
+                    <span>{formatSessionDividerLabel(msg.createdAt)}</span>
+                  </div>
+                  <div className="system-event-line" />
+                </div>
+              ) : null
+
             if (msg.senderKind === 'user') {
               return (
-                <div key={msg.id} className="coop-msg-row is-user">
-                  <div className="coop-user-bubble">
-                    <FormattedMessage text={msg.content} />
+                <React.Fragment key={msg.id}>
+                  {divider}
+                  <div className="coop-msg-row is-user">
+                    <div className="coop-user-bubble">
+                      <FormattedMessage text={msg.content} />
+                    </div>
                   </div>
-                </div>
+                </React.Fragment>
               )
             }
 
@@ -381,8 +456,17 @@ export default function CoopTimeline({
               activeProvider,
             )
 
+            const isStreaming = msg.status === 'streaming'
+            const drawerOverride = activityDrawerOverrides[msg.id]
+            const isDrawerOpen =
+              drawerOverride && drawerOverride.whileStreaming === isStreaming
+                ? drawerOverride.open
+                : isStreaming
+
             return (
-              <div key={msg.id} className="coop-msg-row is-agent">
+              <React.Fragment key={msg.id}>
+                {divider}
+                <div className="coop-msg-row is-agent">
                 <button
                   type="button"
                   className="coop-msg-avatar-btn"
@@ -437,7 +521,14 @@ export default function CoopTimeline({
                       <AgentActivityDrawer
                         id={`coop-msg-${msg.id}`}
                         progress={activity}
-                        historical={msg.status !== 'streaming'}
+                        isOpen={isDrawerOpen}
+                        onToggle={() =>
+                          setActivityDrawerOverrides((prev) => ({
+                            ...prev,
+                            [msg.id]: { open: !isDrawerOpen, whileStreaming: isStreaming },
+                          }))
+                        }
+                        historical={!isStreaming}
                         workspacePath={effectiveWorkspace || undefined}
                       />
                     </div>
@@ -452,6 +543,7 @@ export default function CoopTimeline({
                   </div>
                 </div>
               </div>
+              </React.Fragment>
             )
           })
         )}
@@ -471,6 +563,20 @@ export default function CoopTimeline({
         ))}
 
         {error && <div className="coop-error-banner">{error}</div>}
+        {showScrollToBottom && (
+          <button
+            type="button"
+            className="scroll-to-bottom-btn"
+            onClick={scrollToBottom}
+            title="Scroll to latest message"
+            aria-label="Scroll to latest message"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 5v14"></path>
+              <path d="M6 13l6 6 6-6"></path>
+            </svg>
+          </button>
+        )}
         <div ref={bottomRef} />
       </div>
 

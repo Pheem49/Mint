@@ -313,8 +313,15 @@ function describeApproval(payload: any): string {
 export default function MintDashboard() {
   const isDesktopApp = isTauriRuntime()
   const [view, setViewState] = useState<DashboardView>(getInitialViewFromUrl)
+  const [hasVisitedCoop, setHasVisitedCoop] = useState(() => getInitialViewFromUrl() === 'coop')
+  useEffect(() => {
+    if (view === 'coop') setHasVisitedCoop(true)
+  }, [view])
+  const viewRef = useRef<DashboardView>(view)
+  viewRef.current = view
   useEffect(() => {
     const onOpenUsage = () => {
+      if (viewRef.current === 'coop') return
       setViewState('chat')
       setToolsPanelOpen(true)
       setToolSurfaces((current) =>
@@ -2173,9 +2180,10 @@ export default function MintDashboard() {
             <LibraryPage chatId={conversationId} onClose={() => changeView('chat')} onOpenConversation={id => { void selectConversation(id) }} />
           </Suspense>
         )}
-        {view === 'coop' && (
-          <Suspense fallback={<LazyPanelFallback />}>
+        {hasVisitedCoop && (
+          <Suspense fallback={view === 'coop' ? <LazyPanelFallback /> : null}>
             <CoopPage
+              hidden={view !== 'coop'}
               settingsConfig={settingsConfig}
               availableProviders={status?.availableProviders ?? []}
               activeProvider={status?.activeProvider ?? ''}

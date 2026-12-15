@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { createCoopController } from './controller'
+import {
+  createCoopController,
+  getSharedCoopController,
+  resetSharedCoopController,
+} from './controller'
 import type { CoopTransport } from './transport'
 import type { CoopAgent, CoopMessage, CoopRoom, CoopSession, CoopStreamEvent } from './types'
 
@@ -394,5 +398,84 @@ describe('createCoopController', () => {
     await controller.deleteSession('room-general', 'sess-1')
     expect(controller.getSnapshot().activeSessionIdByRoom['room-general']).toBe('sess-2')
     expect(controller.getSnapshot().delegationsByRoom['room-general'] ?? []).toEqual([])
+  })
+
+  it('preserves live streaming state across re-mount / view switches via shared controller', async () => {
+    resetSharedCoopController()
+    let emitEvent: ((event: CoopStreamEvent) => void) | null = null
+    let resolveStream: (() => void) | null = null
+
+    const transport: CoopTransport = {
+      ...stubTransport([]),
+      coopStreamMessage: (_req, onEvent) =>
+        new Promise<void>((resolve) => {
+          emitEvent = onEvent
+          resolveStream = resolve
+        }),
+    }
+
+    const firstMount = getSharedCoopController(transport)
+    await firstMount.initialize()
+
+    const sendPromise = firstMount.sendMessage('Run background task')
+    emitEvent!({
+      type: 'runStarted',
+      runId: 'run-live',
+      roomId: 'room-general',
+      sessionId: 'sess-room-general',
+      sessionTitle: 'Run background task',
+      userMessage: makeMessage({
+        id: 1,
+        sessionId: 'sess-room-general',
+        senderKind: 'user',
+        content: 'Run background task',
+        status: 'completed',
+      }),
+    })
+    emitEvent!({
+      type: 'agentStarted',
+      runId: 'run-live',
+      roomId: 'room-general',
+      sessionId: 'sess-room-general',
+      agent: atlas,
+      message: makeMessage({
+        id: 2,
+        sessionId: 'sess-room-general',
+        senderKind: 'agent',
+        senderId: atlas.id,
+        content: '',
+        status: 'streaming',
+      }),
+    })
+    emitEvent!({
+      type: 'agentChunk',
+      runId: 'run-live',
+      roomId: 'room-general',
+      agentId: atlas.id,
+      messageId: 2,
+      delta: 'Working in background...',
+    })
+
+    // Simulate switching away from Co-op and coming back later
+    const secondMount = getSharedCoopController(transport)
+    expect(secondMount).toBe(firstMount)
+    await secondMount.initialize()
+
+    const snap = secondMount.getSnapshot()
+    expect(snap.runningByRoom['room-general']).toBe(true)
+    expect(snap.messagesByRoom['room-general']?.find((m) => m.id === 2)?.content).toBe(
+      'Working in background...',
+    )
+
+    emitEvent!({
+      type: 'runFinished',
+      runId: 'run-live',
+      roomId: 'room-general',
+    })
+    resolveStream!()
+    await sendPromise
+
+    expect(secondMount.getSnapshot().runningByRoom['room-general']).toBe(false)
+    resetSharedCoopController()
   })
 })
