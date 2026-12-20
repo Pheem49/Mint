@@ -219,6 +219,7 @@ impl MemoryStore {
         let deleted =
             transaction.execute("DELETE FROM chat_sessions WHERE id = ?1", params![chat_id])?;
         transaction.commit()?;
+        crate::chat::clear_cli_session_for_chat(&chat_id);
         if let Err(error) = crate::mcp_result::delete_chat_artifacts(&chat_id) {
             crate::log_background_warning(format!(
                 "Could not remove conversation artifacts: {error}"

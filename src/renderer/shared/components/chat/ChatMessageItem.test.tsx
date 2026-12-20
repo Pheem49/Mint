@@ -230,4 +230,32 @@ describe('user-attached image thumbnails on Desktop and Web', () => {
   it('re-renders memoized message when attachedImages arrives asynchronously', () => {
     expect(unchanged({ attachedImages: [{ id: 'img-1', name: 'a.png', src: thumb }] })).toBe(false)
   })
+
+  it('renders a clear usage/rate-limit notice when a failed turn includes quota details', () => {
+    const html = renderToStaticMarkup(
+      <ChatMessageItem
+        {...base}
+        interaction={{
+          ...base.interaction,
+          status: 'failed',
+          aiText: "⚠ Usage / Rate Limit Reached: CLI 'agy' failed: Quota exhausted (resets in 46m)",
+        }}
+      />
+    )
+    expect(html).toContain('turn-failure-notice is-limit')
+    expect(html).toContain('Usage / Rate Limit Reached')
+    expect(html).toContain('Quota exhausted (resets in 46m)')
+    expect(html).toContain('Check Usage Analytics')
+  })
+
+  it('falls back to generic failed text when a failed turn has no stored reason', () => {
+    const html = renderToStaticMarkup(
+      <ChatMessageItem
+        {...base}
+        interaction={{ ...base.interaction, status: 'failed', aiText: '' }}
+      />
+    )
+    expect(html).toContain('This turn failed. Send the prompt again to retry.')
+    expect(html).not.toContain('turn-failure-notice')
+  })
 })

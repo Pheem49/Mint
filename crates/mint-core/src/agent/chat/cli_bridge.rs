@@ -21,46 +21,116 @@ use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, Min
 
 static TEMP_IMAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Tracks the most recent external CLI session ID per `(provider, chat_id)` so
-/// follow-up turns (such as right after `ask_user`) can resume the CLI's native
-/// session (`opencode --session`, `claude --resume`, `codex exec resume`) and
-/// preserve its KV cache & file-read context without re-sending the full history.
-static CLI_BRIDGE_SESSIONS: LazyLock<Mutex<HashMap<(String, String), String>>> =
+/// Scoped cache key for native CLI session resume so switching model, thinking
+/// effort, workspace, or Plan Mode (`read_only`) never resumes a mismatched
+/// CLI conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CliSessionKey {
+    provider: String,
+    binary: String,
+    model: String,
+    workspace: String,
+    read_only: bool,
+    chat_id: String,
+}
+
+/// Tracks the most recent external CLI session ID per [`CliSessionKey`] so
+/// follow-up steps and follow-up user turns can resume the CLI's native
+/// session (`agy --resume`, `opencode --session`, `claude --resume`,
+/// `codex exec resume`) and preserve its KV cache & file-read context.
+static CLI_BRIDGE_SESSIONS: LazyLock<Mutex<HashMap<CliSessionKey, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn cli_session_cache_key(provider: &str, chat_id: Option<&str>) -> Option<(String, String)> {
-    let cid = chat_id?.trim();
+fn resolve_resumable_cli_binary(provider: &str) -> Option<&'static str> {
+    match provider {
+        "opencode" => Some("opencode"),
+        "anthropic" => Some("claude"),
+        "openai" => Some("codex"),
+        "gemini" => {
+            let resolved = crate::provider_auth::resolve_installed_cli_binary("gemini")
+                .map(|(bin, _)| bin)
+                .unwrap_or("agy");
+            (resolved == "agy").then_some("agy")
+        }
+        _ => None,
+    }
+}
+
+fn cli_session_cache_key(
+    provider: &str,
+    config: &MintConfig,
+    request: &ChatRequest,
+) -> Option<CliSessionKey> {
+    let cid = request.chat_id.as_deref()?.trim();
     if cid.is_empty() {
         return None;
     }
-    Some((provider.to_string(), cid.to_string()))
+    let binary = resolve_resumable_cli_binary(provider)?;
+    let model = match provider {
+        "gemini" => {
+            let (thinking_enabled, effort) =
+                super::effective_thinking(config, request, &config.gemini_model);
+            crate::slash::models::resolve_agy_model_with_effort(
+                &config.gemini_model,
+                thinking_enabled,
+                &effort,
+            )
+            .unwrap_or_else(|| config.gemini_model.trim().to_string())
+        }
+        "openai" => config.openai_model.trim().to_string(),
+        "anthropic" => config.anthropic_model.trim().to_string(),
+        "opencode" => config.opencode_model.trim().to_string(),
+        _ => String::new(),
+    };
+    Some(CliSessionKey {
+        provider: provider.to_string(),
+        binary: binary.to_string(),
+        model,
+        workspace: request
+            .workspace_path
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        read_only: request.plan_mode,
+        chat_id: cid.to_string(),
+    })
 }
 
-fn remember_cli_session_id(provider: &str, chat_id: Option<&str>, session_id: &str) {
+fn remember_cli_session_id(key: &CliSessionKey, session_id: &str) {
     let sid = session_id.trim();
     if sid.is_empty() {
         return;
     }
-    if let Some(key) = cli_session_cache_key(provider, chat_id)
-        && let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock()
-    {
-        guard.insert(key, sid.to_string());
+    if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
+        guard.insert(key.clone(), sid.to_string());
     }
 }
 
-fn lookup_cli_session_id(provider: &str, chat_id: Option<&str>) -> Option<String> {
-    let key = cli_session_cache_key(provider, chat_id)?;
+fn lookup_cli_session_id(key: &CliSessionKey) -> Option<String> {
     CLI_BRIDGE_SESSIONS
         .lock()
         .ok()
-        .and_then(|guard| guard.get(&key).cloned())
+        .and_then(|guard| guard.get(key).cloned())
 }
 
-fn clear_cli_session_id(provider: &str, chat_id: Option<&str>) {
-    if let Some(key) = cli_session_cache_key(provider, chat_id)
-        && let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock()
-    {
-        guard.remove(&key);
+fn clear_cli_session_key(key: &CliSessionKey) {
+    if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
+        guard.remove(key);
+    }
+}
+
+/// Clears all cached external CLI session IDs associated with `chat_id`
+/// (exact or workspace-scoped suffix), used on history truncation, chat deletion,
+/// and git step rewind so stale CLI conversations are never resumed.
+pub(crate) fn clear_cli_session_for_chat(chat_id: &str) {
+    let trimmed = chat_id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let suffix = format!("::{trimmed}");
+    if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
+        guard.retain(|k, _| k.chat_id != trimmed && !k.chat_id.ends_with(&suffix));
     }
 }
 
@@ -74,6 +144,11 @@ pub(crate) fn extract_cli_session_id(provider: &str, val: &Value) -> Option<Stri
         "openai" => val
             .get("thread_id")
             .or_else(|| val.get("session_id"))
+            .and_then(Value::as_str),
+        "gemini" => val
+            .get("conversation_id")
+            .or_else(|| val.pointer("/step_update/conversation_id"))
+            .or_else(|| val.pointer("/result/conversation_id"))
             .and_then(Value::as_str),
         _ => None,
     };
@@ -203,10 +278,17 @@ pub(crate) fn format_cli_prompt(request: &ChatRequest) -> (String, TempCliImages
     }
 
     if image_idx > 0 {
-        parts.push(
-            "Note: The user attached local image file(s) listed above (e.g. `@/path/to/image`). Inspect those image file(s) directly with your file/image reading tool before answering."
-                .to_string(),
-        );
+        if sys.contains("view_image") {
+            parts.push(
+                "Note (Mint CLI Bridge): The attached image file(s) listed above (e.g. `@/tmp/mint-cli-img-...`) are temporary files that exist ONLY during this CLI turn and are deleted as soon as you exit. Inspect them NOW using your own native CLI file/image reading tool (e.g. `read_file` / `Read`) BEFORE outputting your Mint JSON response. Do NOT return a Mint `view_image` JSON action for `mint-cli-img-*` paths."
+                    .to_string(),
+            );
+        } else {
+            parts.push(
+                "Note: The user attached local image file(s) listed above (e.g. `@/path/to/image`). Inspect those image file(s) directly with your file/image reading tool before answering."
+                    .to_string(),
+            );
+        }
     }
 
     if sys.contains("ask_user") {
@@ -1566,6 +1648,8 @@ fn format_cli_failure_error(
             "opencode" => " (Run 'opencode auth' in a terminal to configure or refresh your provider credentials.)",
             _ => " (Sign in to the CLI again and retry.)",
         }
+    } else if crate::orchestration::is_rate_limit_error(&detail) {
+        " (Usage or rate limit reached — check /usage or Usage Analytics for reset time, wait for the quota window to reset, or switch model/provider.)"
     } else {
         ""
     };
@@ -2382,6 +2466,44 @@ impl CliTextBuffer {
 /// with the concise follow-up prompt to preserve KV cache and file-read context.
 /// If the resumed invocation fails, transparently clears the cached session and
 /// retries once with the full prompt.
+fn format_resumed_cli_prompt_with_images(
+    resume_prompt: &str,
+    request: &ChatRequest,
+) -> (String, TempCliImages) {
+    let mut temp_images = TempCliImages::new();
+    let mut parts = vec![resume_prompt.to_string()];
+    let mut image_idx = 0usize;
+    if let Some(raw_uris) = request.image_data_uri.as_deref() {
+        let mut notes = Vec::new();
+        for uri in raw_uris.split_whitespace() {
+            if let Some(path) = temp_images.materialize_data_uri(uri) {
+                image_idx += 1;
+                notes.push(format!(
+                    "[Attached Image #{image_idx}: @{}]",
+                    path.display()
+                ));
+            }
+        }
+        if !notes.is_empty() {
+            parts.push(notes.join("\n"));
+        }
+    }
+    if image_idx > 0 {
+        if request.system_instruction.contains("view_image") {
+            parts.push(
+                "Note (Mint CLI Bridge): The attached image file(s) listed above (e.g. `@/tmp/mint-cli-img-...`) are temporary files that exist ONLY during this CLI turn and are deleted as soon as you exit. Inspect them NOW using your own native CLI file/image reading tool (e.g. `read_file` / `Read`) BEFORE outputting your Mint JSON response. Do NOT return a Mint `view_image` JSON action for `mint-cli-img-*` paths."
+                    .to_string(),
+            );
+        } else {
+            parts.push(
+                "Note: The user attached local image file(s) listed above (e.g. `@/path/to/image`). Inspect those image file(s) directly with your file/image reading tool before answering."
+                    .to_string(),
+            );
+        }
+    }
+    (parts.join("\n\n"), temp_images)
+}
+
 pub(super) async fn stream_cli_reply<F>(
     provider: &str,
     config: &MintConfig,
@@ -2391,37 +2513,38 @@ pub(super) async fn stream_cli_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
+    let session_key = cli_session_cache_key(provider, config, request);
     let resume_candidate = request
         .cli_resume_prompt
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|resume_prompt| {
-            if matches!(provider, "opencode" | "anthropic" | "openai") {
-                lookup_cli_session_id(provider, request.chat_id.as_deref())
-                    .map(|sid| (sid, resume_prompt.to_string()))
-            } else {
-                None
-            }
+            let key = session_key.as_ref()?;
+            lookup_cli_session_id(key).map(|sid| (key.clone(), sid, resume_prompt.to_string()))
         });
 
-    if let Some((session_id, resume_prompt)) = resume_candidate {
-        match run_cli_subprocess_once(
+    if let Some((key, session_id, resume_prompt)) = resume_candidate {
+        let (resumed_prompt, temp_images) =
+            format_resumed_cli_prompt_with_images(&resume_prompt, request);
+        let resumed = run_cli_subprocess_once(
             provider,
             config,
             request,
-            &resume_prompt,
-            &[],
+            &resumed_prompt,
+            temp_images.paths(),
             Some(&session_id),
+            Some(&key),
             on_event,
         )
-        .await
-        {
+        .await;
+        drop(temp_images);
+        match resumed {
             Ok(reply) => return Ok(reply),
             Err(_) => {
-                // Resumed session may have been invalidated by an earlier kill/abort;
+                // Resumed session may have been invalidated by an earlier kill/abort/restart;
                 // clear it and fall back cleanly to a fresh CLI run with full context.
-                clear_cli_session_id(provider, request.chat_id.as_deref());
+                clear_cli_session_key(&key);
             }
         }
     }
@@ -2434,11 +2557,35 @@ where
         &prompt,
         temp_images.paths(),
         None,
+        session_key.as_ref(),
         on_event,
     )
     .await;
     drop(temp_images);
     result
+}
+
+fn format_cli_spawn_error(
+    binary: &str,
+    provider: &str,
+    error: &std::io::Error,
+) -> String {
+    let is_arg_too_long = error.raw_os_error() == Some(7)
+        || error
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("argument list too long");
+    if is_arg_too_long {
+        format!(
+            "Failed to launch CLI binary '{binary}' for provider '{provider}': {error}. \
+             The prompt exceeded the OS command-line argument length limit — try compacting history or starting a new chat."
+        )
+    } else {
+        format!(
+            "Failed to launch CLI binary '{binary}' for provider '{provider}': {error}. \
+             Install '{binary}' and sign in, or switch Auth Method in Settings."
+        )
+    }
 }
 
 async fn run_cli_subprocess_once<F>(
@@ -2448,6 +2595,7 @@ async fn run_cli_subprocess_once<F>(
     prompt: &str,
     temp_image_paths: &[PathBuf],
     resume_session_id: Option<&str>,
+    session_key: Option<&CliSessionKey>,
     on_event: &mut F,
 ) -> Result<ProviderReply, ChatError>
 where
@@ -2461,6 +2609,8 @@ where
         temp_image_paths,
         resume_session_id,
     )?;
+    let stdin_prompt = matches!(binary.as_str(), "agy" | "claude" | "codex" | "opencode")
+        .then(|| prompt.to_string());
     let resolved_binary = crate::provider_auth::resolve_installed_cli_binary(provider)
         .filter(|(bin, _)| *bin == binary)
         .map(|(_, path)| path.to_string_lossy().to_string())
@@ -2470,7 +2620,7 @@ where
         .clone()
         .filter(|s| !s.trim().is_empty());
     let provider_owned = provider.to_string();
-    let chat_id_owned = request.chat_id.clone();
+    let session_key_owned = session_key.cloned();
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
@@ -2480,15 +2630,26 @@ where
         cmd.args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if stdin_prompt.is_some() {
+            cmd.stdin(Stdio::piped());
+        }
         if let Some(ws) = &workspace {
             cmd.current_dir(ws);
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
-            format!(
-                "Failed to launch CLI binary '{binary_for_task}' for provider '{provider_owned}': {e}. Install '{binary_for_task}' and sign in, or switch Auth Method in Settings."
-            )
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format_cli_spawn_error(&binary_for_task, &provider_owned, &e))?;
+
+        if let Some(prompt_text) = stdin_prompt
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            std::thread::spawn(move || {
+                use std::io::Write as _;
+                let _ = stdin.write_all(prompt_text.as_bytes());
+                let _ = stdin.flush();
+            });
+        }
 
         let stdout = child
             .stdout
@@ -2521,8 +2682,10 @@ where
             let parsed_json = serde_json::from_str::<Value>(trimmed).ok();
             if let Some(ref val) = parsed_json {
                 usage_tokens.update_from_json(val);
-                if let Some(sid) = extract_cli_session_id(&provider_owned, val) {
-                    remember_cli_session_id(&provider_owned, chat_id_owned.as_deref(), &sid);
+                if let Some(ref key) = session_key_owned
+                    && let Some(sid) = extract_cli_session_id(&provider_owned, val)
+                {
+                    remember_cli_session_id(key, &sid);
                 }
             } else if !trimmed.is_empty() {
                 last_plain_stdout = Some(trimmed.to_string());
@@ -2927,7 +3090,9 @@ fn build_cli_command_with_images(
                 args.push("-m".to_string());
                 args.push(model.clone());
             }
-            args.push(prompt.to_string());
+            // Read prompt from stdin (`-`) for both `codex exec` and `codex exec resume`
+            // to avoid OS argv length limits (`E2BIG`).
+            args.push("-".to_string());
             Ok(("codex".to_string(), model, args))
         }
         "gemini" => {
@@ -2935,12 +3100,14 @@ fn build_cli_command_with_images(
                 .map(|(bin, _)| bin)
                 .unwrap_or("agy");
             if resolved == "agy" {
-                let mut args = vec![
-                    "-p".to_string(),
-                    prompt.to_string(),
-                    "--output-format".to_string(),
-                    "stream-json".to_string(),
-                ];
+                // Deliver the prompt to `agy` over stdin instead of `-p <prompt>`
+                // so large prompts (>128 KiB Linux MAX_ARG_STRLEN) never fail with
+                // `Argument list too long (os error 7)`.
+                let mut args = vec!["--output-format".to_string(), "stream-json".to_string()];
+                if let Some(sid) = resume_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                    args.push("--resume".to_string());
+                    args.push(sid.to_string());
+                }
                 if read_only {
                     args.push("--mode".to_string());
                     args.push("plan".to_string());
@@ -2977,9 +3144,10 @@ fn build_cli_command_with_images(
         }
         "anthropic" => {
             let model = config.anthropic_model.clone();
+            // Deliver prompt via stdin (`-p` without a positional prompt arg)
+            // to avoid OS argv length limits (`E2BIG`).
             let mut args = vec![
                 "-p".to_string(),
-                prompt.to_string(),
                 "--output-format".to_string(),
                 "stream-json".to_string(),
                 "--verbose".to_string(),
@@ -3034,8 +3202,8 @@ fn build_cli_command_with_images(
                 args.push("--file".to_string());
                 args.push(img_path.display().to_string());
             }
-            args.push("--".to_string());
-            args.push(prompt.to_string());
+            // `opencode run` reads the message from stdin when no positional
+            // `<message...>` argument is passed, avoiding OS argv limits (`E2BIG`).
             Ok(("opencode".to_string(), display_model, args))
         }
         other => Err(ChatError::UnsupportedProvider(other.to_string())),
@@ -3949,8 +4117,6 @@ mod tests {
                 "opencode/big-pickle",
                 "--file",
                 "/tmp/img1.png",
-                "--",
-                "hello",
             ]
         );
 
@@ -4136,6 +4302,30 @@ mod tests {
     }
 
     #[test]
+    fn format_cli_prompt_warns_against_mint_view_image_for_temp_cli_attachments() {
+        let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let req_agent = ChatRequest {
+            message: "Check this screenshot".into(),
+            system_instruction: "Return JSON with action: read_file|view_image|finish".into(),
+            image_data_uri: Some(tiny_png.into()),
+            ..Default::default()
+        };
+        let (prompt_agent, _temp_agent) = format_cli_prompt(&req_agent);
+        assert!(prompt_agent.contains("Do NOT return a Mint `view_image` JSON action"));
+        assert!(prompt_agent.contains("native CLI file/image reading tool"));
+
+        let req_plain = ChatRequest {
+            message: "Check this screenshot".into(),
+            system_instruction: "Be helpful.".into(),
+            image_data_uri: Some(tiny_png.into()),
+            ..Default::default()
+        };
+        let (prompt_plain, _temp_plain) = format_cli_prompt(&req_plain);
+        assert!(!prompt_plain.contains("Do NOT return a Mint `view_image` JSON action"));
+        assert!(prompt_plain.contains("Inspect those image file(s) directly"));
+    }
+
+    #[test]
     fn extracts_session_ids_and_builds_resume_commands_for_opencode_claude_codex() {
         assert_eq!(
             extract_cli_session_id("opencode", &json!({"type":"step_start","sessionID":"ses_123"})),
@@ -4149,6 +4339,17 @@ mod tests {
             extract_cli_session_id("openai", &json!({"type":"thread.started","thread_id":"thr_9"})),
             Some("thr_9".to_string())
         );
+        assert_eq!(
+            extract_cli_session_id("gemini", &json!({"event":"init","conversation_id":"agy-conv-1"})),
+            Some("agy-conv-1".to_string())
+        );
+        assert_eq!(
+            extract_cli_session_id(
+                "gemini",
+                &json!({"event":"step_update","step_update":{"conversation_id":"agy-conv-2"}})
+            ),
+            Some("agy-conv-2".to_string())
+        );
 
         let cfg = MintConfig::default();
         let req = ChatRequest::default();
@@ -4157,6 +4358,89 @@ mod tests {
             build_cli_command_with_images("opencode", &cfg, &req, "continue", &[], Some("ses_123"))
                 .unwrap();
         assert!(oc_args.windows(2).any(|w| w == ["--session", "ses_123"]));
+        assert!(!oc_args.iter().any(|a| a == "continue"));
+
+        let (_, _, claude_args) = build_cli_command_with_images(
+            "anthropic",
+            &cfg,
+            &req,
+            "continue",
+            &[],
+            Some("uuid-abc"),
+        )
+        .unwrap();
+        assert!(claude_args.windows(2).any(|w| w == ["--resume", "uuid-abc"]));
+        assert!(claude_args.iter().any(|a| a == "-p"));
+        assert!(!claude_args.iter().any(|a| a == "continue"));
+
+        let (_, _, codex_args) =
+            build_cli_command_with_images("openai", &cfg, &req, "continue", &[], Some("thr_9"))
+                .unwrap();
+        assert!(codex_args.windows(2).any(|w| w == ["resume", "thr_9"]));
+        assert_eq!(codex_args.last().map(String::as_str), Some("-"));
+        assert!(!codex_args.iter().any(|a| a == "continue"));
+
+        if crate::provider_auth::resolve_installed_cli_binary("gemini")
+            .map(|(bin, _)| bin)
+            .unwrap_or("agy")
+            == "agy"
+        {
+            let (_, _, agy_args) = build_cli_command_with_images(
+                "gemini",
+                &cfg,
+                &req,
+                "very long prompt body",
+                &[],
+                Some("agy-conv-1"),
+            )
+            .unwrap();
+            assert!(agy_args.windows(2).any(|w| w == ["--resume", "agy-conv-1"]));
+            assert!(
+                !agy_args.iter().any(|a| a == "-p" || a == "very long prompt body"),
+                "agy prompt should be passed via stdin, not argv: {agy_args:?}"
+            );
+        }
+
+        let e2big = std::io::Error::from_raw_os_error(7);
+        let e2big_msg = format_cli_spawn_error("agy", "gemini", &e2big);
+        assert!(e2big_msg.contains("command-line argument length limit"));
+        assert!(!e2big_msg.contains("Install 'agy'"));
+
+        let not_found = std::io::Error::new(std::io::ErrorKind::NotFound, "No such file");
+        let nf_msg = format_cli_spawn_error("agy", "gemini", &not_found);
+        assert!(nf_msg.contains("Install 'agy' and sign in"));
+
+        // Scoped session keys isolate model/mode/workspace and clear cleanly by chat_id.
+        let key_a = CliSessionKey {
+            provider: "gemini".into(),
+            binary: "agy".into(),
+            model: "gemini-helium-medium".into(),
+            workspace: "/tmp/ws-a".into(),
+            read_only: false,
+            chat_id: "ws-hash::chat-resume-test".into(),
+        };
+        let mut key_b = key_a.clone();
+        key_b.read_only = true;
+        remember_cli_session_id(&key_a, "cid-a");
+        remember_cli_session_id(&key_b, "cid-b");
+        assert_eq!(lookup_cli_session_id(&key_a).as_deref(), Some("cid-a"));
+        assert_eq!(lookup_cli_session_id(&key_b).as_deref(), Some("cid-b"));
+        clear_cli_session_for_chat("chat-resume-test");
+        assert_eq!(lookup_cli_session_id(&key_a), None);
+        assert_eq!(lookup_cli_session_id(&key_b), None);
+
+        // Resumed prompts with attached images still materialize temp files and bridge guidance.
+        let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let req_img = ChatRequest {
+            system_instruction: "Return JSON with action: read_file|view_image|finish".into(),
+            image_data_uri: Some(tiny_png.into()),
+            ..Default::default()
+        };
+        let (resumed_with_img, temp_imgs) =
+            format_resumed_cli_prompt_with_images("New user message", &req_img);
+        assert_eq!(temp_imgs.paths().len(), 1);
+        assert!(resumed_with_img.contains("New user message"));
+        assert!(resumed_with_img.contains("Do NOT return a Mint `view_image` JSON action"));
 
         let (_, _, claude_args) = build_cli_command_with_images(
             "anthropic",

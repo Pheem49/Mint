@@ -46,6 +46,57 @@ export interface ChatMessageItemProps {
   attachedImages?: AttachedImageItem[]
 }
 
+function parseFailedTurnNotice(rawText?: string | null): {
+  kind: 'limit' | 'auth' | 'generic'
+  title: string
+  detail: string
+  hint: string
+} | null {
+  const trimmed = (rawText || '').trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  const isLimit =
+    trimmed.startsWith('⚠ Usage / Rate Limit Reached:') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('resource exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('usage limit') ||
+    lower.includes('limit reached') ||
+    lower.includes('limit exceeded') ||
+    lower.includes('too many requests') ||
+    lower.includes('http 429')
+  if (isLimit) {
+    return {
+      kind: 'limit',
+      title: 'Usage / Rate Limit Reached',
+      detail: trimmed.replace(/^⚠\s*Usage \/ Rate Limit Reached:\s*/i, '').trim() || trimmed,
+      hint: 'Check Usage Analytics for quota reset time, switch model/provider, or send the prompt again later.',
+    }
+  }
+  const isAuth =
+    trimmed.startsWith('⚠ Authentication Required:') ||
+    lower.includes('authentication required') ||
+    lower.includes('oauth session expired') ||
+    lower.includes('failed to authenticate') ||
+    lower.includes('not logged in')
+  if (isAuth) {
+    return {
+      kind: 'auth',
+      title: 'Authentication Required',
+      detail: trimmed.replace(/^⚠\s*Authentication Required:\s*/i, '').trim() || trimmed,
+      hint: 'Re-authenticate the provider/CLI and send the prompt again to retry.',
+    }
+  }
+  return {
+    kind: 'generic',
+    title: 'This turn failed',
+    detail: trimmed,
+    hint: 'Send the prompt again to retry.',
+  }
+}
+
 const ChatMessageItem = React.memo(
   function ChatMessageItem(props: ChatMessageItemProps) {
     const {
@@ -335,13 +386,23 @@ const ChatMessageItem = React.memo(
             <div className="message-bubble">
               {interaction.status === 'queued' && <span>Queued for this session…</span>}
               {interaction.status === 'running' && <span>Mint is responding…</span>}
-              {interaction.status === 'failed' && <span>This turn failed. Send the prompt again to retry.</span>}
+              {interaction.status === 'failed' && (() => {
+                const notice = parseFailedTurnNotice(interaction.aiText)
+                if (!notice) return <span>This turn failed. Send the prompt again to retry.</span>
+                return (
+                  <div className={`turn-failure-notice is-${notice.kind}`} role="alert">
+                    <div className="turn-failure-title">⚠ {notice.title}</div>
+                    <div className="turn-failure-detail">{notice.detail}</div>
+                    <div className="turn-failure-hint">{notice.hint}</div>
+                  </div>
+                )
+              })()}
               {interaction.status === 'interrupted' && <span>This turn was interrupted. Send the prompt again to retry.</span>}
               <McpToolResults progress={progress} running={interaction.status === 'running'} interrupted={interaction.status === 'interrupted'} chatId={props.chatId || interaction.chatId} mode="artifacts-only" />
               <ViewedImages progress={progress} chatId={props.chatId || interaction.chatId} workspacePath={interaction.workspace || undefined} onOpenArtifact={onOpenArtifact} />
               <ToolResultCards progress={progress} aiText={interaction.aiText} />
               <ArtifactCards progress={progress} aiText={interaction.aiText} workspacePath={interaction.workspace || undefined} onOpenArtifact={onOpenArtifact} />
-              {memoizedAiContent}
+              {interaction.status !== 'failed' && memoizedAiContent}
             </div>
             {webSources.length > 0 && <SourcesBlock sources={webSources} />}
             <div className="message-time" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

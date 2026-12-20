@@ -99,7 +99,7 @@ pub async fn orchestrate_chat(
     let response = match send_chat(config, &enriched).await {
         Ok(response) => response,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -153,7 +153,7 @@ where
     {
         Ok(response) => response,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -193,7 +193,7 @@ pub async fn orchestrate_chat_with_fallback(
     let (response, fallback) = match send_chat_with_fallback(config, &enriched).await {
         Ok(result) => result,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -350,7 +350,7 @@ where
     {
         Ok(result) => result,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };

@@ -194,7 +194,13 @@ async fn run_interactive_agent_turn(
 
 fn report_interactive_turn_error(tui: &Option<FullScreenUi>, error: &anyhow::Error) {
     if let Some((_, _, handle)) = tui {
-        handle.push_notice(format!("Turn failed: {error}"));
+        let formatted = mint_core::format_turn_failure_message(&error.to_string());
+        let notice = if formatted.starts_with("⚠ ") {
+            formatted
+        } else {
+            format!("Turn failed: {formatted}")
+        };
+        handle.push_notice(notice);
     } else {
         print_turn_error(error);
     }

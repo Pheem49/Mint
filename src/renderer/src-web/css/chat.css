@@ -388,6 +388,45 @@
   line-height: 1.35;
 }
 
+.turn-failure-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.turn-failure-notice.is-limit,
+.turn-failure-notice.is-auth {
+  border-color: rgba(251, 191, 36, 0.42);
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.turn-failure-title {
+  font-weight: 600;
+  color: #f87171;
+}
+
+.turn-failure-notice.is-limit .turn-failure-title,
+.turn-failure-notice.is-auth .turn-failure-title {
+  color: var(--warning, #fbbf24);
+}
+
+.turn-failure-detail {
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.turn-failure-hint {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
 .provider-popover {
   position: absolute;
   left: 6px;

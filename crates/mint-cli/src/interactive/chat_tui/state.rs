@@ -1489,10 +1489,15 @@ impl ChatViewState {
                 TranscriptRole::Notice,
                 "Mint is responding…",
             )),
-            "failed" => self.transcript.push(TranscriptEntry::new(
-                TranscriptRole::Notice,
-                "This turn failed. Send it again to retry.",
-            )),
+            "failed" => {
+                let text = if !row.ai_text.trim().is_empty() {
+                    row.ai_text.trim().to_string()
+                } else {
+                    "This turn failed. Send it again to retry.".to_string()
+                };
+                self.transcript
+                    .push(TranscriptEntry::new(TranscriptRole::Notice, text));
+            }
             _ => self.transcript.push(TranscriptEntry::new(
                 TranscriptRole::Notice,
                 "This turn was interrupted. Send it again to retry.",
@@ -1651,9 +1656,13 @@ impl ChatViewState {
                     }
                 } else if matches!(row.status.as_str(), "failed" | "interrupted") {
                     let msg = if row.status == "failed" {
-                        "This turn failed. Send it again to retry."
+                        if !row.ai_text.trim().is_empty() {
+                            row.ai_text.trim().to_string()
+                        } else {
+                            "This turn failed. Send it again to retry.".to_string()
+                        }
                     } else {
-                        "This turn was interrupted. Send it again to retry."
+                        "This turn was interrupted. Send it again to retry.".to_string()
                     };
                     if let Some(last) = self.transcript.last_mut() {
                         if last.role == TranscriptRole::Notice

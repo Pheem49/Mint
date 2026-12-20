@@ -435,7 +435,17 @@ async fn execute_tool_outcome_reviewed_inner(
                     }
                     return Ok((tool_images::content_key(&bytes), None));
                 }
-                let path = agent_read_path(&root, &path, &config).map_err(|e| e.to_string())?;
+                let path = agent_read_path(&root, &path, &config).map_err(|e| {
+                    if path.contains("mint-cli-img-") || path.contains("mint_cli_img_") {
+                        format!(
+                            "Temporary CLI bridge image '{path}' was already cleaned up when the CLI step exited. \
+                             Inspect attached `mint-cli-img-*` files directly with your own native file/image reading tool \
+                             during the CLI turn instead of returning a Mint `view_image` action."
+                        )
+                    } else {
+                        e.to_string()
+                    }
+                })?;
                 let path = assert_path_capability(&path, Capability::Read, &config)
                     .map_err(|e| e.to_string())?;
                 if std::fs::metadata(&path).map_err(|e| e.to_string())?.len()

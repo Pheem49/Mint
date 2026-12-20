@@ -217,7 +217,6 @@ where
         let mut pending_image = image_data_uri;
         let mut pending_audio = audio_data_uri;
         let mut pending_video = video_data_uri;
-        let mut pending_cli_resume_prompt: Option<String> = None;
 
         let mut plan_mode = plan_mode;
         // A pin only means anything if it names a server that's actually configured
@@ -233,6 +232,9 @@ where
         // multi-agent collaboration can substitute) — matches how `system_prompt`
         // itself is only rebuilt on plan-mode transitions, not every step.
         let system_prompt_native = config.tool_calling_mode() == ToolCallingMode::Native;
+        let mut pending_cli_resume_prompt: Option<String> = (!system_prompt_native
+            && !resolved_task.trim().is_empty())
+        .then(|| format_followup_turn_cli_resume_prompt(&resolved_task, &root));
         let mut system_prompt = construct_system_prompt(
             config,
             &memory,
@@ -874,6 +876,11 @@ where
                                 &decision.action,
                                 err_msg,
                             ));
+                            if tool_mode == ToolCallingMode::JsonPrompt {
+                                pending_cli_resume_prompt = Some(format!(
+                                    "Your finish action was rejected:\n{err_msg}\n\nPlease address this and return the next JSON action."
+                                ));
+                            }
                             rebuild_observation(task, &root, &trajectory, &mut observation);
                             reject_native_finish(
                                 tool_mode,
@@ -891,6 +898,11 @@ where
                             Ok(status) => status,
                             Err(error) => {
                                 trajectory.push(format_trajectory_step(step, &decision.thought, &decision.action, &error));
+                                if tool_mode == ToolCallingMode::JsonPrompt {
+                                    pending_cli_resume_prompt = Some(format!(
+                                        "Your finish action was rejected:\n{error}\n\nPlease address this and return the next JSON action."
+                                    ));
+                                }
                                 rebuild_observation(task, &root, &trajectory, &mut observation);
                                 reject_native_finish(tool_mode, &mut native_messages, &response.text, &error);
                                 continue 'steps;
@@ -1630,6 +1642,13 @@ where
                 }
             }
 
+            if tool_mode == ToolCallingMode::JsonPrompt
+                && pending_cli_resume_prompt.is_none()
+                && !step_tool_results.is_empty()
+            {
+                pending_cli_resume_prompt =
+                    Some(format_step_cli_resume_prompt(step, &step_tool_results));
+            }
             rebuild_observation(task, &root, &trajectory, &mut observation);
         }
 
@@ -1789,11 +1808,13 @@ where
             generated_tokens: turn_generated_tokens,
         });
         })).await;
-            if agent_result.is_err() && !turn.finished {
+            if let Err(ref error) = agent_result
+                && !turn.finished
+            {
                 if run_control::cancelled() {
                     turn.interrupt();
                 } else {
-                    turn.fail();
+                    turn.fail_with_reason(&error.to_string());
                 }
             }
             let mut mod_turn_end = mod_usage.finish();
@@ -2149,4 +2170,62 @@ mod plan_mode_promotion_tests {
         assert!(!promote_plan_mode_finish_if_needed(true, false, &mut read_action));
         assert_eq!(read_action.action, "read_file");
     }
+
+    #[test]
+    fn formats_incremental_step_and_followup_cli_resume_prompts() {
+        let followup = format_followup_turn_cli_resume_prompt(
+            "Add edit icons to title and description",
+            Path::new("/tmp/proj"),
+        );
+        assert!(followup.contains("Add edit icons to title and description"));
+        assert!(followup.contains("Return exactly one JSON object"));
+
+        let results = vec![
+            ToolResultEntry {
+                call_id: "call_1".into(),
+                action: "read_file".into(),
+                input: serde_json::json!({"path": "app.js"}),
+                text: "1: console.log('hi')".into(),
+                status: crate::mcp_result::ToolStatus::Success,
+            },
+            ToolResultEntry {
+                call_id: "call_2".into(),
+                action: "search_code".into(),
+                input: serde_json::json!({"query": "desc-edit"}),
+                text: "app.css:2540: .desc-edit".into(),
+                status: crate::mcp_result::ToolStatus::Success,
+            },
+        ];
+        let step_prompt = format_step_cli_resume_prompt(3, &results);
+        assert!(step_prompt.contains("Step 3 tool result(s)"));
+        assert!(step_prompt.contains("Action: read_file"));
+        assert!(step_prompt.contains("Action: search_code"));
+        assert!(step_prompt.contains("Return exactly one JSON object"));
+    }
+}
+
+/// Concise follow-up prompt used when resuming an existing native CLI session
+/// across consecutive user turns in the same chat.
+fn format_followup_turn_cli_resume_prompt(task: &str, root: &Path) -> String {
+    format!(
+        "New user message in this conversation (Workspace: {}):\n{}\n\n\
+         Continue using the files and context already in this session — avoid re-reading files \
+         unless they may have changed. Return exactly one JSON object per response (or use 'finish' if done).",
+        root.display(),
+        task.trim()
+    )
+}
+
+/// Concise incremental prompt used when resuming an existing native CLI session
+/// between consecutive agent-loop steps, sending only the new tool output(s).
+fn format_step_cli_resume_prompt(step: usize, results: &[ToolResultEntry]) -> String {
+    let mut out = format!("Step {step} tool result(s):\n");
+    for entry in results {
+        out.push_str(&format!("\n- Action: {}\n{}\n", entry.action, entry.text));
+    }
+    out.push_str(
+        "\nProceed to the next step using these results and the context already in this session. \
+         Return exactly one JSON object per response (or use 'finish' if you have completed the task).",
+    );
+    out
 }
