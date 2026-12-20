@@ -29,6 +29,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::composer::normalize_prompt_newlines;
 
+mod ask_user_popup;
 mod auth_popup;
 mod coop;
 mod dialog;
@@ -49,6 +50,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use self::state::SwarmAgentUiState;
 pub(crate) use self::{
+    ask_user_popup::{AskUserClickTarget, AskUserPopupState},
     auth_popup::AuthPopupState,
     coop::{CoopMemberBadge, CoopViewContext},
     dialog::{DialogAnswer, DialogState},
@@ -118,6 +120,7 @@ pub(crate) struct ChatTui {
     dialog_area: Option<Rect>,
     dialog_option_targets: Vec<(Rect, usize)>,
     models_popup_targets: Vec<ModelsPopupClickTarget>,
+    ask_user_popup_targets: Vec<AskUserClickTarget>,
     queue_tray_targets: Vec<(Rect, QueueTrayAction)>,
     pending_mouse_prompt: Option<String>,
     suppress_next_mouse_up: bool,
@@ -329,6 +332,7 @@ impl ChatTui {
                     dialog_area: None,
                     dialog_option_targets: Vec::new(),
                     models_popup_targets: Vec::new(),
+                    ask_user_popup_targets: Vec::new(),
                     queue_tray_targets: Vec::new(),
                     pending_mouse_prompt: None,
                     suppress_next_mouse_up: false,
@@ -393,6 +397,7 @@ impl ChatTui {
         self.dialog_area = areas.dialog_area;
         self.dialog_option_targets = areas.dialog_option_targets;
         self.models_popup_targets = areas.models_popup_targets;
+        self.ask_user_popup_targets = areas.ask_user_popup_targets;
         self.queue_tray_targets = areas.queue_tray_targets;
         self.composer_area = areas.composer;
         self.watermark_area = areas.watermark;
@@ -689,6 +694,8 @@ impl ChatTui {
         let mut pasted_images = super::PastedImages::default();
         let mut last_ctrl_d: Option<std::time::Instant> = None;
         let mut last_sync = std::time::Instant::now();
+        let mut last_key_at: Option<std::time::Instant> = None;
+        let mut batched_events: usize = 0;
         state.mods = mint_core::mods::list(
             &state.current_dir,
             &mint_core::scoped_chat_id(&state.chat_id, Some(&state.current_dir.to_string_lossy())),
@@ -862,15 +869,22 @@ impl ChatTui {
             redraw |= state.notice_visibility_changed_since_draw(painted_notice_visible);
 
             redraw |= self.scroll_mouse_selection(&mut state);
-            if redraw {
+            // Coalesce bursty keystrokes, Backspace repeats, and mouse-move streams
+            // (especially in VS Code's xterm.js terminal) by draining already-queued
+            // terminal events before performing a full-screen redraw.
+            const MAX_EVENT_BATCH: usize = 64;
+            let has_queued_event =
+                batched_events < MAX_EVENT_BATCH && event::poll(std::time::Duration::ZERO)?;
+            if redraw && !has_queued_event {
                 let notice_visible = state.active_notice().is_some();
                 self.draw_state(&state)?;
                 painted_notice_visible = notice_visible;
                 redraw = false;
+                batched_events = 0;
             }
 
             let watermark_animating = state.watermark_animating && watermark_visible;
-            {
+            if !has_queued_event {
                 let poll_interval = if watermark_animating {
                     let elapsed = watermark_started
                         .expect("active watermark has a start time")
@@ -889,7 +903,10 @@ impl ChatTui {
                     std::time::Duration::from_millis(250)
                 };
                 if !event::poll(poll_interval)? {
-                    if last_sync.elapsed() >= std::time::Duration::from_millis(1500)
+                    let recently_typing = last_key_at
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2));
+                    if !recently_typing
+                        && last_sync.elapsed() >= std::time::Duration::from_millis(1500)
                         && self.mouse_selection.range().is_none()
                         && !state.selection_mode
                     {
@@ -913,6 +930,10 @@ impl ChatTui {
             }
 
             let input_event = event::read()?;
+            batched_events = batched_events.saturating_add(1);
+            if matches!(input_event, event::Event::Key(_) | event::Event::Paste(_)) {
+                last_key_at = Some(std::time::Instant::now());
+            }
             if let event::Event::Mouse(m) = input_event
                 && m.kind == event::MouseEventKind::Moved
             {
@@ -1445,11 +1466,36 @@ impl ChatTui {
             }
         }
 
+        if let Some(ask_user) = dialog.ask_user_popup.as_mut() {
+            match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(action) = self
+                        .ask_user_popup_targets
+                        .iter()
+                        .find(|t| t.rect.contains(pos))
+                        .map(|t| t.action)
+                    {
+                        if let Some(answer) = ask_user.handle_mouse_click(action) {
+                            if let Some(dialog) = state.dialog.take() {
+                                let _ = dialog.reply.send(answer);
+                            }
+                            self.suppress_next_mouse_up = true;
+                        }
+                        self.clear_mouse_selection();
+                        return true;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+
         if dialog.input.is_some()
             || dialog.usage_popup.is_some()
             || dialog.auth_popup.is_some()
             || dialog.memory_popup.is_some()
             || dialog.skill_popup.is_some()
+            || dialog.ask_user_popup.is_some()
             || dialog.resume_picker.is_some()
             || dialog.theme_picker.is_some()
         {

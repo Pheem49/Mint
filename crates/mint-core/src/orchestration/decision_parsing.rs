@@ -77,8 +77,10 @@ pub(crate) struct AgentInput {
     #[serde(default)]
     pub(super) options: Vec<AskUserOptionInput>,
     #[serde(default)]
+    pub(super) questions: Vec<AskUserQuestionInput>,
+    #[serde(default)]
     pub(super) header: String,
-    #[serde(default, alias = "multi_select")]
+    #[serde(default, alias = "multi_select", alias = "multiple")]
     pub(super) multi_select: bool,
     #[serde(default, alias = "location", alias = "place")]
     pub(super) city: String,
@@ -260,7 +262,22 @@ pub(super) enum AskUserOptionInput {
         label: String,
         #[serde(default)]
         description: Option<String>,
+        #[serde(default, alias = "isRecommended", alias = "is_recommended")]
+        recommended: bool,
     },
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AskUserQuestionInput {
+    #[serde(default, alias = "query", alias = "title", alias = "prompt")]
+    pub(super) question: String,
+    #[serde(default)]
+    pub(super) header: String,
+    #[serde(default, alias = "multi_select", alias = "is_multi_select", alias = "multiple")]
+    pub(super) multi_select: bool,
+    #[serde(default)]
+    pub(super) options: Vec<AskUserOptionInput>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -576,7 +593,20 @@ pub(super) fn action_fingerprint(decision: &AgentDecision) -> String {
         "git_log" => format!("git_log:{}", input.limit.unwrap_or(5)),
         "create_plan" | "update_plan" => format!("{}:{}", decision.action, input.steps.join("\n")),
         "request_user_approval" => format!("request_user_approval:{}", input.summary.trim()),
-        "ask_user" => format!("ask_user:{}", input.query.trim()),
+        "ask_user" => {
+            if !input.questions.is_empty() {
+                let joined = input
+                    .questions
+                    .iter()
+                    .map(|q| q.question.trim())
+                    .filter(|q| !q.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                format!("ask_user:{joined}")
+            } else {
+                format!("ask_user:{}", input.query.trim())
+            }
+        }
         "view_image" => format!(
             "view_image:{}:{}",
             input.path.trim(),

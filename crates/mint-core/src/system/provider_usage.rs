@@ -22,6 +22,7 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 struct UsageCacheKey {
     gemini_method: String,
     openai_method: String,
+    opencode_method: String,
 }
 
 static USAGE_CACHE: LazyLock<Mutex<Option<(Instant, UsageCacheKey, ProviderUsageReport)>>> =
@@ -36,12 +37,49 @@ pub struct ProviderUsageReport {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct CliUsageWindowSummary {
+    pub label: String,
+    pub sessions: u64,
+    pub prompts: u64,
+    pub steps: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub total_tokens: u64,
+    pub cache_hit_pct: f64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliUsageModelRow {
+    pub model: String,
+    pub steps: u64,
+    pub total_tokens: u64,
+    pub cache_hit_pct: f64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliUsageSummary {
+    pub today: CliUsageWindowSummary,
+    pub last_7d: CliUsageWindowSummary,
+    #[serde(default)]
+    pub top_models: Vec<CliUsageModelRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderQuotaCard {
     pub provider: String,
     pub label: String,
     pub auth_method: String,
     pub source: String,
     pub groups: Vec<UsageGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<CliUsageSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -87,6 +125,9 @@ fn usage_cache_key(config: &MintConfig) -> UsageCacheKey {
         openai_method: auth_method_for_provider(config, "openai")
             .as_str()
             .to_string(),
+        opencode_method: auth_method_for_provider(config, "opencode")
+            .as_str()
+            .to_string(),
     }
 }
 
@@ -121,10 +162,13 @@ pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> P
 
     let has_agy = find_binary_on_path_pub("agy").is_some();
     let has_codex = find_binary_on_path_pub("codex").is_some();
+    let opencode_bin = crate::provider_auth::resolve_installed_cli_binary("opencode")
+        .map(|(_, path)| path.to_string_lossy().to_string());
     let gemini_method = cache_key.gemini_method.clone();
     let openai_auth = auth_method_for_provider(config, "openai");
     let openai_method = cache_key.openai_method.clone();
     let openai_cli_active = openai_auth == ProviderAuthMethod::Cli;
+    let opencode_method = cache_key.opencode_method.clone();
 
     let agy_fut = async {
         if !has_agy {
@@ -140,11 +184,19 @@ pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> P
         fetch_codex_cli_usage_card(&openai_method, openai_cli_active, now).await
     };
 
-    let (agy_card, codex_card) = tokio::join!(agy_fut, codex_fut);
+    let opencode_fut = async {
+        let bin = opencode_bin.as_deref()?;
+        Some(fetch_opencode_usage_card(bin, &opencode_method).await)
+    };
+
+    let (agy_card, codex_card, opencode_card) = tokio::join!(agy_fut, codex_fut, opencode_fut);
     if let Some(card) = agy_card {
         providers.push(card);
     }
     if let Some(card) = codex_card {
+        providers.push(card);
+    }
+    if let Some(card) = opencode_card {
         providers.push(card);
     }
 
@@ -171,6 +223,7 @@ async fn fetch_agy_usage_card(auth_method: &str, now: DateTime<Utc>) -> Provider
                     auth_method: auth_method.to_string(),
                     source: "agy_cli".into(),
                     groups: Vec::new(),
+                    stats: None,
                     error: Some(format!("Failed to run `agy usage --json`: {e}")),
                 };
             }
@@ -184,6 +237,7 @@ async fn fetch_agy_usage_card(auth_method: &str, now: DateTime<Utc>) -> Provider
             auth_method: auth_method.to_string(),
             source: "agy_cli".into(),
             groups: Vec::new(),
+            stats: None,
             error: Some(if stderr.is_empty() {
                 format!("`agy usage --json` exited with {}", output.status)
             } else {
@@ -200,6 +254,7 @@ async fn fetch_agy_usage_card(auth_method: &str, now: DateTime<Utc>) -> Provider
             auth_method: auth_method.to_string(),
             source: "agy_cli".into(),
             groups,
+            stats: None,
             error: None,
         },
         Err(err) => ProviderQuotaCard {
@@ -208,6 +263,7 @@ async fn fetch_agy_usage_card(auth_method: &str, now: DateTime<Utc>) -> Provider
             auth_method: auth_method.to_string(),
             source: "agy_cli".into(),
             groups: Vec::new(),
+            stats: None,
             error: Some(err),
         },
     }
@@ -306,6 +362,7 @@ async fn fetch_codex_cli_usage_card(
                         auth_method: auth_method.to_string(),
                         source: "codex_app_server".into(),
                         groups: Vec::new(),
+                        stats: None,
                         error: Some(
                             "No Codex CLI quota windows available (run `codex login` with a ChatGPT subscription to view limits)."
                                 .into(),
@@ -320,6 +377,7 @@ async fn fetch_codex_cli_usage_card(
                 auth_method: auth_method.to_string(),
                 source: "codex_app_server".into(),
                 groups,
+                stats: None,
                 error: None,
             })
         }
@@ -332,6 +390,7 @@ async fn fetch_codex_cli_usage_card(
                     auth_method: auth_method.to_string(),
                     source: "codex_app_server".into(),
                     groups: Vec::new(),
+                    stats: None,
                     error: Some("Sign in via `codex login` to view Codex CLI quota.".into()),
                 })
             } else {
@@ -346,6 +405,7 @@ async fn fetch_codex_cli_usage_card(
                     auth_method: auth_method.to_string(),
                     source: "codex_app_server".into(),
                     groups: Vec::new(),
+                    stats: None,
                     error: Some(format!("Failed to query `codex app-server`: {e}")),
                 })
             } else {
@@ -562,19 +622,268 @@ pub(crate) fn format_countdown_secs(secs: i64) -> String {
     }
 }
 
+async fn fetch_opencode_usage_card(binary: &str, auth_method: &str) -> ProviderQuotaCard {
+    let today_fut = run_cli_output_with_timeout(
+        binary,
+        &["stats", "--days", "0", "--cost", "--json"],
+        CLI_PROBE_TIMEOUT,
+    );
+    let week_fut = run_cli_output_with_timeout(
+        binary,
+        &["stats", "--days", "7", "--models", "--cost", "--json"],
+        CLI_PROBE_TIMEOUT,
+    );
+    let (today_res, week_res) = tokio::join!(today_fut, week_fut);
+
+    let week_out = match week_res {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            return ProviderQuotaCard {
+                provider: "opencode".into(),
+                label: "OpenCode CLI".into(),
+                auth_method: auth_method.to_string(),
+                source: "opencode_cli".into(),
+                groups: Vec::new(),
+                stats: None,
+                error: Some(if stderr.is_empty() {
+                    format!("`opencode stats --json` exited with {}", o.status)
+                } else {
+                    stderr
+                }),
+            };
+        }
+        Err(e) => {
+            return ProviderQuotaCard {
+                provider: "opencode".into(),
+                label: "OpenCode CLI".into(),
+                auth_method: auth_method.to_string(),
+                source: "opencode_cli".into(),
+                groups: Vec::new(),
+                stats: None,
+                error: Some(format!("Failed to run `opencode stats --json`: {e}")),
+            };
+        }
+    };
+
+    let today_out = today_res
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    match parse_opencode_stats_json(&today_out, &week_out) {
+        Ok(stats) => ProviderQuotaCard {
+            provider: "opencode".into(),
+            label: "OpenCode CLI".into(),
+            auth_method: auth_method.to_string(),
+            source: "opencode_cli".into(),
+            groups: Vec::new(),
+            stats: Some(stats),
+            error: None,
+        },
+        Err(err) => ProviderQuotaCard {
+            provider: "opencode".into(),
+            label: "OpenCode CLI".into(),
+            auth_method: auth_method.to_string(),
+            source: "opencode_cli".into(),
+            groups: Vec::new(),
+            stats: None,
+            error: Some(err),
+        },
+    }
+}
+
+fn parse_opencode_window_summary(label: &str, val: &Value) -> CliUsageWindowSummary {
+    let sessions = val.get("sessions").and_then(Value::as_u64).unwrap_or(0);
+    let prompts = val.get("prompts").and_then(Value::as_u64).unwrap_or(0);
+    let steps = val.get("steps").and_then(Value::as_u64).unwrap_or(0);
+    let tokens = val.get("tokens");
+    let input_tokens = tokens
+        .and_then(|t| t.get("input"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let output_tokens = tokens
+        .and_then(|t| t.get("output"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let reasoning_tokens = tokens
+        .and_then(|t| t.get("reasoning"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let cache_read_tokens = tokens
+        .and_then(|t| t.pointer("/cache/read"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let cache_write_tokens = tokens
+        .and_then(|t| t.pointer("/cache/write"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total_tokens = input_tokens
+        .saturating_add(output_tokens)
+        .saturating_add(reasoning_tokens)
+        .saturating_add(cache_read_tokens)
+        .saturating_add(cache_write_tokens);
+    let cache_denom = input_tokens.saturating_add(cache_read_tokens);
+    let cache_hit_pct = if cache_denom > 0 {
+        (cache_read_tokens as f64 / cache_denom as f64) * 100.0
+    } else {
+        0.0
+    };
+    let cost_usd = val.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+
+    CliUsageWindowSummary {
+        label: label.to_string(),
+        sessions,
+        prompts,
+        steps,
+        input_tokens,
+        output_tokens,
+        reasoning_tokens,
+        cache_read_tokens,
+        total_tokens,
+        cache_hit_pct,
+        cost_usd,
+    }
+}
+
+pub(crate) fn parse_opencode_stats_json(
+    today_raw: &str,
+    week_raw: &str,
+) -> Result<CliUsageSummary, String> {
+    let week_val: Value = serde_json::from_str(week_raw.trim())
+        .map_err(|e| format!("Invalid JSON from `opencode stats --days 7 --json`: {e}"))?;
+    let today_val: Value = serde_json::from_str(today_raw.trim()).unwrap_or_else(|_| Value::Null);
+
+    let today = parse_opencode_window_summary("Today", &today_val);
+    let last_7d = parse_opencode_window_summary("Last 7 Days", &week_val);
+
+    let mut top_models: Vec<CliUsageModelRow> = week_val
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let model_obj = item.get("model");
+                    let id = model_obj
+                        .and_then(|m| m.get("id"))
+                        .and_then(Value::as_str)
+                        .or_else(|| item.get("id").and_then(Value::as_str))?
+                        .trim();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let provider_id = model_obj
+                        .and_then(|m| m.get("providerID"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let model_label = match provider_id {
+                        Some(p) if !id.contains('/') => format!("{p}/{id}"),
+                        _ => id.to_string(),
+                    };
+                    let steps = item.get("steps").and_then(Value::as_u64).unwrap_or(0);
+                    let tokens = item.get("tokens");
+                    let input = tokens
+                        .and_then(|t| t.get("input"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let output = tokens
+                        .and_then(|t| t.get("output"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let reasoning = tokens
+                        .and_then(|t| t.get("reasoning"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let cache_read = tokens
+                        .and_then(|t| t.pointer("/cache/read"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let cache_write = tokens
+                        .and_then(|t| t.pointer("/cache/write"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let total_tokens = input
+                        .saturating_add(output)
+                        .saturating_add(reasoning)
+                        .saturating_add(cache_read)
+                        .saturating_add(cache_write);
+                    let cache_denom = input.saturating_add(cache_read);
+                    let cache_hit_pct = if cache_denom > 0 {
+                        (cache_read as f64 / cache_denom as f64) * 100.0
+                    } else {
+                        0.0
+                    };
+                    let cost_usd = item.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+                    Some(CliUsageModelRow {
+                        model: model_label,
+                        steps,
+                        total_tokens,
+                        cache_hit_pct,
+                        cost_usd,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    top_models.sort_by(|a, b| b.total_tokens.cmp(&a.total_tokens));
+    top_models.truncate(5);
+
+    Ok(CliUsageSummary {
+        today,
+        last_7d,
+        top_models,
+    })
+}
+
 /// Renders a clean Markdown + ASCII progress bar report for `/usage` and `mint usage`.
 pub fn format_usage_markdown(report: &ProviderUsageReport) -> String {
     if report.providers.is_empty() {
-        return "No CLI subscription quota providers detected yet.\n\nInstall `agy` (Antigravity) or `codex` CLI to view live quota limits, or run `/usage stats [7d|30d|all]` for token & cost analytics.".to_string();
+        return "No CLI subscription quota providers detected yet.\n\nInstall `agy` (Antigravity), `codex`, or `opencode` CLI to view live usage, or run `/usage stats [7d|30d|all]` for token & cost analytics.".to_string();
     }
 
-    let mut lines = vec!["### Subscription Quota Usage".to_string(), String::new()];
+    let mut lines = vec!["### Subscription Quota & CLI Usage".to_string(), String::new()];
     for card in &report.providers {
         lines.push(format!("#### {} (`{}`)", card.label, card.source));
         if let Some(err) = &card.error {
             lines.push(format!("⚠️ {err}"));
             lines.push(String::new());
             continue;
+        }
+        if let Some(stats) = &card.stats {
+            for w in [&stats.today, &stats.last_7d] {
+                lines.push(format!(
+                    "- **{}**: {} tokens · {:.0}% cache hit · ${:.2} · {} sessions ({} prompts)",
+                    w.label,
+                    format_compact_tokens(w.total_tokens),
+                    w.cache_hit_pct,
+                    w.cost_usd,
+                    w.sessions,
+                    w.prompts,
+                ));
+            }
+            if !stats.top_models.is_empty() {
+                lines.push(String::new());
+                lines.push("**Models (7d)**".to_string());
+                for m in &stats.top_models {
+                    let cost_label = if m.cost_usd == 0.0 {
+                        "Free".to_string()
+                    } else {
+                        format!("${:.2}", m.cost_usd)
+                    };
+                    lines.push(format!(
+                        "- `{}`: {} tokens · {:.0}% cache · {} steps · {}",
+                        m.model,
+                        format_compact_tokens(m.total_tokens),
+                        m.cache_hit_pct,
+                        m.steps,
+                        cost_label,
+                    ));
+                }
+            }
+            lines.push(String::new());
         }
         for group in &card.groups {
             lines.push(format!("**{}**", group.name));
@@ -834,5 +1143,30 @@ mod tests {
 
         assert_eq!(read_cached_usage(&cache, &api_key), Some(sample));
         assert_eq!(read_cached_usage(&cache, &cli_key), None);
+    }
+
+    #[test]
+    fn parses_opencode_stats_json_with_today_7d_cache_and_models() {
+        let today = r#"{"sessions":3,"prompts":5,"steps":11,"tokens":{"input":10000,"output":2000,"reasoning":500,"cache":{"read":90000,"write":0}},"cost":0}"#;
+        let week = r#"{
+            "sessions": 180,
+            "prompts": 208,
+            "steps": 1077,
+            "tokens": {"input": 7064207, "output": 306269, "reasoning": 534671, "cache": {"read": 95564416, "write": 0}},
+            "cost": 0,
+            "models": [
+                {"model": {"id": "deepseek-v4.1-flash-free", "providerID": "opencode"}, "steps": 500, "tokens": {"input": 1570988, "output": 161157, "reasoning": 270928, "cache": {"read": 35760640, "write": 0}}, "cost": 0},
+                {"model": {"id": "subq-savant-1.4-free", "providerID": "opencode"}, "steps": 577, "tokens": {"input": 5493219, "output": 145112, "reasoning": 263743, "cache": {"read": 59803776, "write": 0}}, "cost": 0}
+            ]
+        }"#;
+        let parsed = parse_opencode_stats_json(today, week).unwrap();
+        assert_eq!(parsed.today.sessions, 3);
+        assert_eq!(parsed.today.total_tokens, 102_500);
+        assert!((parsed.today.cache_hit_pct - 90.0).abs() < 0.1);
+        assert_eq!(parsed.last_7d.sessions, 180);
+        assert_eq!(parsed.top_models.len(), 2);
+        // Sorted by total_tokens descending
+        assert_eq!(parsed.top_models[0].model, "opencode/subq-savant-1.4-free");
+        assert_eq!(parsed.top_models[1].model, "opencode/deepseek-v4.1-flash-free");
     }
 }

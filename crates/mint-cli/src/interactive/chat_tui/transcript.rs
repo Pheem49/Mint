@@ -20,6 +20,7 @@ pub(crate) struct TranscriptEntry {
     pub plain_lines: Vec<String>,
     pub rendered_width: u16,
     pub speaker_header: Option<(String, Color)>,
+    pub collapsible_activity: bool,
 }
 
 pub(crate) fn parse_hex_color(hex: &str) -> Color {
@@ -53,6 +54,7 @@ impl TranscriptEntry {
             plain_lines,
             rendered_width: width,
             speaker_header: None,
+            collapsible_activity: false,
         }
     }
 

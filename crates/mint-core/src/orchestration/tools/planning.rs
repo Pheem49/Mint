@@ -202,53 +202,135 @@ pub(in crate::orchestration) async fn execute(
             }
         }
         "ask_user" => {
-            let question = required(&input.query, "query")?;
-            let options: Vec<AskUserOption> = input
-                .options
-                .iter()
-                .filter_map(|o| {
-                    let (label, description) = match o {
-                        AskUserOptionInput::Plain(s) => (s.trim().to_owned(), None),
-                        AskUserOptionInput::Detailed { label, description } => (
-                            label.trim().to_owned(),
-                            description
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|d| !d.is_empty())
-                                .map(str::to_owned),
-                        ),
-                    };
-                    if label.is_empty() {
+            const MAX_ASK_USER_OPTIONS: usize = 5;
+
+            fn normalize_options(raw: &[AskUserOptionInput]) -> Vec<AskUserOption> {
+                raw.iter()
+                    .filter_map(|o| {
+                        let (raw_label, description, explicit_rec) = match o {
+                            AskUserOptionInput::Plain(s) => (s.as_str(), None, false),
+                            AskUserOptionInput::Detailed {
+                                label,
+                                description,
+                                recommended,
+                            } => (
+                                label.as_str(),
+                                description
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|d| !d.is_empty())
+                                    .map(str::to_owned),
+                                *recommended,
+                            ),
+                        };
+                        let (label, inferred_rec) = AskUserOption::strip_recommended_tag(raw_label);
+                        if label.is_empty() {
+                            None
+                        } else {
+                            Some(AskUserOption {
+                                label,
+                                description,
+                                recommended: explicit_rec || inferred_rec,
+                            })
+                        }
+                    })
+                    .take(MAX_ASK_USER_OPTIONS)
+                    .collect()
+            }
+
+            let normalized_questions: Vec<AskUserQuestion> = if !input.questions.is_empty() {
+                let fallback_header = {
+                    let h = input.header.trim();
+                    if h.is_empty() {
                         None
                     } else {
-                        Some(AskUserOption { label, description })
+                        Some(h.to_owned())
                     }
-                })
-                .take(3)
-                .collect();
-            let header = {
-                let h = input.header.trim();
-                if h.is_empty() {
-                    None
-                } else {
-                    Some(h.to_owned())
-                }
+                };
+                input
+                    .questions
+                    .iter()
+                    .filter_map(|q| {
+                        let text = q.question.trim();
+                        if text.is_empty() {
+                            return None;
+                        }
+                        let h = q.header.trim();
+                        let header = if !h.is_empty() {
+                            Some(h.to_owned())
+                        } else {
+                            fallback_header.clone()
+                        };
+                        Some(AskUserQuestion {
+                            question: text.to_owned(),
+                            header,
+                            multi_select: q.multi_select,
+                            options: normalize_options(&q.options),
+                        })
+                    })
+                    .collect()
+            } else {
+                let question = required(&input.query, "query")?;
+                let header = {
+                    let h = input.header.trim();
+                    if h.is_empty() {
+                        None
+                    } else {
+                        Some(h.to_owned())
+                    }
+                };
+                vec![AskUserQuestion {
+                    question: question.to_owned(),
+                    header,
+                    multi_select: input.multi_select,
+                    options: normalize_options(&input.options),
+                }]
             };
+
+            if normalized_questions.is_empty() {
+                return Err(OrchestrationError::Agent(
+                    "ask_user requires a non-empty 'query' or 'questions' array.".into(),
+                ));
+            }
+
             // Canonical multi-select answer format, matched identically by the
-            // CLI picker (mint-cli/src/agent/approval_prompts.rs) and the
-            // desktop/web ApprovalCard: selected labels joined with ", ",
-            // with any additional free text appended as " — <free text>".
-            let approved = approve_cb(&AgentApproval::AskUser {
-                question: question.to_owned(),
-                options,
-                header,
-                multi_select: input.multi_select,
-            })
-            .map_err(OrchestrationError::Agent)?;
-            match approved {
-                ApprovalOutcome::Approved => Ok("User approved the prompt.".into()),
-                ApprovalOutcome::Denied => Ok("User declined to answer.".into()),
-                ApprovalOutcome::Intercepted(answer) => Ok(format!("User answered: {answer}")),
+            // CLI picker (mint-cli/src/agent/approval_prompts.rs), the Full-Screen
+            // TUI wizard (ask_user_popup.rs), and the desktop/web ApprovalCard:
+            // selected labels joined with ", ", with any additional free text
+            // appended as " — <free text>".
+            if normalized_questions.len() == 1 {
+                let q = normalized_questions.into_iter().next().unwrap();
+                let approved = approve_cb(&AgentApproval::AskUser {
+                    question: q.question,
+                    options: q.options,
+                    header: q.header,
+                    multi_select: q.multi_select,
+                    questions: Vec::new(),
+                })
+                .map_err(OrchestrationError::Agent)?;
+                match approved {
+                    ApprovalOutcome::Approved => Ok("User approved the prompt.".into()),
+                    ApprovalOutcome::Denied => Ok("User declined to answer.".into()),
+                    ApprovalOutcome::Intercepted(answer) => Ok(format!("User answered: {answer}")),
+                }
+            } else {
+                // Emit a single AgentApproval::AskUser carrying the full `questions`
+                // vector so Full-Screen TUI, Classic CLI, Desktop, and Web can render
+                // a tabbed multi-question wizard with Back / Next / Review & Submit.
+                let first = normalized_questions[0].clone();
+                let approved = approve_cb(&AgentApproval::AskUser {
+                    question: first.question,
+                    options: first.options,
+                    header: first.header,
+                    multi_select: first.multi_select,
+                    questions: normalized_questions,
+                })
+                .map_err(OrchestrationError::Agent)?;
+                match approved {
+                    ApprovalOutcome::Approved => Ok("User approved the prompt.".into()),
+                    ApprovalOutcome::Denied => Ok("User declined to answer.".into()),
+                    ApprovalOutcome::Intercepted(answer) => Ok(format!("User answered: {answer}")),
+                }
             }
         }
         _ => unreachable!(
@@ -337,5 +419,118 @@ mod tests {
         assert_eq!(updated_plan.tasks[3].title, "Broken step");
 
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[tokio::test]
+    async fn ask_user_supports_up_to_5_options_and_caps_at_5() {
+        let temp = std::env::temp_dir();
+        let config = MintConfig::default();
+        let input = AgentInput {
+            query: "Pick a layout".to_string(),
+            header: "Layout".to_string(),
+            options: vec![
+                AskUserOptionInput::Plain("Option 1 (Recommended)".to_string()),
+                AskUserOptionInput::Plain("Option 2".to_string()),
+                AskUserOptionInput::Plain("Option 3".to_string()),
+                AskUserOptionInput::Plain("Option 4".to_string()),
+                AskUserOptionInput::Plain("Option 5".to_string()),
+                AskUserOptionInput::Plain("Option 6".to_string()),
+            ],
+            ..AgentInput::default()
+        };
+
+        let mut seen_option_count = 0usize;
+        let res = execute(
+            "ask_user",
+            &input,
+            &temp,
+            &config,
+            "test_chat",
+            &mut |approval| {
+                if let AgentApproval::AskUser { options, .. } = approval {
+                    seen_option_count = options.len();
+                    assert_eq!(options[0].label, "Option 1");
+                    assert!(options[0].recommended);
+                    assert!(!options[1].recommended);
+                    assert_eq!(options[4].label, "Option 5");
+                }
+                Ok(ApprovalOutcome::Intercepted("Option 4".to_string()))
+            },
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(seen_option_count, 5);
+        assert_eq!(res, "User answered: Option 4");
+    }
+
+    #[tokio::test]
+    async fn ask_user_emits_single_wizard_approval_for_multiple_questions() {
+        let temp = std::env::temp_dir();
+        let config = MintConfig::default();
+        let input = AgentInput {
+            questions: vec![
+                AskUserQuestionInput {
+                    question: "Which crop style?".to_string(),
+                    header: "Crop".to_string(),
+                    multi_select: false,
+                    options: vec![
+                        AskUserOptionInput::Plain("Blurred bg".to_string()),
+                        AskUserOptionInput::Plain("Top crop".to_string()),
+                    ],
+                },
+                AskUserQuestionInput {
+                    question: "Apply to which pages?".to_string(),
+                    header: String::new(),
+                    multi_select: true,
+                    options: vec![
+                        AskUserOptionInput::Plain("Albums".to_string()),
+                        AskUserOptionInput::Plain("Home".to_string()),
+                    ],
+                },
+            ],
+            ..AgentInput::default()
+        };
+
+        let mut approval_calls = 0usize;
+        let mut received_questions: Vec<AskUserQuestion> = Vec::new();
+        let res = execute(
+            "ask_user",
+            &input,
+            &temp,
+            &config,
+            "test_chat",
+            &mut |approval| {
+                approval_calls += 1;
+                if let AgentApproval::AskUser { questions, .. } = approval {
+                    received_questions = questions.clone();
+                }
+                let payload = serde_json::json!([
+                    { "question": "Which crop style?", "answer": "Blurred bg" },
+                    { "question": "Apply to which pages?", "answer": "Albums, Home" }
+                ])
+                .to_string();
+                Ok(ApprovalOutcome::Intercepted(payload))
+            },
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(approval_calls, 1);
+        assert_eq!(received_questions.len(), 2);
+        assert_eq!(received_questions[0].header.as_deref(), Some("Crop"));
+        assert_eq!(received_questions[0].question, "Which crop style?");
+        assert!(!received_questions[0].multi_select);
+        assert_eq!(received_questions[1].question, "Apply to which pages?");
+        assert!(received_questions[1].multi_select);
+
+        let json_part = res.strip_prefix("User answered: ").unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(json_part).unwrap();
+        assert_eq!(parsed[0]["question"], "Which crop style?");
+        assert_eq!(parsed[0]["answer"], "Blurred bg");
+        assert_eq!(parsed[1]["question"], "Apply to which pages?");
+        assert_eq!(parsed[1]["answer"], "Albums, Home");
     }
 }

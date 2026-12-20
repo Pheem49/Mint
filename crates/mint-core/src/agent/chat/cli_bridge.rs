@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{LazyLock, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -19,6 +20,67 @@ use super::{ProviderReply, message_text, split_data_uri};
 use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig};
 
 static TEMP_IMAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Tracks the most recent external CLI session ID per `(provider, chat_id)` so
+/// follow-up turns (such as right after `ask_user`) can resume the CLI's native
+/// session (`opencode --session`, `claude --resume`, `codex exec resume`) and
+/// preserve its KV cache & file-read context without re-sending the full history.
+static CLI_BRIDGE_SESSIONS: LazyLock<Mutex<HashMap<(String, String), String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cli_session_cache_key(provider: &str, chat_id: Option<&str>) -> Option<(String, String)> {
+    let cid = chat_id?.trim();
+    if cid.is_empty() {
+        return None;
+    }
+    Some((provider.to_string(), cid.to_string()))
+}
+
+fn remember_cli_session_id(provider: &str, chat_id: Option<&str>, session_id: &str) {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return;
+    }
+    if let Some(key) = cli_session_cache_key(provider, chat_id)
+        && let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock()
+    {
+        guard.insert(key, sid.to_string());
+    }
+}
+
+fn lookup_cli_session_id(provider: &str, chat_id: Option<&str>) -> Option<String> {
+    let key = cli_session_cache_key(provider, chat_id)?;
+    CLI_BRIDGE_SESSIONS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&key).cloned())
+}
+
+fn clear_cli_session_id(provider: &str, chat_id: Option<&str>) {
+    if let Some(key) = cli_session_cache_key(provider, chat_id)
+        && let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock()
+    {
+        guard.remove(&key);
+    }
+}
+
+pub(crate) fn extract_cli_session_id(provider: &str, val: &Value) -> Option<String> {
+    let raw = match provider {
+        "opencode" => val
+            .get("sessionID")
+            .or_else(|| val.pointer("/part/sessionID"))
+            .and_then(Value::as_str),
+        "anthropic" => val.get("session_id").and_then(Value::as_str),
+        "openai" => val
+            .get("thread_id")
+            .or_else(|| val.get("session_id"))
+            .and_then(Value::as_str),
+        _ => None,
+    };
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
 
 /// RAII guard that removes temporary materialized image files once a CLI turn finishes.
 pub(crate) struct TempCliImages {
@@ -147,6 +209,13 @@ pub(crate) fn format_cli_prompt(request: &ChatRequest) -> (String, TempCliImages
         );
     }
 
+    if sys.contains("ask_user") {
+        parts.push(
+            "Note (Mint CLI Bridge): Native CLI interactive question tools (`question`, `AskUserQuestion`, `ask_question`, `request_user_input`) are disabled in this headless bridge. Whenever you need to ask the user a question or present choices before acting, DO NOT guess and DO NOT mutate files yet — stop immediately and reply ONLY with a Mint `ask_user` JSON action: {\"thought\":\"why you are asking\",\"action\":\"ask_user\",\"input\":{\"query\":\"short question\",\"header\":\"optional tag\",\"multiSelect\":false,\"options\":[{\"label\":\"choice 1\",\"description\":\"optional detail\"}]}} (or pass \"questions\":[...] for multiple sequential questions, up to 5 options each)."
+                .to_string(),
+        );
+    }
+
     (parts.join("\n\n"), temp_images)
 }
 
@@ -264,6 +333,207 @@ pub(crate) fn extract_cli_json_delta(provider: &str, line: &str) -> Option<Strin
     }
 }
 
+/// Normalized interactive question intercepted from a headless CLI subprocess's
+/// native question tool (`question`, `AskUserQuestion`, `ask_question`,
+/// `request_user_input`) so Mint can present its own `ask_user` picker.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CliInterceptedQuestion {
+    pub(crate) questions: Vec<Value>,
+}
+
+impl CliInterceptedQuestion {
+    pub(crate) fn to_mint_ask_user_decision_json(&self) -> String {
+        let input = if self.questions.len() == 1 {
+            let q = &self.questions[0];
+            let mut obj = Map::new();
+            if let Some(text) = q.get("question").and_then(Value::as_str) {
+                obj.insert("query".to_string(), Value::String(text.to_string()));
+            }
+            if let Some(header) = q.get("header").and_then(Value::as_str)
+                && !header.trim().is_empty()
+            {
+                obj.insert("header".to_string(), Value::String(header.to_string()));
+            }
+            if q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false) {
+                obj.insert("multiSelect".to_string(), Value::Bool(true));
+            }
+            if let Some(opts) = q.get("options").and_then(Value::as_array)
+                && !opts.is_empty()
+            {
+                obj.insert("options".to_string(), Value::Array(opts.clone()));
+            }
+            Value::Object(obj)
+        } else {
+            json!({ "questions": self.questions })
+        };
+        json!({
+            "thought": "Asking the user for clarification before proceeding.",
+            "action": "ask_user",
+            "input": input,
+        })
+        .to_string()
+    }
+}
+
+const CLI_QUESTION_MAX_OPTIONS: usize = 5;
+
+fn is_cli_question_tool_name(raw_name: &str) -> bool {
+    let lower = raw_name.trim().to_ascii_lowercase();
+    let base = lower.rsplit(':').next().unwrap_or(&lower);
+    let base = base.rsplit('/').next().unwrap_or(base);
+    matches!(
+        base,
+        "question"
+            | "askuserquestion"
+            | "ask_user_question"
+            | "ask_question"
+            | "askquestion"
+            | "request_user_input"
+            | "requestuserinput"
+            | "ask_user"
+            | "askuser"
+    )
+}
+
+fn normalize_cli_question_item(item: &Value) -> Option<Value> {
+    let obj = item.as_object()?;
+    let question_text = ["question", "query", "title", "prompt", "text"]
+        .iter()
+        .find_map(|k| {
+            obj.get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
+
+    let header = ["header", "tag", "label"]
+        .iter()
+        .find_map(|k| {
+            obj.get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(str::to_string);
+
+    let multi_select = [
+        "multiSelect",
+        "multi_select",
+        "is_multi_select",
+        "isMultiSelect",
+        "multiple",
+    ]
+    .iter()
+    .find_map(|k| obj.get(*k).and_then(Value::as_bool))
+    .unwrap_or(false);
+
+    let options: Vec<Value> = obj
+        .get("options")
+        .or_else(|| obj.get("choices"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|opt| {
+                    if let Some(s) = opt.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        let (clean, rec) = crate::AskUserOption::strip_recommended_tag(s);
+                        if rec {
+                            return Some(json!({ "label": clean, "recommended": true }));
+                        }
+                        return Some(json!({ "label": clean }));
+                    }
+                    let o = opt.as_object()?;
+                    let label = ["label", "title", "text", "name", "value"]
+                        .iter()
+                        .find_map(|k| {
+                            o.get(*k)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        })?;
+                    let description = ["description", "detail", "subtitle"]
+                        .iter()
+                        .find_map(|k| {
+                            o.get(*k)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        });
+                    let mut out = Map::new();
+                    let explicit_rec = o
+                        .get("recommended")
+                        .or_else(|| o.get("isRecommended"))
+                        .or_else(|| o.get("is_recommended"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let (clean_label, inferred_rec) = crate::AskUserOption::strip_recommended_tag(label);
+                    out.insert("label".to_string(), Value::String(clean_label));
+                    if let Some(desc) = description {
+                        out.insert("description".to_string(), Value::String(desc.to_string()));
+                    }
+                    if explicit_rec || inferred_rec {
+                        out.insert("recommended".to_string(), Value::Bool(true));
+                    }
+                    Some(Value::Object(out))
+                })
+                .take(CLI_QUESTION_MAX_OPTIONS)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut normalized = Map::new();
+    normalized.insert(
+        "question".to_string(),
+        Value::String(question_text.to_string()),
+    );
+    if let Some(h) = header {
+        normalized.insert("header".to_string(), Value::String(h));
+    }
+    if multi_select {
+        normalized.insert("multiSelect".to_string(), Value::Bool(true));
+    }
+    if !options.is_empty() {
+        normalized.insert("options".to_string(), Value::Array(options));
+    }
+    Some(Value::Object(normalized))
+}
+
+/// Extracts and normalizes a CLI native question tool payload (`question`,
+/// `AskUserQuestion`, `ask_question`, `request_user_input`, `ask_user`) into a
+/// [`CliInterceptedQuestion`]. Returns `None` for non-question tools or empty payloads.
+pub(crate) fn extract_cli_question_request(
+    raw_name: &str,
+    raw_input: &Value,
+) -> Option<CliInterceptedQuestion> {
+    if !is_cli_question_tool_name(raw_name) {
+        return None;
+    }
+    // Some CLIs stringify JSON tool arguments (e.g. OpenAI/Codex function calls).
+    let parsed_owned;
+    let effective_input = if let Some(s) = raw_input.as_str() {
+        parsed_owned = serde_json::from_str::<Value>(s).ok()?;
+        &parsed_owned
+    } else {
+        raw_input
+    };
+
+    let mut questions = Vec::new();
+    if let Some(arr) = effective_input.get("questions").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(norm) = normalize_cli_question_item(item) {
+                questions.push(norm);
+            }
+        }
+    } else if let Some(norm) = normalize_cli_question_item(effective_input) {
+        questions.push(norm);
+    }
+
+    if questions.is_empty() {
+        None
+    } else {
+        Some(CliInterceptedQuestion { questions })
+    }
+}
+
 /// Typed event emitted from the CLI subprocess stdout reader thread to the async
 /// stream consumer in [`stream_cli_reply`].
 #[derive(Debug, Clone, PartialEq)]
@@ -290,6 +560,7 @@ pub(crate) enum CliStreamChunk {
     ParentConversation(String),
     SubagentSpawn(SubagentSpawnEvent),
     ParentSystemMessage,
+    AskUserIntercepted(CliInterceptedQuestion),
     FatalError(String),
 }
 
@@ -1510,6 +1781,10 @@ pub(crate) fn extract_cli_stream_events(
                                 .get("tool_info")
                                 .and_then(|ti| ti.get("parameters"))
                                 .unwrap_or(&Value::Null);
+                            if let Some(question) = extract_cli_question_request(raw_name, raw_params) {
+                                events.push(CliStreamChunk::AskUserIntercepted(question));
+                                return events;
+                            }
                             let (action, input) = normalize_cli_tool(raw_name, raw_params);
                             let state = step.get("state").and_then(Value::as_str).unwrap_or("");
                             match state {
@@ -1639,6 +1914,10 @@ pub(crate) fn extract_cli_stream_events(
                         .get("parameters")
                         .or_else(|| val.get("args"))
                         .unwrap_or(&Value::Null);
+                    if let Some(question) = extract_cli_question_request(raw_name, raw_params) {
+                        events.push(CliStreamChunk::AskUserIntercepted(question));
+                        return events;
+                    }
                     let (action, input) = normalize_cli_tool(raw_name, raw_params);
                     if let Some(ev) = tracker.start(call_id, action, input) {
                         events.push(ev);
@@ -1716,6 +1995,12 @@ pub(crate) fn extract_cli_stream_events(
                                         .and_then(Value::as_str)
                                         .unwrap_or("cli_tool");
                                     let raw_input = block.get("input").unwrap_or(&Value::Null);
+                                    if let Some(question) =
+                                        extract_cli_question_request(raw_name, raw_input)
+                                    {
+                                        events.push(CliStreamChunk::AskUserIntercepted(question));
+                                        return events;
+                                    }
                                     let (action, input) = normalize_cli_tool(raw_name, raw_input);
                                     if let Some(ev) = tracker.start(call_id, action, input) {
                                         events.push(ev);
@@ -1841,6 +2126,25 @@ pub(crate) fn extract_cli_stream_events(
                     }
                     return events;
                 }
+                if ev_type == Some("item.started") || ev_type == Some("item.completed") {
+                    let candidate_name = item
+                        .get("tool")
+                        .or_else(|| item.get("name"))
+                        .or_else(|| item.get("type"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let candidate_input = item
+                        .get("arguments")
+                        .or_else(|| item.get("input"))
+                        .or_else(|| item.get("parameters"))
+                        .unwrap_or(item);
+                    if let Some(question) =
+                        extract_cli_question_request(candidate_name, candidate_input)
+                    {
+                        events.push(CliStreamChunk::AskUserIntercepted(question));
+                        return events;
+                    }
+                }
                 if ev_type == Some("item.started") && item_type == Some("command_execution") {
                     let (action, input) = normalize_cli_tool("command_execution", item);
                     if let Some(ev) = tracker.start(item_id, action, input) {
@@ -1955,6 +2259,10 @@ pub(crate) fn extract_cli_stream_events(
                         let raw_input = state
                             .and_then(|s| s.get("input"))
                             .unwrap_or(&Value::Null);
+                        if let Some(question) = extract_cli_question_request(raw_name, raw_input) {
+                            events.push(CliStreamChunk::AskUserIntercepted(question));
+                            return events;
+                        }
                         let (action, input) = normalize_cli_tool(raw_name, raw_input);
 
                         match status.to_ascii_lowercase().as_str() {
@@ -2067,6 +2375,13 @@ impl CliTextBuffer {
 }
 
 /// Executes a provider CLI subprocess and streams output deltas via `on_event`.
+///
+/// When `request.cli_resume_prompt` is set and a cached CLI session exists for
+/// `(provider, chat_id)` (e.g. immediately after `ask_user`), attempts to resume
+/// that session (`opencode --session`, `claude --resume`, `codex exec resume`)
+/// with the concise follow-up prompt to preserve KV cache and file-read context.
+/// If the resumed invocation fails, transparently clears the cached session and
+/// retries once with the full prompt.
 pub(super) async fn stream_cli_reply<F>(
     provider: &str,
     config: &MintConfig,
@@ -2076,9 +2391,76 @@ pub(super) async fn stream_cli_reply<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
+    let resume_candidate = request
+        .cli_resume_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|resume_prompt| {
+            if matches!(provider, "opencode" | "anthropic" | "openai") {
+                lookup_cli_session_id(provider, request.chat_id.as_deref())
+                    .map(|sid| (sid, resume_prompt.to_string()))
+            } else {
+                None
+            }
+        });
+
+    if let Some((session_id, resume_prompt)) = resume_candidate {
+        match run_cli_subprocess_once(
+            provider,
+            config,
+            request,
+            &resume_prompt,
+            &[],
+            Some(&session_id),
+            on_event,
+        )
+        .await
+        {
+            Ok(reply) => return Ok(reply),
+            Err(_) => {
+                // Resumed session may have been invalidated by an earlier kill/abort;
+                // clear it and fall back cleanly to a fresh CLI run with full context.
+                clear_cli_session_id(provider, request.chat_id.as_deref());
+            }
+        }
+    }
+
     let (prompt, temp_images) = format_cli_prompt(request);
-    let (binary, model, args) =
-        build_cli_command_with_images(provider, config, request, &prompt, temp_images.paths())?;
+    let result = run_cli_subprocess_once(
+        provider,
+        config,
+        request,
+        &prompt,
+        temp_images.paths(),
+        None,
+        on_event,
+    )
+    .await;
+    drop(temp_images);
+    result
+}
+
+async fn run_cli_subprocess_once<F>(
+    provider: &str,
+    config: &MintConfig,
+    request: &ChatRequest,
+    prompt: &str,
+    temp_image_paths: &[PathBuf],
+    resume_session_id: Option<&str>,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let (binary, model, args) = build_cli_command_with_images(
+        provider,
+        config,
+        request,
+        prompt,
+        temp_image_paths,
+        resume_session_id,
+    )?;
     let resolved_binary = crate::provider_auth::resolve_installed_cli_binary(provider)
         .filter(|(bin, _)| *bin == binary)
         .map(|(_, path)| path.to_string_lossy().to_string())
@@ -2088,6 +2470,7 @@ where
         .clone()
         .filter(|s| !s.trim().is_empty());
     let provider_owned = provider.to_string();
+    let chat_id_owned = request.chat_id.clone();
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
@@ -2132,16 +2515,26 @@ where
         let mut usage_tokens = CliUsageTokens::default();
         let mut tool_tracker =
             CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let mut intercepted_question = false;
+        'stdout_lines: for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let trimmed = line.trim();
             let parsed_json = serde_json::from_str::<Value>(trimmed).ok();
             if let Some(ref val) = parsed_json {
                 usage_tokens.update_from_json(val);
+                if let Some(sid) = extract_cli_session_id(&provider_owned, val) {
+                    remember_cli_session_id(&provider_owned, chat_id_owned.as_deref(), &sid);
+                }
             } else if !trimmed.is_empty() {
                 last_plain_stdout = Some(trimmed.to_string());
             }
             for chunk in extract_cli_stream_events(&provider_owned, &line, &mut tool_tracker) {
                 match &chunk {
+                    CliStreamChunk::AskUserIntercepted(_) => {
+                        let _ = tx.send(chunk);
+                        intercepted_question = true;
+                        let _ = child.kill();
+                        break 'stdout_lines;
+                    }
                     CliStreamChunk::FatalError(err) => {
                         fatal_error = Some(err.clone());
                         emitted_structured_text_since_error = false;
@@ -2157,12 +2550,12 @@ where
         let status = child
             .wait()
             .map_err(|e| format!("Failed waiting for CLI '{binary_for_task}': {e}"))?;
-        for chunk in tool_tracker.flush_unfinished(status.success()) {
+        for chunk in tool_tracker.flush_unfinished(status.success() || intercepted_question) {
             let _ = tx.send(chunk);
         }
         let stderr_text = stderr_handle.join().unwrap_or_default();
 
-        if !status.success() {
+        if !intercepted_question && !status.success() {
             return Err(format_cli_failure_error(
                 &binary_for_task,
                 status.code(),
@@ -2171,15 +2564,17 @@ where
                 last_plain_stdout.as_deref(),
             ));
         }
-        if let Some(err) = fatal_error.as_deref() {
-            if !emitted_structured_text_since_error {
-                return Err(format_cli_failure_error(
-                    &binary_for_task,
-                    status.code(),
-                    Some(err),
-                    &stderr_text,
-                    last_plain_stdout.as_deref(),
-                ));
+        if !intercepted_question {
+            if let Some(err) = fatal_error.as_deref() {
+                if !emitted_structured_text_since_error {
+                    return Err(format_cli_failure_error(
+                        &binary_for_task,
+                        status.code(),
+                        Some(err),
+                        &stderr_text,
+                        last_plain_stdout.as_deref(),
+                    ));
+                }
             }
         }
         Ok(usage_tokens)
@@ -2187,6 +2582,7 @@ where
 
     let mut text_buffer = CliTextBuffer::default();
     let mut emitted_step_thought = false;
+    let mut intercepted_question: Option<CliInterceptedQuestion> = None;
     let mut subagent_watcher = ExternalSubagentWatcher::new();
     let mut subagent_poll = tokio::time::interval(std::time::Duration::from_millis(250));
     subagent_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2288,6 +2684,14 @@ where
                             }
                         }
                     }
+                    CliStreamChunk::AskUserIntercepted(question) => {
+                        if let Some(note) = text_buffer.flush_before_tool() {
+                            on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                        }
+                        if intercepted_question.is_none() {
+                            intercepted_question = Some(question);
+                        }
+                    }
                     CliStreamChunk::FatalError(_) => {}
                 }
             }
@@ -2318,15 +2722,19 @@ where
         Ok(Err(msg)) => return Err(ChatError::Api(msg)),
         Err(e) => return Err(ChatError::Api(format!("CLI runner panicked: {e}"))),
     };
-    drop(temp_images);
 
-    let final_text = text_buffer.finish();
-    if final_text.trim().is_empty() {
-        return Err(ChatError::MissingResponseText);
-    }
-    on_event(ChatStreamEvent::TextDelta {
-        delta: final_text.clone(),
-    });
+    let final_text = if let Some(question) = intercepted_question {
+        question.to_mint_ask_user_decision_json()
+    } else {
+        let text = text_buffer.finish();
+        if text.trim().is_empty() {
+            return Err(ChatError::MissingResponseText);
+        }
+        on_event(ChatStreamEvent::TextDelta {
+            delta: text.clone(),
+        });
+        text
+    };
 
     let thought = if emitted_step_thought {
         None
@@ -2488,7 +2896,7 @@ fn build_cli_command(
     request: &ChatRequest,
     prompt: &str,
 ) -> Result<(String, String, Vec<String>), ChatError> {
-    build_cli_command_with_images(provider, config, request, prompt, &[])
+    build_cli_command_with_images(provider, config, request, prompt, &[], None)
 }
 
 fn build_cli_command_with_images(
@@ -2497,17 +2905,20 @@ fn build_cli_command_with_images(
     request: &ChatRequest,
     prompt: &str,
     temp_image_paths: &[PathBuf],
+    resume_session_id: Option<&str>,
 ) -> Result<(String, String, Vec<String>), ChatError> {
     let read_only = request.plan_mode
         || crate::swarm::current_permissions().is_some_and(|p| !p.is_write_capable());
     match provider {
         "openai" => {
             let model = config.openai_model.clone();
-            let mut args = vec![
-                "exec".to_string(),
-                "--json".to_string(),
-                "--skip-git-repo-check".to_string(),
-            ];
+            let mut args = vec!["exec".to_string()];
+            if let Some(sid) = resume_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                args.push("resume".to_string());
+                args.push(sid.to_string());
+            }
+            args.push("--json".to_string());
+            args.push("--skip-git-repo-check".to_string());
             if read_only {
                 args.push("--sandbox".to_string());
                 args.push("read-only".to_string());
@@ -2573,6 +2984,10 @@ fn build_cli_command_with_images(
                 "stream-json".to_string(),
                 "--verbose".to_string(),
             ];
+            if let Some(sid) = resume_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                args.push("--resume".to_string());
+                args.push(sid.to_string());
+            }
             if read_only {
                 args.push("--permission-mode".to_string());
                 args.push("plan".to_string());
@@ -2596,6 +3011,10 @@ fn build_cli_command_with_images(
                 "json".to_string(),
                 "--archived".to_string(),
             ];
+            if let Some(sid) = resume_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                args.push("--session".to_string());
+                args.push(sid.to_string());
+            }
             let (thinking_enabled, _effort) =
                 super::effective_thinking(config, request, &display_model);
             if thinking_enabled {
@@ -3512,6 +3931,7 @@ mod tests {
             &req_normal,
             "hello",
             &[PathBuf::from("/tmp/img1.png")],
+            None,
         )
         .unwrap();
         assert_eq!(bin, "opencode");
@@ -3638,5 +4058,120 @@ mod tests {
             extract_cli_stream_events("opencode", err_line, &mut tracker),
             vec![CliStreamChunk::FatalError("Model not found".to_string())]
         );
+    }
+
+    #[test]
+    fn intercepts_cli_question_tools_across_all_providers_with_5_option_cap() {
+        let mut tracker = CliToolTracker::default();
+
+        // 1. OpenCode `question` tool (even when status == "error" from non-interactive run)
+        // with 6 options -> capped to 5, and `multiple: true` -> `multiSelect: true`.
+        let opencode_q = r#"{"type":"tool_use","part":{"id":"call_q1","tool":"question","state":{"status":"error","input":{"questions":[{"header":"Crop style","question":"How should covers be displayed?","multiple":true,"options":[{"label":"Option 1","description":"Blurred bg"},{"label":"Option 2"},{"label":"Option 3"},{"label":"Option 4"},{"label":"Option 5"},{"label":"Option 6"}]}]},"error":"This non-interactive run cannot ask the user questions"}}}"#;
+        let evs = extract_cli_stream_events("opencode", opencode_q, &mut tracker);
+        assert_eq!(evs.len(), 1);
+        match &evs[0] {
+            CliStreamChunk::AskUserIntercepted(q) => {
+                assert_eq!(q.questions.len(), 1);
+                let decision: Value =
+                    serde_json::from_str(&q.to_mint_ask_user_decision_json()).unwrap();
+                assert_eq!(decision["action"], "ask_user");
+                assert_eq!(decision["input"]["query"], "How should covers be displayed?");
+                assert_eq!(decision["input"]["header"], "Crop style");
+                assert_eq!(decision["input"]["multiSelect"], true);
+                assert_eq!(decision["input"]["options"].as_array().unwrap().len(), 5);
+                assert_eq!(decision["input"]["options"][0]["description"], "Blurred bg");
+            }
+            other => panic!("expected AskUserIntercepted, got {other:?}"),
+        }
+
+        // 2. Claude Code `AskUserQuestion` with multiple sequential questions
+        let claude_q = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"header":"Language","question":"Which language?","options":[{"label":"Rust"},{"label":"TypeScript"}]},{"header":"Database","question":"Which DB?","multiSelect":true,"options":[{"label":"SQLite"},{"label":"Postgres"}]}]}}]}}"#;
+        let claude_evs = extract_cli_stream_events("anthropic", claude_q, &mut tracker);
+        assert_eq!(claude_evs.len(), 1);
+        match &claude_evs[0] {
+            CliStreamChunk::AskUserIntercepted(q) => {
+                assert_eq!(q.questions.len(), 2);
+                let decision: Value =
+                    serde_json::from_str(&q.to_mint_ask_user_decision_json()).unwrap();
+                assert_eq!(decision["action"], "ask_user");
+                let qs = decision["input"]["questions"].as_array().unwrap();
+                assert_eq!(qs.len(), 2);
+                assert_eq!(qs[0]["question"], "Which language?");
+                assert_eq!(qs[1]["multiSelect"], true);
+            }
+            other => panic!("expected AskUserIntercepted, got {other:?}"),
+        }
+
+        // 3. Antigravity `agy` `ask_question`
+        let agy_q = r#"{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"ask_question","tool_info":{"name":"ask_question","parameters":{"questions":[{"question":"Pick targets","is_multi_select":true,"options":["CLI","Desktop","Web"]}]}}}}"#;
+        let agy_evs = extract_cli_stream_events("gemini", agy_q, &mut tracker);
+        assert_eq!(agy_evs.len(), 1);
+        assert!(matches!(agy_evs[0], CliStreamChunk::AskUserIntercepted(_)));
+
+        // 4. Codex `request_user_input` with stringified JSON arguments
+        let codex_q = r#"{"type":"item.started","item":{"id":"item_q1","type":"function_call","name":"request_user_input","arguments":"{\"question\":\"Proceed with deploy?\",\"options\":[\"Yes\",\"No\"]}"}}"#;
+        let codex_evs = extract_cli_stream_events("openai", codex_q, &mut tracker);
+        assert_eq!(codex_evs.len(), 1);
+        assert!(matches!(codex_evs[0], CliStreamChunk::AskUserIntercepted(_)));
+    }
+
+    #[test]
+    fn format_cli_prompt_adds_bridge_ask_user_guidance_only_when_enabled() {
+        let req_with = ChatRequest {
+            message: "Help me".into(),
+            system_instruction: "Available tools: read_file, ask_user".into(),
+            ..Default::default()
+        };
+        let (prompt_with, _) = format_cli_prompt(&req_with);
+        assert!(prompt_with.contains("Mint CLI Bridge"));
+        assert!(prompt_with.contains("AskUserQuestion"));
+
+        let req_without = ChatRequest {
+            message: "Hello".into(),
+            system_instruction: "Be concise.".into(),
+            ..Default::default()
+        };
+        let (prompt_without, _) = format_cli_prompt(&req_without);
+        assert!(!prompt_without.contains("Mint CLI Bridge"));
+    }
+
+    #[test]
+    fn extracts_session_ids_and_builds_resume_commands_for_opencode_claude_codex() {
+        assert_eq!(
+            extract_cli_session_id("opencode", &json!({"type":"step_start","sessionID":"ses_123"})),
+            Some("ses_123".to_string())
+        );
+        assert_eq!(
+            extract_cli_session_id("anthropic", &json!({"type":"system","session_id":"uuid-abc"})),
+            Some("uuid-abc".to_string())
+        );
+        assert_eq!(
+            extract_cli_session_id("openai", &json!({"type":"thread.started","thread_id":"thr_9"})),
+            Some("thr_9".to_string())
+        );
+
+        let cfg = MintConfig::default();
+        let req = ChatRequest::default();
+
+        let (_, _, oc_args) =
+            build_cli_command_with_images("opencode", &cfg, &req, "continue", &[], Some("ses_123"))
+                .unwrap();
+        assert!(oc_args.windows(2).any(|w| w == ["--session", "ses_123"]));
+
+        let (_, _, claude_args) = build_cli_command_with_images(
+            "anthropic",
+            &cfg,
+            &req,
+            "continue",
+            &[],
+            Some("uuid-abc"),
+        )
+        .unwrap();
+        assert!(claude_args.windows(2).any(|w| w == ["--resume", "uuid-abc"]));
+
+        let (_, _, codex_args) =
+            build_cli_command_with_images("openai", &cfg, &req, "continue", &[], Some("thr_9"))
+                .unwrap();
+        assert!(codex_args.windows(3).any(|w| w == ["exec", "resume", "thr_9"]));
     }
 }

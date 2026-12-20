@@ -537,12 +537,41 @@ export interface UsageGroup {
   buckets: UsageBucket[]
 }
 
+export interface CliUsageWindowSummary {
+  label: string
+  sessions: number
+  prompts: number
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  reasoningTokens: number
+  cacheReadTokens: number
+  totalTokens: number
+  cacheHitPct: number
+  costUsd: number
+}
+
+export interface CliUsageModelRow {
+  model: string
+  steps: number
+  totalTokens: number
+  cacheHitPct: number
+  costUsd: number
+}
+
+export interface CliUsageSummary {
+  today: CliUsageWindowSummary
+  last7d: CliUsageWindowSummary
+  topModels: CliUsageModelRow[]
+}
+
 export interface ProviderQuotaCard {
   provider: string
   label: string
   authMethod: string
   source: string
   groups: UsageGroup[]
+  stats?: CliUsageSummary | null
   error?: string | null
 }
 

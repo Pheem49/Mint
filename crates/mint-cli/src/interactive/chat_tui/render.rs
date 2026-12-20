@@ -50,6 +50,7 @@ pub(super) struct RenderAreas {
     pub(super) dialog_area: Option<Rect>,
     pub(super) dialog_option_targets: Vec<(Rect, usize)>,
     pub(super) models_popup_targets: Vec<ModelsPopupClickTarget>,
+    pub(super) ask_user_popup_targets: Vec<AskUserClickTarget>,
     pub(super) queue_tray_targets: Vec<(Rect, QueueTrayAction)>,
     pub(super) composer: Option<Rect>,
     pub(super) watermark: Option<Rect>,
@@ -224,6 +225,8 @@ impl ChatViewState {
                 memory.desired_height(max_allowed)
             } else if let Some(skill) = &dialog.skill_popup {
                 skill.desired_height(main_area.width, max_allowed)
+            } else if let Some(ask_user) = &dialog.ask_user_popup {
+                ask_user.desired_height(main_area.width, max_allowed)
             } else if dialog.resume_picker.is_some() {
                 let visible_rows = filtered_len.clamp(1, 24);
                 (8 + visible_rows as u16).min(max_allowed)
@@ -737,6 +740,7 @@ impl ChatViewState {
             frame.render_widget(Paragraph::new(visible_lines), rows[2]);
         }
         let mut models_popup_targets = Vec::new();
+        let mut ask_user_popup_targets = Vec::new();
         if let Some(dialog) = &self.dialog {
             dialog_area = Some(rows[3]);
             if dialog.theme_picker.is_some() {
@@ -793,6 +797,19 @@ impl ChatViewState {
                 );
             } else if let Some(skill) = &dialog.skill_popup {
                 let lines = skill.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(ask_user) = &dialog.ask_user_popup {
+                let origin = Position::new(rows[3].x, rows[3].y.saturating_add(1));
+                let (lines, targets) =
+                    ask_user.render_lines_with_targets(origin, rows[3].width, rows[3].height);
+                ask_user_popup_targets = targets;
                 frame.render_widget(
                     Paragraph::new(lines).block(
                         Block::default()
@@ -1902,6 +1919,7 @@ impl ChatViewState {
             dialog_area,
             dialog_option_targets,
             models_popup_targets,
+            ask_user_popup_targets,
             queue_tray_targets,
             composer: rows.get(5).copied(),
             watermark: empty_watermark_area,

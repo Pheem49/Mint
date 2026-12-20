@@ -1,6 +1,90 @@
 import React from 'react'
-import type { ProviderUsageReport, UsageBucket } from '../../platform'
+import type { CliUsageSummary, ProviderUsageReport, UsageBucket } from '../../platform'
 import ProviderBrandIcon from '../ui/ProviderBrandIcon'
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(n)
+}
+
+const CliUsageStatsBody: React.FC<{ stats: CliUsageSummary }> = ({ stats }) => {
+  const windows = [stats.today, stats.last7d]
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '2px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+        {windows.map((w) => (
+          <div
+            key={w.label}
+            style={{
+              padding: '8px 10px',
+              borderRadius: '8px',
+              background: 'rgba(148, 163, 184, 0.06)',
+              border: '1px solid rgba(148, 163, 184, 0.12)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '3px',
+            }}
+          >
+            <div style={{ fontSize: '11px', fontWeight: 600, opacity: 0.65 }}>{w.label}</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+              {formatCompactTokens(w.totalTokens)} tok
+            </div>
+            <div style={{ fontSize: '11px', opacity: 0.72, fontVariantNumeric: 'tabular-nums' }}>
+              {Math.round(w.cacheHitPct)}% cache · {w.costUsd === 0 ? 'Free' : `$${w.costUsd.toFixed(2)}`}
+            </div>
+            <div style={{ fontSize: '10.5px', opacity: 0.56, fontVariantNumeric: 'tabular-nums' }}>
+              {w.sessions} sessions · {w.prompts} prompts
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {stats.topModels && stats.topModels.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingTop: '2px' }}>
+          <div style={{ fontSize: '11px', fontWeight: 600, opacity: 0.6 }}>Models (7d)</div>
+          {stats.topModels.map((m) => (
+            <div
+              key={m.model}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                fontSize: '12px',
+                padding: '3px 0',
+              }}
+            >
+              <span
+                style={{
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  fontWeight: 500,
+                }}
+                title={m.model}
+              >
+                {m.model}
+              </span>
+              <span
+                style={{
+                  flexShrink: 0,
+                  fontSize: '11.5px',
+                  opacity: 0.75,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {formatCompactTokens(m.totalTokens)} · {Math.round(m.cacheHitPct)}% cache ·{' '}
+                {m.costUsd === 0 ? 'Free' : `$${m.costUsd.toFixed(2)}`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function ringColorForFraction(fraction: number): string {
   if (fraction >= 0.5) return '#22c55e'
@@ -108,9 +192,10 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
     )
   }
 
-  // Flatten provider cards into renderable groups + error notices
+  // Flatten provider cards into renderable groups, CLI usage stats cards, and error notices
   const items: Array<
     | { kind: 'error'; key: string; label: string; error: string }
+    | { kind: 'stats'; key: string; provider: string; label: string; stats: CliUsageSummary }
     | { kind: 'group'; key: string; provider: string; name: string; buckets: UsageBucket[] }
   > = []
 
@@ -123,6 +208,15 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
         error: card.error,
       })
     } else {
+      if (card.stats) {
+        items.push({
+          kind: 'stats',
+          key: `stats-${card.provider}-${cardIdx}`,
+          provider: card.provider,
+          label: `${card.label} Usage`,
+          stats: card.stats,
+        })
+      }
       card.groups.forEach((group, groupIdx) => {
         items.push({
           kind: 'group',
@@ -159,6 +253,37 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
                 }}
               >
                 <strong>{item.label}:</strong> {item.error}
+              </div>
+            )
+          }
+          if (item.kind === 'stats') {
+            return (
+              <div
+                key={item.key}
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(148, 163, 184, 0.14)',
+                  background: 'rgba(148, 163, 184, 0.03)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    opacity: 0.78,
+                  }}
+                >
+                  <ProviderBrandIcon provider={item.provider} model={item.provider} size={14} />
+                  <span>{item.label}</span>
+                </div>
+                <CliUsageStatsBody stats={item.stats} />
               </div>
             )
           }
@@ -215,6 +340,33 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
               }}
             >
               <strong>{item.label}:</strong> {item.error}
+            </div>
+          )
+        }
+        if (item.kind === 'stats') {
+          return (
+            <div
+              key={item.key}
+              style={{
+                paddingTop: idx > 0 ? '10px' : 0,
+                borderTop: idx > 0 ? '1px solid rgba(148, 163, 184, 0.14)' : undefined,
+              }}
+            >
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  opacity: 0.72,
+                  marginBottom: '6px',
+                }}
+              >
+                <ProviderBrandIcon provider={item.provider} model={item.provider} size={14} />
+                <span>{item.label}</span>
+              </div>
+              <CliUsageStatsBody stats={item.stats} />
             </div>
           )
         }

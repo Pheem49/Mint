@@ -98,6 +98,7 @@ pub(crate) struct DialogState {
     pub models_popup: Option<ModelsPopupState>,
     pub memory_popup: Option<MemoryPopupState>,
     pub skill_popup: Option<SkillPopupState>,
+    pub ask_user_popup: Option<AskUserPopupState>,
     pub update_prompt: bool,
     pub is_tool_details: bool,
     pub reply: mpsc::Sender<DialogAnswer>,
@@ -170,6 +171,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -200,6 +202,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -241,6 +244,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -270,6 +274,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -302,6 +307,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -331,6 +337,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -361,6 +368,7 @@ impl DialogState {
             models_popup: Some(ModelsPopupState::new(config, initial_provider)),
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -399,6 +407,7 @@ impl DialogState {
             )),
             memory_popup: None,
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -430,6 +439,7 @@ impl DialogState {
             models_popup: None,
             memory_popup: Some(MemoryPopupState::new(config, workspace_dir, tab)),
             skill_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -468,6 +478,37 @@ impl DialogState {
                 task,
                 workspace_dir,
             )),
+            ask_user_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_ask_user_popup(
+        questions: Vec<mint_core::AskUserQuestion>,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        Self {
+            title: String::new(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
+            skill_popup: None,
+            ask_user_popup: Some(AskUserPopupState::new(questions)),
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -555,6 +596,9 @@ impl DialogState {
         }
         if let Some(skill) = self.skill_popup.as_mut() {
             return skill.handle_key(key);
+        }
+        if let Some(ask_user) = self.ask_user_popup.as_mut() {
+            return ask_user.handle_key(key);
         }
 
         if self.body_max_scroll.get() > 0 {

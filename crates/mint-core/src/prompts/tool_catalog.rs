@@ -517,7 +517,7 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "ask_user",
-            "Ask the user a short question, optionally with up to 3 pick-a-choice options (each with an optional description), optionally allowing multiple selections, and optionally tagged with a short header label. The user can still answer freely. Use this tool when you need the user's direction, or after proposing a plan/recommendation to ask how they want to proceed before mutating code. Avoid using it for trivial micro-steps that the user already explicitly authorized.",
+            "Ask the user a short question (or multiple sequential questions via `questions`), optionally with up to 5 pick-a-choice options (each with an optional description), optionally allowing multiple selections, and optionally tagged with a short header label. The user can still answer freely. Use this tool when you need the user's direction, or after proposing a plan/recommendation to ask how they want to proceed before mutating code. Avoid using it for trivial micro-steps that the user already explicitly authorized.",
             schema(
                 json!({
                     "query": { "type": "string" },
@@ -535,14 +535,39 @@ fn all_tools() -> Vec<ToolSpec> {
                             "type": "object",
                             "properties": {
                                 "label": { "type": "string" },
-                                "description": { "type": "string" }
+                                "description": { "type": "string" },
+                                "recommended": { "type": "boolean" }
                             },
                             "required": ["label"]
                         },
-                        "description": "Optional, max 3 choices. Each option has a short label and an optional one-line description."
+                        "description": "Optional, max 5 choices. Each option has a short label and an optional one-line description."
+                    },
+                    "questions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": { "type": "string" },
+                                "header": { "type": "string" },
+                                "multiSelect": { "type": "boolean" },
+                                "options": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "label": { "type": "string" },
+                                            "description": { "type": "string" }
+                                        },
+                                        "required": ["label"]
+                                    }
+                                }
+                            },
+                            "required": ["question"]
+                        },
+                        "description": "Optional array of multiple questions to ask sequentially before returning all answers together."
                     }
                 }),
-                &["query"],
+                &[],
             ),
         ),
         tool(

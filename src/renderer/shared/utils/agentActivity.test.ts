@@ -391,6 +391,37 @@ revisions: 1
       expect(questions[0].answer).toBe('8080')
     })
 
+    it('attaches structured multi-question Q&A pairs from ToolEnd result', () => {
+      const view = activitiesFrom([
+        {
+          type: 'ToolStart',
+          data: {
+            action: 'ask_user',
+            input: {
+              questions: [
+                { question: 'Which crop style?' },
+                { question: 'Apply to which pages?' },
+              ],
+            },
+          },
+        },
+        {
+          type: 'ToolEnd',
+          data: {
+            action: 'ask_user',
+            result:
+              'User answered: [{"question":"Which crop style?","answer":"Blurred bg"},{"question":"Apply to which pages?","answer":"Albums, Home"}]',
+          },
+        },
+      ])
+
+      expect(view.items).toHaveLength(1)
+      const questions = extractAskUserQuestions(view.items[0])
+      expect(questions).toHaveLength(2)
+      expect(questions[0]).toEqual({ question: 'Which crop style?', answer: 'Blurred bg' })
+      expect(questions[1]).toEqual({ question: 'Apply to which pages?', answer: 'Albums, Home' })
+    })
+
     it('extracts questions from legacy (Answered: "...") format in target', () => {
       const legacyAct = {
         label: 'ask_user',

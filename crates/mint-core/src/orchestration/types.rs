@@ -205,6 +205,57 @@ pub struct AskUserOption {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
+}
+
+impl AskUserOption {
+    /// Strips leading/trailing `(Recommended)` / `[Recommended]` / `(แนะนำ)`
+    /// markers from an option label so UIs can render a structured badge pill.
+    pub(crate) fn strip_recommended_tag(raw: &str) -> (String, bool) {
+        let trimmed = raw.trim();
+        for pat in [
+            "(Recommended)",
+            "(recommended)",
+            "[Recommended]",
+            "[recommended]",
+            "(แนะนำ)",
+        ] {
+            if let Some(rest) = trimmed.strip_prefix(pat) {
+                let clean = rest
+                    .trim_start_matches(|c: char| {
+                        c.is_whitespace() || c == '-' || c == '—' || c == ':'
+                    })
+                    .trim();
+                if !clean.is_empty() {
+                    return (clean.to_owned(), true);
+                }
+            }
+            if let Some(rest) = trimmed.strip_suffix(pat) {
+                let clean = rest
+                    .trim_end_matches(|c: char| {
+                        c.is_whitespace() || c == '-' || c == '—' || c == ':'
+                    })
+                    .trim();
+                if !clean.is_empty() {
+                    return (clean.to_owned(), true);
+                }
+            }
+        }
+        (trimmed.to_owned(), false)
+    }
+}
+
+/// One question step inside a multi-question [`AgentApproval::AskUser`] wizard.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AskUserQuestion {
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<AskUserOption>,
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default, rename = "multiSelect")]
+    pub multi_select: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,6 +302,10 @@ pub enum AgentApproval {
         header: Option<String>,
         #[serde(default, rename = "multiSelect")]
         multi_select: bool,
+        /// When non-empty (2+ questions), surfaces render a tabbed multi-question
+        /// wizard (Back / Next / Review & Submit) inside a single approval prompt.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<AskUserQuestion>,
     },
     ExitPlanMode {
         plan: String,

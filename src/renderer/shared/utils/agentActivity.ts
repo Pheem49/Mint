@@ -1175,7 +1175,11 @@ function deriveActivitiesFrom(progress: AgentProgress[], scopeSubagent: string |
                   if (Array.isArray(parsed) && parsed.length === activities[index].askUserData.questions.length) {
                     parsed.forEach((ans, i) => {
                       activities[index].askUserData!.questions[i].answer =
-                        typeof ans === 'string' ? ans : JSON.stringify(ans)
+                        typeof ans === 'string'
+                          ? ans
+                          : ans && typeof ans === 'object' && typeof (ans as Record<string, unknown>).answer === 'string'
+                            ? String((ans as Record<string, unknown>).answer)
+                            : JSON.stringify(ans)
                     })
                     assigned = true
                   }

@@ -171,6 +171,7 @@ pub use mic_transcribe::{
 };
 pub use orchestration::{
     ActivePlan, AgentApproval, AgentProgress, AgentResult, ApprovalOutcome, AskUserOption,
+    AskUserQuestion,
     ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError, PlanTaskItem,
     RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task, compact_agent_progress,
     discard_worktree_task, get_worktree_task_diff, is_dummy_value, list_worktree_tasks,

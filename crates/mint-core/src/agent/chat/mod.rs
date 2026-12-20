@@ -332,6 +332,11 @@ pub struct ChatRequest {
     /// Optional per-request maximum output tokens (`max_tokens` / `num_predict`).
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Optional concise follow-up prompt used by CLI bridges when resuming an
+    /// active CLI session (e.g. immediately after `ask_user`), avoiding re-sending
+    /// the entire system prompt + history and preserving the CLI's KV cache.
+    #[serde(default)]
+    pub cli_resume_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

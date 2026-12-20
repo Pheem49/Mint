@@ -1149,7 +1149,11 @@ pub(super) fn print_timeline_note(
             .break_words(true);
         let wrapped = textwrap::fill(clean_note, &options);
         let formatted = format!("{WHITE}{wrapped}{RESET}");
-        insert_permanent_lines(status, &[formatted]);
+        if let Some(tui) = &status.tui {
+            tui.push_activity_notice(formatted);
+        } else {
+            insert_permanent_lines(status, &[formatted]);
+        }
     }
 }
 

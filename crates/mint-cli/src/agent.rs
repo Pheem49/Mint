@@ -518,41 +518,21 @@ pub(crate) fn tui_approval(
             options,
             header,
             multi_select,
+            questions,
         } => {
-            let title = header.as_deref().unwrap_or("Mint needs your input");
-            if options.is_empty() {
-                tui.prompt_text(title, question)
-                    .map(ApprovalOutcome::Intercepted)
-                    .unwrap_or(ApprovalOutcome::Denied)
+            let items = if !questions.is_empty() {
+                questions.clone()
             } else {
-                let labels = options
-                    .iter()
-                    .map(|option| match &option.description {
-                        Some(description) => format!("{} — {description}", option.label),
-                        None => option.label.clone(),
-                    })
-                    .collect::<Vec<_>>();
-                if *multi_select {
-                    let selected = tui.choose_many(title, question, labels);
-                    let answer = selected
-                        .into_iter()
-                        .filter_map(|index| options.get(index))
-                        .map(|option| option.label.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    if answer.is_empty() {
-                        ApprovalOutcome::Denied
-                    } else {
-                        ApprovalOutcome::Intercepted(answer)
-                    }
-                } else {
-                    let choice = tui.choose(title, question, labels);
-                    choice
-                        .and_then(|choice| options.get(choice))
-                        .map(|option| ApprovalOutcome::Intercepted(option.label.clone()))
-                        .unwrap_or(ApprovalOutcome::Denied)
-                }
-            }
+                vec![mint_core::AskUserQuestion {
+                    question: question.clone(),
+                    options: options.clone(),
+                    header: header.clone(),
+                    multi_select: *multi_select,
+                }]
+            };
+            tui.prompt_ask_user(items)
+                .map(ApprovalOutcome::Intercepted)
+                .unwrap_or(ApprovalOutcome::Denied)
         }
     })
 }
@@ -931,10 +911,12 @@ pub async fn run_code_agent_with_options(
                         description: Some(
                             "Persist — future calls to this server run without asking".into(),
                         ),
+                        recommended: false,
                     },
                     AskUserOption {
                         label: "No".into(),
                         description: None,
+                        recommended: false,
                     },
                 ];
                 match run_option_picker(&options)? {
@@ -981,38 +963,98 @@ pub async fn run_code_agent_with_options(
                 options,
                 header,
                 multi_select,
+                questions,
             } => {
-                let header = header.as_deref().filter(|h| !h.trim().is_empty());
-                if options.is_empty() {
-                    print_ask_user_header(question, header, "Enter to submit · Esc to decline");
-                    print!("  Answer (leave empty to decline): ");
-                    let _ = io::stdout().flush();
-                    let mut answer = String::new();
-                    match std::io::stdin().read_line(&mut answer) {
-                        Ok(_) => {
-                            let trimmed = answer.trim();
-                            if trimmed.is_empty() {
-                                Ok(ApprovalOutcome::Denied)
-                            } else {
-                                Ok(ApprovalOutcome::Intercepted(trimmed.to_owned()))
+                let ask_single = |q: &str,
+                                  opts: &[mint_core::AskUserOption],
+                                  hdr: Option<&str>,
+                                  multi: bool|
+                 -> Result<ApprovalOutcome, String> {
+                    if opts.is_empty() {
+                        print_ask_user_header(q, hdr, "Enter to submit · Esc to decline");
+                        print!("  Answer (leave empty to decline): ");
+                        let _ = io::stdout().flush();
+                        let mut answer = String::new();
+                        match std::io::stdin().read_line(&mut answer) {
+                            Ok(_) => {
+                                let trimmed = answer.trim();
+                                if trimmed.is_empty() {
+                                    Ok(ApprovalOutcome::Denied)
+                                } else {
+                                    Ok(ApprovalOutcome::Intercepted(trimmed.to_owned()))
+                                }
+                            }
+                            Err(error) => Err(error.to_string()),
+                        }
+                    } else if multi {
+                        print_ask_user_header(
+                            q,
+                            hdr,
+                            "Enter to select · Space to toggle · \u{2191}/\u{2193} to navigate · Esc to cancel",
+                        );
+                        run_multi_option_picker(opts)
+                    } else {
+                        print_ask_user_header(
+                            q,
+                            hdr,
+                            "Enter to select · \u{2191}/\u{2193} to navigate · Esc to cancel",
+                        );
+                        run_option_picker(opts)
+                    }
+                };
+
+                if questions.len() > 1 {
+                    let total = questions.len();
+                    let mut answers: Vec<Option<String>> = vec![None; total];
+                    let mut idx = 0usize;
+                    let mut cancelled = false;
+                    while idx < total {
+                        let q = &questions[idx];
+                        let step_header = match q.header.as_deref().filter(|h| !h.trim().is_empty())
+                        {
+                            Some(h) => format!("({}/{total}) {h}", idx + 1),
+                            None => format!("Question {}/{total}", idx + 1),
+                        };
+                        match ask_single(&q.question, &q.options, Some(&step_header), q.multi_select)?
+                        {
+                            ApprovalOutcome::Intercepted(ans) => {
+                                answers[idx] = Some(ans);
+                                idx += 1;
+                            }
+                            ApprovalOutcome::Approved => {
+                                answers[idx] = Some("Approved".to_string());
+                                idx += 1;
+                            }
+                            ApprovalOutcome::Denied => {
+                                if idx == 0 {
+                                    cancelled = true;
+                                    break;
+                                }
+                                // Esc on Q2+ steps back to previous question
+                                idx -= 1;
                             }
                         }
-                        Err(error) => Err(error.to_string()),
                     }
-                } else if *multi_select {
-                    print_ask_user_header(
-                        question,
-                        header,
-                        "Enter to select · Space to toggle · \u{2191}/\u{2193} to navigate · Esc to cancel",
-                    );
-                    run_multi_option_picker(options)
+                    if cancelled || answers.iter().all(Option::is_none) {
+                        Ok(ApprovalOutcome::Denied)
+                    } else {
+                        let pairs: Vec<serde_json::Value> = questions
+                            .iter()
+                            .zip(answers)
+                            .map(|(q, a)| {
+                                serde_json::json!({
+                                    "question": q.question,
+                                    "answer": a.unwrap_or_else(|| "Declined".to_string()),
+                                })
+                            })
+                            .collect();
+                        Ok(ApprovalOutcome::Intercepted(
+                            serde_json::to_string(&pairs).unwrap_or_default(),
+                        ))
+                    }
                 } else {
-                    print_ask_user_header(
-                        question,
-                        header,
-                        "Enter to select · \u{2191}/\u{2193} to navigate · Esc to cancel",
-                    );
-                    run_option_picker(options)
+                    let header = header.as_deref().filter(|h| !h.trim().is_empty());
+                    ask_single(question, options, header, *multi_select)
                 }
             }
         }

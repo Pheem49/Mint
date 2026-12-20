@@ -217,6 +217,7 @@ where
         let mut pending_image = image_data_uri;
         let mut pending_audio = audio_data_uri;
         let mut pending_video = video_data_uri;
+        let mut pending_cli_resume_prompt: Option<String> = None;
 
         let mut plan_mode = plan_mode;
         // A pin only means anything if it names a server that's actually configured
@@ -579,6 +580,7 @@ where
                             messages: None,
                             tools: None,
                             temperature: active_config.temperature,
+                            cli_resume_prompt: pending_cli_resume_prompt.take(),
                             ..Default::default()
                         },
                         &thought_id,
@@ -1534,6 +1536,11 @@ where
                     });
 
                     consecutive_finish_rejections = 0;
+                    if decision.action == "ask_user" && success {
+                        pending_cli_resume_prompt = Some(format!(
+                            "The user responded to your question(s):\n{final_result}\n\nPlease continue with the task using the user's answer(s)."
+                        ));
+                    }
                     step_tool_results.push(ToolResultEntry {
                         call_id, action:decision.action.clone(), input:serde_json::to_value(&decision.input).unwrap_or(Value::Null),
                         text:final_result, status:outcome_status.unwrap_or(if success {crate::mcp_result::ToolStatus::Success}else{crate::mcp_result::ToolStatus::Failed}),

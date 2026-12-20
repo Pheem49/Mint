@@ -216,10 +216,12 @@ pub(super) fn plan_mode_option_picker(
         AskUserOption {
             label: yes_label.to_string(),
             description: None,
+            recommended: false,
         },
         AskUserOption {
             label: no_label.to_string(),
             description: None,
+            recommended: false,
         },
     ];
     match run_option_picker(&options)? {
@@ -464,14 +466,19 @@ pub(super) fn render_options(options: &[AskUserOption], selected: usize, first: 
     }
     for (i, opt) in options.iter().enumerate() {
         let _ = execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine));
+        let rec_badge = if opt.recommended {
+            format!(" {CYAN}[Recommended]{RESET}")
+        } else {
+            String::new()
+        };
         if i == selected {
             println!(
-                "  {CYAN}\u{276f}{RESET} {CYAN}{}){RESET} {BOLD}{}{RESET}",
+                "  {CYAN}\u{276f}{RESET} {CYAN}{}){RESET} {BOLD}{}{RESET}{rec_badge}",
                 i + 1,
                 opt.label
             );
         } else {
-            println!("    {DIM}{}){RESET} {}", i + 1, opt.label);
+            println!("    {DIM}{}){RESET} {}{rec_badge}", i + 1, opt.label);
         }
         if let Some(description) = &opt.description {
             let _ = execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine));
@@ -512,13 +519,18 @@ fn render_multi_options(
     for (i, opt) in options.iter().enumerate() {
         let _ = execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine));
         let checkbox = if checked[i] { "[x]" } else { "[ ]" };
+        let rec_badge = if opt.recommended {
+            format!(" {CYAN}[Recommended]{RESET}")
+        } else {
+            String::new()
+        };
         if i == cursor_pos {
             println!(
-                "  {CYAN}\u{276f}{RESET} {CYAN}{}{RESET} {BOLD}{}{RESET}",
+                "  {CYAN}\u{276f}{RESET} {CYAN}{}{RESET} {BOLD}{}{RESET}{rec_badge}",
                 checkbox, opt.label
             );
         } else {
-            println!("    {DIM}{}{RESET} {}", checkbox, opt.label);
+            println!("    {DIM}{}{RESET} {}{rec_badge}", checkbox, opt.label);
         }
         if let Some(description) = &opt.description {
             let _ = execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine));

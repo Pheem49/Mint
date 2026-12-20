@@ -408,6 +408,11 @@ impl TuiHandle {
             state.push_notice(text);
         }
     }
+    pub fn push_activity_notice(&self, text: impl Into<String>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.push_activity_notice(text);
+        }
+    }
     pub fn append_assistant_delta(&self, delta: &str) {
         if delta.is_empty() {
             return;
@@ -515,6 +520,7 @@ impl TuiHandle {
             _ => None,
         }
     }
+    #[allow(dead_code)]
     pub fn choose_many(
         &self,
         title: impl Into<String>,
@@ -543,6 +549,18 @@ impl TuiHandle {
         let (reply, response) = mpsc::channel();
         if let Ok(mut state) = self.state.lock() {
             state.dialog = Some(DialogState::new_text(title, body, reply));
+        } else {
+            return None;
+        }
+        match response.recv() {
+            Ok(DialogAnswer::Text(text)) if !text.trim().is_empty() => Some(text),
+            _ => None,
+        }
+    }
+    pub fn prompt_ask_user(&self, questions: Vec<mint_core::AskUserQuestion>) -> Option<String> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = self.state.lock() {
+            state.dialog = Some(DialogState::new_ask_user_popup(questions, reply));
         } else {
             return None;
         }
@@ -891,6 +909,7 @@ impl ChatViewState {
                 plain_lines: plain,
                 rendered_width: default_width,
                 speaker_header: None,
+                collapsible_activity: true,
             };
         }
     }
@@ -1406,7 +1425,7 @@ impl ChatViewState {
                             });
                             self.push_notice("Thought · time unavailable (Ctrl+T to view)");
                         } else {
-                            self.push_notice(thought.clone());
+                            self.push_activity_notice(thought.clone());
                         }
                     }
                     mint_core::AgentProgress::RunCompleted { summary } => {
@@ -1724,7 +1743,14 @@ impl ChatViewState {
         self.scroll_from_bottom = 0;
     }
     pub fn push_notice(&mut self, text: impl Into<String>) {
-        let entry = TranscriptEntry::new(TranscriptRole::Notice, text);
+        self.push_notice_entry(TranscriptEntry::new(TranscriptRole::Notice, text));
+    }
+    pub fn push_activity_notice(&mut self, text: impl Into<String>) {
+        let mut entry = TranscriptEntry::new(TranscriptRole::Notice, text);
+        entry.collapsible_activity = true;
+        self.push_notice_entry(entry);
+    }
+    fn push_notice_entry(&mut self, entry: TranscriptEntry) {
         if let Some(idx) = self.active_assistant_entry
             && idx <= self.transcript.len()
         {
@@ -2098,6 +2124,9 @@ impl ChatViewState {
         };
         if entry.role != TranscriptRole::Notice {
             return false;
+        }
+        if entry.collapsible_activity {
+            return true;
         }
         let plain = Self::entry_first_plain_line(entry);
         let trimmed = plain.trim_start();
