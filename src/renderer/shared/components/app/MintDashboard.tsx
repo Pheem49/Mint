@@ -940,6 +940,16 @@ export default function MintDashboard() {
     setActiveSurfaceId(review.id)
   }
 
+  const openPlanSurface = (planSurface: Extract<ToolSurface, { kind: 'plan' }>) => {
+    openToolsPanel()
+    setToolSurfaces((current) =>
+      current.some((surface) => surface.id === planSurface.id)
+        ? current.map((surface) => surface.id === planSurface.id ? planSurface : surface)
+        : [...current, planSurface]
+    )
+    setActiveSurfaceId(planSurface.id)
+  }
+
   const openConversationReview = () => {
     const conversationReviewChanges = mergeFileChanges([
       ...interactions.map((interaction) => {
@@ -1842,6 +1852,7 @@ export default function MintDashboard() {
     onBackToCode: () => changeView('code'),
     onOpenArtifact: openArtifactSurface,
     onOpenReview: openReviewSurface,
+    onOpenPlan: openPlanSurface,
     onRemoveQueuedPrompt: conversationActions.removeQueuedPrompt,
     onEditQueuedPrompt: conversationActions.editQueuedPrompt,
     onClearQueuedPrompts: conversationActions.clearQueuedPrompts,

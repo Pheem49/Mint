@@ -482,16 +482,8 @@ pub(crate) fn tui_approval(
             outcome
         }
         AgentApproval::ExitPlanMode { plan } => {
-            tui.push_plan(plan);
-            let outcome = match tui.choose(
-                "Review plan",
-                "Approve to exit plan mode and start implementing, or revise/keep this plan.",
-                vec![
-                    "Approve & implement".into(),
-                    "Revise with feedback...".into(),
-                    "Keep plan (stay in plan mode)".into(),
-                ],
-            ) {
+            let (choice, plan_title) = tui.review_plan_popup(plan);
+            let outcome = match choice {
                 Some(0) => ApprovalOutcome::Approved,
                 Some(1) => match tui.prompt_text(
                     "Plan feedback",
@@ -507,8 +499,14 @@ pub(crate) fn tui_approval(
             if outcome == ApprovalOutcome::Approved {
                 tui.set_plan_mode(false);
                 match save_plan_file(root, plan) {
-                    Ok(path) => tui.push_notice(format!("Plan saved to {}", path.display())),
-                    Err(error) => tui.push_notice(format!("Could not save plan: {error}")),
+                    Ok(path) => tui.push_notice(format!(
+                        "✓ Proceeded with {plan_title} · saved to {}",
+                        path.display()
+                    )),
+                    Err(error) => {
+                        tui.push_notice(format!("✓ Proceeded with {plan_title}"));
+                        tui.push_notice(format!("Could not save plan: {error}"));
+                    }
                 }
             }
             outcome

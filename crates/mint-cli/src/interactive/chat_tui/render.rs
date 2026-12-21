@@ -225,6 +225,8 @@ impl ChatViewState {
                 memory.desired_height(max_allowed)
             } else if let Some(skill) = &dialog.skill_popup {
                 skill.desired_height(main_area.width, max_allowed)
+            } else if let Some(plan) = &dialog.plan_popup {
+                plan.desired_height(main_area.width, max_allowed)
             } else if let Some(ask_user) = &dialog.ask_user_popup {
                 ask_user.desired_height(main_area.width, max_allowed)
             } else if dialog.resume_picker.is_some() {
@@ -797,6 +799,16 @@ impl ChatViewState {
                 );
             } else if let Some(skill) = &dialog.skill_popup {
                 let lines = skill.render_lines(rows[3].width, rows[3].height);
+                frame.render_widget(
+                    Paragraph::new(lines).block(
+                        Block::default()
+                            .borders(Borders::TOP)
+                            .border_style(Style::default().fg(crate::terminal_theme::MUTED)),
+                    ),
+                    rows[3],
+                );
+            } else if let Some(plan) = &dialog.plan_popup {
+                let lines = plan.render_lines(rows[3].width, rows[3].height);
                 frame.render_widget(
                     Paragraph::new(lines).block(
                         Block::default()

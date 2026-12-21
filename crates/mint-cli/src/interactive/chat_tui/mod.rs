@@ -35,6 +35,7 @@ mod coop;
 mod dialog;
 mod memory_popup;
 mod models_popup;
+mod plan_popup;
 mod render;
 mod selection;
 mod skill_popup;
@@ -56,6 +57,7 @@ pub(crate) use self::{
     dialog::{DialogAnswer, DialogState},
     memory_popup::{MemoryPopupState, MemoryPopupTab},
     models_popup::{ModelsPopupSelection, ModelsPopupState},
+    plan_popup::{PlanPopupState, extract_plan_title_and_summary},
     skill_popup::{SkillPopupState, format_skill_display_path, resolve_skill_summary},
     state::{ChatViewState, SwarmUiStatus, TuiHandle, format_coop_speaker_header},
     thought::ThoughtModalState,
@@ -149,6 +151,16 @@ fn route_mouse_wheel(
                     _ => 0,
                 };
                 if delta != 0 && skill.handle_scroll(delta) {
+                    return;
+                }
+            }
+            if let Some(plan) = dialog.plan_popup.as_mut() {
+                let delta = match kind {
+                    event::MouseEventKind::ScrollUp => -3,
+                    event::MouseEventKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 && plan.scroll_by(delta) {
                     return;
                 }
             }
@@ -1495,6 +1507,7 @@ impl ChatTui {
             || dialog.auth_popup.is_some()
             || dialog.memory_popup.is_some()
             || dialog.skill_popup.is_some()
+            || dialog.plan_popup.is_some()
             || dialog.ask_user_popup.is_some()
             || dialog.resume_picker.is_some()
             || dialog.theme_picker.is_some()

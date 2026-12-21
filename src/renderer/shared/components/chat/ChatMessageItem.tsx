@@ -14,6 +14,7 @@ import { ThinkingBlock } from './ThinkingBlock'
 import SourcesBlock from './SourcesBlock'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { ToolResultCards } from '../cards/ToolResultCards'
+import type { ToolSurface } from '../workspace/ToolSurfacePage'
 import { ArtifactCards } from './ArtifactCards'
 import { AttachedDocumentCard } from './AttachedDocumentCard'
 import { AttachedImageStrip, stripImagePlaceholders, type AttachedImageItem } from './AttachedImageStrip'
@@ -39,6 +40,7 @@ export interface ChatMessageItemProps {
   customProviders?: Array<{ id: string; displayName?: string; logoDataUrl?: string }>
   onOpenArtifact?: (artifact: ArtifactFile) => void
   onOpenReview?: () => void
+  onOpenPlan?: (surface: Extract<ToolSurface, { kind: 'plan' }>) => void
   onRewindRequest?: (payload: RewindRequestPayload) => void
   onRewindError?: (message: string) => void
   activeSubagentName?: string | null
@@ -114,6 +116,7 @@ const ChatMessageItem = React.memo(
       toggleActivity,
       onOpenArtifact,
       onOpenReview,
+      onOpenPlan,
       onRewindRequest,
       onRewindError,
       activeSubagentName,
@@ -400,7 +403,7 @@ const ChatMessageItem = React.memo(
               {interaction.status === 'interrupted' && <span>This turn was interrupted. Send the prompt again to retry.</span>}
               <McpToolResults progress={progress} running={interaction.status === 'running'} interrupted={interaction.status === 'interrupted'} chatId={props.chatId || interaction.chatId} mode="artifacts-only" />
               <ViewedImages progress={progress} chatId={props.chatId || interaction.chatId} workspacePath={interaction.workspace || undefined} onOpenArtifact={onOpenArtifact} />
-              <ToolResultCards progress={progress} aiText={interaction.aiText} />
+              <ToolResultCards progress={progress} aiText={interaction.aiText} onOpenPlan={onOpenPlan} />
               <ArtifactCards progress={progress} aiText={interaction.aiText} workspacePath={interaction.workspace || undefined} onOpenArtifact={onOpenArtifact} />
               {interaction.status !== 'failed' && memoizedAiContent}
             </div>
@@ -447,6 +450,7 @@ const ChatMessageItem = React.memo(
       prevProps.toggleActivity !== nextProps.toggleActivity ||
       prevProps.onOpenArtifact !== nextProps.onOpenArtifact ||
       prevProps.onOpenReview !== nextProps.onOpenReview ||
+      prevProps.onOpenPlan !== nextProps.onOpenPlan ||
       prevProps.onRewindRequest !== nextProps.onRewindRequest ||
       prevProps.onRewindError !== nextProps.onRewindError ||
       prevProps.attachedImages !== nextProps.attachedImages

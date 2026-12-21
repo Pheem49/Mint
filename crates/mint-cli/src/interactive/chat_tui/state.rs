@@ -520,6 +520,20 @@ impl TuiHandle {
             _ => None,
         }
     }
+    pub fn review_plan_popup(&self, plan: &str) -> (Option<usize>, String) {
+        let (title, _) = super::extract_plan_title_and_summary(plan);
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = self.state.lock() {
+            state.dialog = Some(DialogState::new_plan_popup(plan, reply));
+        } else {
+            return (None, title);
+        }
+        let choice = match response.recv() {
+            Ok(DialogAnswer::Choice(choice)) => Some(choice),
+            _ => None,
+        };
+        (choice, title)
+    }
     #[allow(dead_code)]
     pub fn choose_many(
         &self,

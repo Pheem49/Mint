@@ -3,9 +3,12 @@
  * Claude Desktop styled interactive Choice Cards for tool & action approvals.
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
-import React, { lazy, Suspense, useState, useEffect } from 'react'
+import React, { lazy, Suspense, useState, useEffect, useMemo } from 'react'
+import { ChevronDown, ChevronUp, ExternalLink, FileText } from 'lucide-react'
 import { renderApprovalDetails, renderDiff } from '../../utils/approval'
 import { FormattedMessage } from '../../utils/markdown'
+import { extractPlanDocument } from '../../utils/planDocument'
+import type { ToolSurface } from '../workspace/ToolSurfacePage'
 
 const DiffReviewModal = lazy(() =>
   import('./DiffReviewModal').then((m) => ({ default: m.DiffReviewModal })),
@@ -15,6 +18,7 @@ interface Props {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pendingApproval: any
   onApproval: (approved: boolean, autoApproveSession?: boolean, answer?: string) => void
+  onOpenPlan?: (surface: Extract<ToolSurface, { kind: 'plan' }>) => void
   key?: any
 }
 
@@ -50,9 +54,10 @@ function formatWizardAnswer(q: AskUserQuestion, draft?: WizardDraft): string | n
   return draft.selected[0] || null
 }
 
-export function ApprovalCard({ pendingApproval, onApproval }: Props) {
+export function ApprovalCard({ pendingApproval, onApproval, onOpenPlan }: Props) {
   const [askAnswer, setAskAnswer] = useState('')
   const [selectedOptions, setSelectedOptions] = useState<Set<string>>(new Set())
+  const [showInlinePlan, setShowInlinePlan] = useState(() => !onOpenPlan)
   const [wizardTab, setWizardTab] = useState(0)
   const [wizardDrafts, setWizardDrafts] = useState<Record<number, WizardDraft>>({})
   const [showDiffModal, setShowDiffModal] = useState(false)
@@ -210,7 +215,27 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
         },
       ]
 
-  // Keyboard shortcut listener for numbers (1, 2, 3...) when not inside an input
+  const planDoc = useMemo(
+    () => (isExitPlan ? extractPlanDocument(details.body) : null),
+    [isExitPlan, details.body],
+  )
+
+  const openPlanInSidePanel = () => {
+    if (!planDoc) return
+    if (onOpenPlan) {
+      onOpenPlan({
+        id: 'plan:active',
+        kind: 'plan',
+        title: planDoc.title,
+        plan: planDoc.body,
+        status: 'pending',
+      })
+    } else {
+      setShowInlinePlan((prev) => !prev)
+    }
+  }
+
+  // Keyboard shortcut listener for numbers (1, 2, 3...) and Ctrl+Enter for Plan Proceed when not inside an input
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement as HTMLElement | null
@@ -218,6 +243,12 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
         activeEl &&
         (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)
       ) {
+        return
+      }
+
+      if (isExitPlan && !revisingPlan && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault()
+        onApproval(true, false)
         return
       }
 
@@ -254,7 +285,7 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isAskUser, isWizard, isReviewTab, wizardTab, reviewTabIndex, isMultiSelect, askOptions, actionChoices])
+  }, [isAskUser, isExitPlan, revisingPlan, isWizard, isReviewTab, wizardTab, reviewTabIndex, isMultiSelect, askOptions, actionChoices, onApproval])
 
   return (
     <div className="message ai-message" style={{ width: '100%' }}>
@@ -371,9 +402,47 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
               </div>
               {renderDiff(diffText)}
             </div>
-          ) : isExitPlan ? (
-            <div className="approval-content-box plan-review-content" style={{ maxHeight: '360px', overflowY: 'auto' }}>
-              <FormattedMessage text={details.body} />
+          ) : isExitPlan && planDoc ? (
+            <div className="plan-approval-summary-box">
+              <div className="plan-compact-header">
+                <button
+                  type="button"
+                  className="plan-compact-title-btn"
+                  onClick={openPlanInSidePanel}
+                  title={onOpenPlan ? 'Open full plan in side panel' : 'Toggle full plan inline'}
+                >
+                  <FileText size={14} className="plan-compact-icon" aria-hidden="true" />
+                  <span className="plan-compact-title">{planDoc.title}</span>
+                </button>
+                <div className="plan-compact-header-actions">
+                  {onOpenPlan && (
+                    <button
+                      type="button"
+                      className="plan-panel-action-btn"
+                      onClick={openPlanInSidePanel}
+                    >
+                      <ExternalLink size={12} aria-hidden="true" />
+                      <span>Open in panel</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="plan-panel-action-btn is-subtle"
+                    onClick={() => setShowInlinePlan((prev) => !prev)}
+                  >
+                    {showInlinePlan ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+                    <span>{showInlinePlan ? 'Hide inline' : 'Show inline'}</span>
+                  </button>
+                </div>
+              </div>
+              {planDoc.summary && (
+                <p className="plan-compact-summary">{planDoc.summary}</p>
+              )}
+              {showInlinePlan && (
+                <div className="approval-content-box plan-review-content" style={{ maxHeight: '360px', overflowY: 'auto', marginTop: '8px' }}>
+                  <FormattedMessage text={planDoc.body} />
+                </div>
+              )}
             </div>
           ) : isWizard && isReviewTab ? (
             <div className="approval-content-box question-text" style={{ fontSize: '0.85rem' }}>
@@ -676,6 +745,31 @@ export function ApprovalCard({ pendingApproval, onApproval }: Props) {
                       Back
                     </button>
                   </div>
+                </div>
+              ) : isExitPlan ? (
+                <div className="plan-proceed-actions">
+                  <button
+                    type="button"
+                    className="plan-proceed-btn"
+                    onClick={() => onApproval(true, false)}
+                  >
+                    <span>Proceed</span>
+                    <kbd className="plan-proceed-kbd">Ctrl+↵</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className="plan-secondary-btn"
+                    onClick={() => setRevisingPlan(true)}
+                  >
+                    Revise with feedback...
+                  </button>
+                  <button
+                    type="button"
+                    className="plan-secondary-btn is-muted"
+                    onClick={() => onApproval(false)}
+                  >
+                    Keep plan
+                  </button>
                 </div>
               ) : (
                 actionChoices.map((choice) => (

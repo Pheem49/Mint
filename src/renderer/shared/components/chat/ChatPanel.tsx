@@ -29,6 +29,7 @@ import SlashSuggestions, { type SlashSuggestionsHandle } from './SlashSuggestion
 import { ChatCodeBlock } from './ChatCodeBlock'
 import { renderApprovalDetails, renderDiff, type ApprovalDetails } from '../../utils/approval'
 import { ApprovalCard } from './ApprovalCard'
+import { extractPendingExitPlan } from '../../utils/planDocument'
 import { FormattedMessage, readableAssistantText, renderSpeakerIcon, renderCopyIcon } from '../../utils/markdown'
 import { ThinkingBlock } from './ThinkingBlock'
 import ChatMessageItem from './ChatMessageItem'
@@ -203,6 +204,7 @@ interface ChatPanelContract {
   slashChoice?: { command: string; title: string; options: { label: string; value: string }[] } | null
   onOpenArtifact?: (artifact: ArtifactFile) => void
   onOpenReview?: (review: Extract<ToolSurface, { kind: 'review' }>) => void
+  onOpenPlan?: (plan: Extract<ToolSurface, { kind: 'plan' }>) => void
   onSelectSlashChoice?: (value: string) => void
   onDismissSlashChoice?: () => void
   subscribeMessage?: (notify: () => void) => () => void
@@ -335,6 +337,7 @@ export default function ChatPanel({
   slashChoice,
   onOpenArtifact,
   onOpenReview,
+  onOpenPlan,
   onSelectSlashChoice,
   onDismissSlashChoice,
   queuedPrompts = [],
@@ -606,6 +609,39 @@ export default function ChatPanel({
   const openAllConversationReview = useLatestCallback(() => {
     openReview('All conversation changes', getConversationChanges())
   })
+
+  const lastAutoOpenedPlanApprovalRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!onOpenPlan || !pendingApproval) return
+    const extracted = extractPendingExitPlan(pendingApproval)
+    if (!extracted || lastAutoOpenedPlanApprovalRef.current === extracted.key) return
+    lastAutoOpenedPlanApprovalRef.current = extracted.key
+    onOpenPlan({
+      id: 'plan:active',
+      kind: 'plan',
+      title: extracted.doc.title,
+      plan: extracted.doc.body,
+      status: 'pending',
+    })
+  }, [pendingApproval, onOpenPlan])
+
+  const handleApprovalWithPlanStatus = useLatestCallback(
+    (approved: boolean, autoApproveSession?: boolean, answer?: string) => {
+      if (onOpenPlan && pendingApproval) {
+        const extracted = extractPendingExitPlan(pendingApproval)
+        if (extracted) {
+          onOpenPlan({
+            id: 'plan:active',
+            kind: 'plan',
+            title: extracted.doc.title,
+            plan: extracted.doc.body,
+            status: approved ? 'approved' : 'rejected',
+          })
+        }
+      }
+      onApproval(approved, autoApproveSession, answer)
+    },
+  )
 
   useEffect(() => {
     if (!shouldProbeOllamaModels(status, settingsConfig)) return
@@ -1593,6 +1629,7 @@ export default function ChatPanel({
           customProviders={settingsConfig?.customProviders}
           onOpenArtifact={openArtifact}
           onOpenReview={openAllConversationReview}
+          onOpenPlan={onOpenPlan}
           onRewindRequest={handleRewindRequest}
           onRewindError={handleRewindError}
           activeSubagentName={
@@ -1752,7 +1789,8 @@ export default function ChatPanel({
         <ApprovalCard
           key={pendingApproval.id || JSON.stringify(pendingApproval)}
           pendingApproval={pendingApproval}
-          onApproval={onApproval}
+          onApproval={handleApprovalWithPlanStatus}
+          onOpenPlan={onOpenPlan}
         />
       )}
     </>

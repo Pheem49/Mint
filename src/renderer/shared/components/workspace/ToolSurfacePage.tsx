@@ -3,18 +3,21 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode, DragEvent as ReactDragEvent } from 'react'
 import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
 import type { FileChange } from '../../types'
-import { ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, Layers, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, Layers, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import { WORKSPACE_FILE_MIME, parseWorkspaceFileDrag, setWorkspaceDragData, type WorkspaceFileDrag } from '../../utils/workspaceDrag'
+import type { PlanSurfaceStatus } from './PlanViewerPanel'
 
 const TerminalDock = lazy(() => import('./TerminalDock'))
 
 const ArtifactPreviewPanel = lazy(() => import('./ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
 const CodeReviewPage = lazy(() => import('./CodeReviewPage'))
 const UsageDashboard = lazy(() => import('../usage/UsageDashboard'))
+const PlanViewerPanel = lazy(() => import('./PlanViewerPanel'))
 
 export type ToolSurface =
   | { id: string; kind: 'preview'; title: string; artifact: ArtifactFile }
   | { id: string; kind: 'review'; title: string; reviewTitle: string; changes: FileChange[] }
+  | { id: string; kind: 'plan'; title: string; plan: string; status?: PlanSurfaceStatus }
   | { id: string; kind: 'terminal'; title: string }
   | { id: string; kind: 'sources' | 'mods' | 'background' | 'live' | 'usage'; title: string }
 
@@ -58,6 +61,7 @@ function surfaceIcon(surface: ToolSurface | ToolSurface['kind']) {
   if (kind === 'mods') return <Puzzle size={13} aria-hidden="true" />
   if (kind === 'background') return <ListTodo size={13} aria-hidden="true" />
   if (kind === 'usage') return <Gauge size={13} aria-hidden="true" />
+  if (kind === 'plan') return <FileText size={13} aria-hidden="true" />
   if (kind === 'live') return <Mic size={13} aria-hidden="true" />
   if (kind === 'terminal') {
     return (
@@ -821,6 +825,17 @@ export default function ToolSurfacePage({
           <div key="usage" className="tool-surface-panel-host" style={{ overflowY: 'auto' }}>
             <Suspense fallback={null}>
               <UsageDashboard compact />
+            </Suspense>
+          </div>
+        )}
+        {active?.kind === 'plan' && (
+          <div key={active.id} className="tool-surface-panel-host" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <Suspense fallback={null}>
+              <PlanViewerPanel
+                title={active.title}
+                plan={active.plan}
+                status={active.status}
+              />
             </Suspense>
           </div>
         )}
