@@ -211,6 +211,7 @@ impl MemoryStore {
             "DELETE FROM interaction_memories WHERE chat_id = ?1",
             params![chat_id],
         )?;
+        delete_cli_bridge_sessions_on_conn(&transaction, &chat_id)?;
         // No `kind` filter here: the `is_cli_chat_id` guard above is what
         // protects the cli session(s) that must never be deleted this way.
         // Restricting to `kind = 'conversation'` used to also block deleting
@@ -319,6 +320,120 @@ impl MemoryStore {
             )
             .optional()?)
     }
+
+    pub fn get_cli_bridge_session(
+        &self,
+        key: &CliBridgeSessionKey,
+    ) -> Result<Option<String>, MemoryError> {
+        let connection = self.connection()?;
+        Ok(connection
+            .query_row(
+                "SELECT session_id FROM cli_bridge_sessions
+                 WHERE provider = ?1 AND binary = ?2 AND model = ?3
+                   AND workspace = ?4 AND read_only = ?5 AND chat_id = ?6",
+                params![
+                    key.provider,
+                    key.binary,
+                    key.model,
+                    key.workspace,
+                    i64::from(key.read_only),
+                    key.chat_id,
+                ],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    pub fn upsert_cli_bridge_session(
+        &self,
+        key: &CliBridgeSessionKey,
+        session_id: &str,
+    ) -> Result<(), MemoryError> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Ok(());
+        }
+        let connection = self.connection()?;
+        connection.execute(
+            "INSERT INTO cli_bridge_sessions
+               (provider, binary, model, workspace, read_only, chat_id, session_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CURRENT_TIMESTAMP)
+             ON CONFLICT(provider, binary, model, workspace, read_only, chat_id) DO UPDATE SET
+               session_id = excluded.session_id,
+               updated_at = CURRENT_TIMESTAMP",
+            params![
+                key.provider,
+                key.binary,
+                key.model,
+                key.workspace,
+                i64::from(key.read_only),
+                key.chat_id,
+                sid,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_cli_bridge_session(
+        &self,
+        key: &CliBridgeSessionKey,
+    ) -> Result<usize, MemoryError> {
+        let connection = self.connection()?;
+        Ok(connection.execute(
+            "DELETE FROM cli_bridge_sessions
+             WHERE provider = ?1 AND binary = ?2 AND model = ?3
+               AND workspace = ?4 AND read_only = ?5 AND chat_id = ?6",
+            params![
+                key.provider,
+                key.binary,
+                key.model,
+                key.workspace,
+                i64::from(key.read_only),
+                key.chat_id,
+            ],
+        )?)
+    }
+
+    pub fn delete_cli_bridge_sessions_for_chat(
+        &self,
+        chat_id: &str,
+    ) -> Result<usize, MemoryError> {
+        let connection = self.connection()?;
+        delete_cli_bridge_sessions_on_conn(&connection, chat_id)
+    }
+}
+
+pub(super) fn delete_cli_bridge_sessions_on_conn(
+    connection: &rusqlite::Connection,
+    chat_id: &str,
+) -> Result<usize, MemoryError> {
+    let trimmed = chat_id.trim();
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    let escaped = trimmed
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let suffix = format!("%::{escaped}");
+    Ok(connection.execute(
+        "DELETE FROM cli_bridge_sessions WHERE chat_id = ?1 OR chat_id LIKE ?2 ESCAPE '\\'",
+        params![trimmed, suffix],
+    )?)
+}
+
+/// Scoped persistence key for external CLI session resume (`agy --resume`,
+/// `opencode --session`, `claude --resume`, `codex exec resume`), ensuring
+/// model, thinking effort, workspace, or Plan Mode changes never resume a
+/// mismatched CLI conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CliBridgeSessionKey {
+    pub provider: String,
+    pub binary: String,
+    pub model: String,
+    pub workspace: String,
+    pub read_only: bool,
+    pub chat_id: String,
 }
 
 pub(super) fn normalized_chat_id(chat_id: &str) -> String {

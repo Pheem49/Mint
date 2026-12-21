@@ -18,7 +18,9 @@ pub use background_tasks::{BackgroundTaskRecord, BackgroundTaskStatus};
 
 pub use interactions::normalize_sqlite_utc_timestamp;
 use sessions::normalized_chat_id;
-pub use sessions::{generate_cli_session_id, is_cli_chat_id, scoped_chat_id, subagent_name};
+pub use sessions::{
+    CliBridgeSessionKey, generate_cli_session_id, is_cli_chat_id, scoped_chat_id, subagent_name,
+};
 pub use sources::{ConversationSources, SessionAttachment, SourceAttachment};
 pub use usage::{
     DailyProviderSlice, DailyUsageBucket, ModelUsageBreakdown, ProviderUsageBreakdown,

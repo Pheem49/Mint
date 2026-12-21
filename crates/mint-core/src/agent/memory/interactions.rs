@@ -594,10 +594,13 @@ impl MemoryStore {
             "DELETE FROM session_skill_reads WHERE chat_id = ?1",
             params![chat_id],
         )?;
-        Ok(connection.execute(
+        super::sessions::delete_cli_bridge_sessions_on_conn(&connection, &chat_id)?;
+        let deleted = connection.execute(
             "DELETE FROM interaction_memories WHERE chat_id = ?1",
             params![chat_id],
-        )?)
+        )?;
+        crate::chat::clear_cli_session_for_chat(&chat_id);
+        Ok(deleted)
     }
 
     pub fn truncate_interactions_from(
@@ -613,6 +616,7 @@ impl MemoryStore {
             )",
             params![chat_id, from_id],
         );
+        let _ = super::sessions::delete_cli_bridge_sessions_on_conn(&connection, &chat_id);
         let deleted = connection.execute(
             "DELETE FROM interaction_memories WHERE chat_id = ?1 AND id >= ?2",
             params![chat_id, from_id],

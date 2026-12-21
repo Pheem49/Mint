@@ -91,6 +91,23 @@ pub(crate) fn build_user_content_blocks(
     content
 }
 
+const CLI_FALLBACK_CONTEXT_LIMIT: usize = 6;
+const CLI_FALLBACK_MAX_MESSAGE_CHARS: usize = 1500;
+
+/// Returns `(turn_limit, max_chars_per_message)` for flat transcript fallback.
+/// CLI adapters (`agy`, `claude`, `codex`, `opencode`) normally preserve full
+/// context via `--resume` / `--session`; when a cold fallback is needed, keep
+/// the injected transcript compact so it does not spike input tokens.
+fn transcript_budget_for_config(config: &MintConfig) -> (usize, usize) {
+    if crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+        == crate::provider_auth::ProviderAuthMethod::Cli
+    {
+        (CLI_FALLBACK_CONTEXT_LIMIT, CLI_FALLBACK_MAX_MESSAGE_CHARS)
+    } else {
+        (CONTEXT_LIMIT, MAX_CONTEXT_MESSAGE_CHARS)
+    }
+}
+
 pub(super) fn construct_system_prompt(
     config: &MintConfig,
     memory: &MemoryStore,
@@ -116,12 +133,13 @@ pub(super) fn construct_system_prompt(
     {
         system_prompt = format!("{}\n\n{}", system_prompt.trim(), profile);
     }
+    let (transcript_limit, transcript_max_chars) = transcript_budget_for_config(config);
     if !system_prompt_native
         && let Some(transcript) = render_conversation_transcript(
             memory,
             chat_id,
-            CONTEXT_LIMIT,
-            MAX_CONTEXT_MESSAGE_CHARS,
+            transcript_limit,
+            transcript_max_chars,
         )
     {
         system_prompt = format!(
@@ -198,13 +216,14 @@ pub(super) fn enrich_request_with_custom_persona(
                 .trim()
                 .to_owned();
     }
+    let (transcript_limit, transcript_max_chars) = transcript_budget_for_config(config);
     if !supports_structured_messages
         && enriched.messages.is_none()
         && let Some(transcript) = render_conversation_transcript(
             memory,
             &chat_id,
-            CONTEXT_LIMIT,
-            MAX_CONTEXT_MESSAGE_CHARS,
+            transcript_limit,
+            transcript_max_chars,
         )
     {
         enriched.system_instruction = format!(
@@ -601,5 +620,46 @@ mod tests {
             miss_res.starts_with("No memory found matching:"),
             "unrelated query must not leak unrelated facts: {miss_res}"
         );
+    }
+
+    #[test]
+    fn cli_auth_caps_fallback_transcript_budget_while_non_cli_keeps_full_budget() {
+        let memory = temp_memory_store("cli-fallback-transcript-cap");
+        let chat_id = "chat-cli-fallback";
+        let long_body = "x".repeat(3000);
+        for idx in 1..=10 {
+            memory
+                .add_interaction_for_chat(
+                    chat_id,
+                    &format!("turn-{idx}-user {long_body}"),
+                    &format!("turn-{idx}-assistant"),
+                    "gemini",
+                    "gemini-helium",
+                )
+                .unwrap();
+        }
+
+        let mut cli_cfg = MintConfig::default();
+        cli_cfg.ai_provider = "gemini".into();
+        cli_cfg.gemini_auth_method = "cli".into();
+
+        let cli_prompt =
+            construct_system_prompt(&cli_cfg, &memory, chat_id, false, false, None, None);
+        // Only the last 6 turns (turns 5..=10) should be included for CLI fallback.
+        assert!(!cli_prompt.contains("turn-1-user"));
+        assert!(!cli_prompt.contains("turn-4-user"));
+        assert!(cli_prompt.contains("turn-5-user"));
+        assert!(cli_prompt.contains("turn-10-user"));
+        // Long message must be truncated near CLI_FALLBACK_MAX_MESSAGE_CHARS (1500), not 3000.
+        assert!(!cli_prompt.contains(&"x".repeat(2000)));
+
+        // Non-CLI legacy JsonPrompt provider keeps the full 15-turn / 4000-char budget.
+        let mut legacy_cfg = MintConfig::default();
+        legacy_cfg.ai_provider = "huggingface".into();
+        let legacy_prompt =
+            construct_system_prompt(&legacy_cfg, &memory, chat_id, false, false, None, None);
+        assert!(legacy_prompt.contains("turn-1-user"));
+        assert!(legacy_prompt.contains("turn-10-user"));
+        assert!(legacy_prompt.contains(&"x".repeat(2500)));
     }
 }

@@ -17,29 +17,33 @@ use serde_json::{Map, Value, json};
 
 use super::cli_subagents::{ExternalSubagentWatcher, SubagentSpawnEvent, SyncSubagentDone};
 use super::{ProviderReply, message_text, split_data_uri};
-use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MintConfig};
+use crate::memory::CliBridgeSessionKey as CliSessionKey;
+use crate::{ChatError, ChatRequest, ChatRole, ChatStreamEvent, ContentBlock, MemoryStore, MintConfig};
 
 static TEMP_IMAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Scoped cache key for native CLI session resume so switching model, thinking
-/// effort, workspace, or Plan Mode (`read_only`) never resumes a mismatched
-/// CLI conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct CliSessionKey {
-    provider: String,
-    binary: String,
-    model: String,
-    workspace: String,
-    read_only: bool,
-    chat_id: String,
-}
-
-/// Tracks the most recent external CLI session ID per [`CliSessionKey`] so
-/// follow-up steps and follow-up user turns can resume the CLI's native
-/// session (`agy --resume`, `opencode --session`, `claude --resume`,
-/// `codex exec resume`) and preserve its KV cache & file-read context.
+/// Tracks the most recent external CLI session ID per [`CliSessionKey`] in RAM
+/// as a read/write-through cache backed by `MemoryStore` (`cli_bridge_sessions`
+/// SQLite table) so follow-up steps, follow-up turns, and server/TUI restarts
+/// can resume the CLI's native session (`agy --resume`, `opencode --session`,
+/// `claude --resume`, `codex exec resume`) and preserve its KV cache.
 static CLI_BRIDGE_SESSIONS: LazyLock<Mutex<HashMap<CliSessionKey, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn default_session_store() -> Option<MemoryStore> {
+    if cfg!(test) {
+        return None;
+    }
+    match MemoryStore::open_default() {
+        Ok(store) => Some(store),
+        Err(error) => {
+            crate::log_background_warning(format!(
+                "Could not open MemoryStore for CLI bridge sessions: {error}"
+            ));
+            None
+        }
+    }
+}
 
 fn resolve_resumable_cli_binary(provider: &str) -> Option<&'static str> {
     match provider {
@@ -67,16 +71,10 @@ fn cli_session_cache_key(
     }
     let binary = resolve_resumable_cli_binary(provider)?;
     let model = match provider {
-        "gemini" => {
-            let (thinking_enabled, effort) =
-                super::effective_thinking(config, request, &config.gemini_model);
-            crate::slash::models::resolve_agy_model_with_effort(
-                &config.gemini_model,
-                thinking_enabled,
-                &effort,
-            )
-            .unwrap_or_else(|| config.gemini_model.trim().to_string())
-        }
+        // `agy --resume <id> --model <new_model>` natively supports switching
+        // model and thinking effort within the same conversation while
+        // preserving KV cache, so keep `model` wildcarded for `agy`.
+        "gemini" if binary == "agy" => String::new(),
         "openai" => config.openai_model.trim().to_string(),
         "anthropic" => config.anthropic_model.trim().to_string(),
         "opencode" => config.opencode_model.trim().to_string(),
@@ -97,7 +95,11 @@ fn cli_session_cache_key(
     })
 }
 
-fn remember_cli_session_id(key: &CliSessionKey, session_id: &str) {
+fn remember_cli_session_id_with_store(
+    key: &CliSessionKey,
+    session_id: &str,
+    store: Option<&MemoryStore>,
+) {
     let sid = session_id.trim();
     if sid.is_empty() {
         return;
@@ -105,25 +107,76 @@ fn remember_cli_session_id(key: &CliSessionKey, session_id: &str) {
     if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
         guard.insert(key.clone(), sid.to_string());
     }
-}
-
-fn lookup_cli_session_id(key: &CliSessionKey) -> Option<String> {
-    CLI_BRIDGE_SESSIONS
-        .lock()
-        .ok()
-        .and_then(|guard| guard.get(key).cloned())
-}
-
-fn clear_cli_session_key(key: &CliSessionKey) {
-    if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
-        guard.remove(key);
+    if let Some(store) = store
+        && let Err(error) = store.upsert_cli_bridge_session(key, sid)
+    {
+        crate::log_background_warning(format!(
+            "Could not persist CLI bridge session for chat '{}': {error}",
+            key.chat_id
+        ));
     }
 }
 
-/// Clears all cached external CLI session IDs associated with `chat_id`
-/// (exact or workspace-scoped suffix), used on history truncation, chat deletion,
-/// and git step rewind so stale CLI conversations are never resumed.
-pub(crate) fn clear_cli_session_for_chat(chat_id: &str) {
+fn remember_cli_session_id(key: &CliSessionKey, session_id: &str) {
+    let store = default_session_store();
+    remember_cli_session_id_with_store(key, session_id, store.as_ref());
+}
+
+fn lookup_cli_session_id_with_store(
+    key: &CliSessionKey,
+    store: Option<&MemoryStore>,
+) -> Option<String> {
+    if let Some(hit) = CLI_BRIDGE_SESSIONS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(key).cloned())
+    {
+        return Some(hit);
+    }
+    let store = store?;
+    match store.get_cli_bridge_session(key) {
+        Ok(Some(sid)) => {
+            if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
+                guard.insert(key.clone(), sid.clone());
+            }
+            Some(sid)
+        }
+        Ok(None) => None,
+        Err(error) => {
+            crate::log_background_warning(format!(
+                "Could not read persisted CLI bridge session for chat '{}': {error}",
+                key.chat_id
+            ));
+            None
+        }
+    }
+}
+
+fn lookup_cli_session_id(key: &CliSessionKey) -> Option<String> {
+    let store = default_session_store();
+    lookup_cli_session_id_with_store(key, store.as_ref())
+}
+
+fn clear_cli_session_key_with_store(key: &CliSessionKey, store: Option<&MemoryStore>) {
+    if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
+        guard.remove(key);
+    }
+    if let Some(store) = store
+        && let Err(error) = store.delete_cli_bridge_session(key)
+    {
+        crate::log_background_warning(format!(
+            "Could not delete persisted CLI bridge session for chat '{}': {error}",
+            key.chat_id
+        ));
+    }
+}
+
+fn clear_cli_session_key(key: &CliSessionKey) {
+    let store = default_session_store();
+    clear_cli_session_key_with_store(key, store.as_ref());
+}
+
+fn clear_cli_session_for_chat_with_store(chat_id: &str, store: Option<&MemoryStore>) {
     let trimmed = chat_id.trim();
     if trimmed.is_empty() {
         return;
@@ -132,6 +185,22 @@ pub(crate) fn clear_cli_session_for_chat(chat_id: &str) {
     if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
         guard.retain(|k, _| k.chat_id != trimmed && !k.chat_id.ends_with(&suffix));
     }
+    if let Some(store) = store
+        && let Err(error) = store.delete_cli_bridge_sessions_for_chat(trimmed)
+    {
+        crate::log_background_warning(format!(
+            "Could not delete persisted CLI bridge sessions for chat '{trimmed}': {error}"
+        ));
+    }
+}
+
+/// Clears all cached and persisted external CLI session IDs associated with
+/// `chat_id` (exact or workspace-scoped suffix), used on history truncation,
+/// chat clear/deletion, and git step rewind so stale CLI conversations are
+/// never resumed.
+pub(crate) fn clear_cli_session_for_chat(chat_id: &str) {
+    let store = default_session_store();
+    clear_cli_session_for_chat_with_store(chat_id, store.as_ref());
 }
 
 pub(crate) fn extract_cli_session_id(provider: &str, val: &Value) -> Option<String> {
@@ -2931,6 +3000,11 @@ struct CliUsageTokens {
     output_tokens: Option<u32>,
     cached_tokens: Option<u32>,
     thinking_tokens: Option<u32>,
+    /// True once an `agy` `step_update` event with `usage` has been accumulated
+    /// for this invocation. `agy`'s final `result.usage` is cumulative across
+    /// all resumed turns in the conversation (`num_turns > 1`), so ignoring it
+    /// when step-level usage was already seen prevents quadratic double-counting.
+    saw_agy_step_usage: bool,
 }
 
 impl CliUsageTokens {
@@ -2969,6 +3043,56 @@ impl CliUsageTokens {
             return;
         }
 
+        // Antigravity CLI (`agy --output-format stream-json`) emits per-step usage
+        // on `step_update.usage` (for THIS invocation only, where `input_tokens`
+        // excludes `cache_read_tokens`) and cumulative conversation-wide usage on
+        // `result.usage` (summing all previous `--resume` turns). Accumulate
+        // `step_update.usage` and skip `result.usage` once step usage is seen.
+        if val.get("event").and_then(Value::as_str) == Some("step_update")
+            && val
+                .pointer("/step_update/state")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s == "DONE")
+            && let Some(u) = val.pointer("/step_update/usage")
+        {
+            self.saw_agy_step_usage = true;
+            let cache_read = u
+                .get("cache_read_tokens")
+                .and_then(Value::as_u64)
+                .or_else(|| u.get("cached_tokens").and_then(Value::as_u64));
+            if let Some(cr) = cache_read {
+                let prev = self.cached_tokens.unwrap_or(0) as u64;
+                self.cached_tokens = Some(prev.saturating_add(cr).min(u32::MAX as u64) as u32);
+            }
+            let raw_input = u.get("input_tokens").and_then(Value::as_u64);
+            let step_input = if u.get("cache_read_tokens").is_some() {
+                [raw_input, cache_read]
+                    .into_iter()
+                    .flatten()
+                    .reduce(u64::saturating_add)
+            } else {
+                raw_input
+            };
+            if let Some(i) = step_input {
+                let prev = self.input_tokens.unwrap_or(0) as u64;
+                self.input_tokens = Some(prev.saturating_add(i).min(u32::MAX as u64) as u32);
+            }
+            if let Some(o) = u.get("output_tokens").and_then(Value::as_u64) {
+                let prev = self.output_tokens.unwrap_or(0) as u64;
+                self.output_tokens = Some(prev.saturating_add(o).min(u32::MAX as u64) as u32);
+            }
+            if let Some(t) = u.get("thinking_tokens").and_then(Value::as_u64)
+                && t > 0
+            {
+                let prev = self.thinking_tokens.unwrap_or(0) as u64;
+                self.thinking_tokens = Some(prev.saturating_add(t).min(u32::MAX as u64) as u32);
+            }
+            return;
+        }
+        if val.get("event").and_then(Value::as_str) == Some("result") && self.saw_agy_step_usage {
+            return;
+        }
+
         let Some(u) = val
             .pointer("/result/usage")
             .or_else(|| val.pointer("/step_update/usage"))
@@ -2982,6 +3106,7 @@ impl CliUsageTokens {
         let cached = u
             .get("cached_tokens")
             .and_then(Value::as_u64)
+            .or_else(|| u.get("cache_read_tokens").and_then(Value::as_u64))
             .or_else(|| u.get("cache_read_input_tokens").and_then(Value::as_u64))
             .or_else(|| u.get("cached_input_tokens").and_then(Value::as_u64))
             .or_else(|| u.get("cachedContentTokenCount").and_then(Value::as_u64))
@@ -3000,11 +3125,13 @@ impl CliUsageTokens {
             }
         }
 
-        let is_anthropic_cache_shape = u.get("cache_read_input_tokens").is_some()
-            || u.get("cache_creation_input_tokens").is_some();
-        let input = if is_anthropic_cache_shape {
+        let is_exclusive_cache_shape = u.get("cache_read_input_tokens").is_some()
+            || u.get("cache_creation_input_tokens").is_some()
+            || u.get("cache_read_tokens").is_some();
+        let input = if is_exclusive_cache_shape {
             [
                 "input_tokens",
+                "cache_read_tokens",
                 "cache_read_input_tokens",
                 "cache_creation_input_tokens",
             ]
@@ -3605,32 +3732,66 @@ mod tests {
 
     #[test]
     fn cli_usage_tokens_extracts_cached_and_thinking_across_cli_formats() {
-        // agy step_update + final result
+        // agy resumed turn: step_update.usage is per-step (input_tokens excludes cache_read_tokens),
+        // while result.usage is cumulative across all previous turns (must be ignored once step_update is seen).
         let mut agy = CliUsageTokens::default();
         agy.update_from_json(&json!({
             "event": "step_update",
             "step_update": {
                 "usage": {
-                    "input_tokens": 1200,
-                    "output_tokens": 77,
-                    "cached_tokens": 800,
-                    "thinking_tokens": 49
+                    "input_tokens": 2397,
+                    "output_tokens": 30,
+                    "cache_read_tokens": 19044,
+                    "thinking_tokens": 27
+                }
+            }
+        }));
+        agy.update_from_json(&json!({
+            "event": "step_update",
+            "step_update": {
+                "usage": {
+                    "input_tokens": 103,
+                    "output_tokens": 20,
+                    "cache_read_tokens": 1000,
+                    "thinking_tokens": 13
                 }
             }
         }));
         agy.update_from_json(&json!({
             "event": "result",
             "result": {
+                "num_turns": 2,
                 "usage": {
-                    "input_tokens": 2400,
-                    "output_tokens": 150
+                    "input_tokens": 23601,
+                    "output_tokens": 176,
+                    "cache_read_tokens": 20044,
+                    "thinking_tokens": 164
                 }
             }
         }));
-        assert_eq!(agy.input_tokens, Some(2400));
-        assert_eq!(agy.output_tokens, Some(150));
-        assert_eq!(agy.cached_tokens, Some(800));
-        assert_eq!(agy.thinking_tokens, Some(49));
+        // Total input = uncached (2397+103=2500) + cached (19044+1000=20044) = 22544
+        assert_eq!(agy.input_tokens, Some(22_544));
+        assert_eq!(agy.cached_tokens, Some(20_044));
+        assert_eq!(agy.output_tokens, Some(50));
+        assert_eq!(agy.thinking_tokens, Some(40));
+
+        // agy fallback when only a single result.usage event is emitted (no step_update.usage).
+        let mut agy_result_only = CliUsageTokens::default();
+        agy_result_only.update_from_json(&json!({
+            "event": "result",
+            "result": {
+                "usage": {
+                    "input_tokens": 1200,
+                    "cache_read_tokens": 800,
+                    "output_tokens": 77,
+                    "thinking_tokens": 49
+                }
+            }
+        }));
+        assert_eq!(agy_result_only.input_tokens, Some(2000));
+        assert_eq!(agy_result_only.cached_tokens, Some(800));
+        assert_eq!(agy_result_only.output_tokens, Some(77));
+        assert_eq!(agy_result_only.thinking_tokens, Some(49));
 
         // Claude Code CLI: sums cache_read + cache_creation into total input_tokens
         let mut claude = CliUsageTokens::default();
@@ -4457,5 +4618,134 @@ mod tests {
             build_cli_command_with_images("openai", &cfg, &req, "continue", &[], Some("thr_9"))
                 .unwrap();
         assert!(codex_args.windows(3).any(|w| w == ["exec", "resume", "thr_9"]));
+    }
+
+    #[test]
+    fn persists_cli_bridge_sessions_across_restart_and_invalidates_on_chat_lifecycle() {
+        let dir = std::env::temp_dir().join(format!(
+            "mint-cli-bridge-persist-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("memory.sqlite");
+        let store = MemoryStore::open(&db_path);
+
+        let key = CliSessionKey {
+            provider: "gemini".into(),
+            binary: "agy".into(),
+            model: "gemini-helium-medium".into(),
+            workspace: "/tmp/ws-persist".into(),
+            read_only: false,
+            chat_id: "ws-hash::chat-persist-1".into(),
+        };
+        let key_other = CliSessionKey {
+            chat_id: "ws-hash::chat-persist-other".into(),
+            ..key.clone()
+        };
+
+        // 1. Write-through persists to SQLite and survives simulated RAM wipe (restart).
+        remember_cli_session_id_with_store(&key, "agy-conv-persisted", Some(&store));
+        remember_cli_session_id_with_store(&key_other, "agy-conv-other", Some(&store));
+        if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {
+            guard.remove(&key);
+            guard.remove(&key_other);
+        }
+        assert_eq!(lookup_cli_session_id_with_store(&key, None), None);
+        assert_eq!(
+            lookup_cli_session_id_with_store(&key, Some(&store)).as_deref(),
+            Some("agy-conv-persisted")
+        );
+        // Lookup repopulates RAM cache.
+        assert_eq!(
+            lookup_cli_session_id_with_store(&key, None).as_deref(),
+            Some("agy-conv-persisted")
+        );
+
+        // 2. Clearing a single key removes it from both RAM and SQLite.
+        clear_cli_session_key_with_store(&key, Some(&store));
+        assert_eq!(lookup_cli_session_id_with_store(&key, Some(&store)), None);
+        assert_eq!(
+            lookup_cli_session_id_with_store(&key_other, Some(&store)).as_deref(),
+            Some("agy-conv-other")
+        );
+
+        // 3. Clearing interactions or deleting chat session removes matching rows from SQLite.
+        remember_cli_session_id_with_store(&key, "agy-conv-v2", Some(&store));
+        store.clear_interactions_for_chat("chat-persist-1").unwrap();
+        assert_eq!(lookup_cli_session_id_with_store(&key, Some(&store)), None);
+        assert_eq!(
+            lookup_cli_session_id_with_store(&key_other, Some(&store)).as_deref(),
+            Some("agy-conv-other")
+        );
+
+        // 4. Truncating interactions removes matching rows from SQLite.
+        remember_cli_session_id_with_store(&key, "agy-conv-v3", Some(&store));
+        store
+            .truncate_interactions_from("chat-persist-1", 0)
+            .unwrap();
+        assert_eq!(lookup_cli_session_id_with_store(&key, Some(&store)), None);
+
+        // 5. Deleting a chat session removes matching rows from SQLite.
+        store
+            .ensure_named_chat_session("chat-persist-1", "Test", "conversation")
+            .unwrap();
+        remember_cli_session_id_with_store(&key, "agy-conv-v4", Some(&store));
+        store.delete_chat_session("chat-persist-1").unwrap();
+        assert_eq!(lookup_cli_session_id_with_store(&key, Some(&store)), None);
+        assert_eq!(
+            lookup_cli_session_id_with_store(&key_other, Some(&store)).as_deref(),
+            Some("agy-conv-other")
+        );
+
+        // Clean up RAM + temp dir.
+        clear_cli_session_for_chat_with_store("chat-persist-other", Some(&store));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agy_session_key_is_model_and_effort_agnostic_but_preserves_mode_and_workspace() {
+        let mut cfg_a = MintConfig::default();
+        cfg_a.gemini_model = "gemini-helium".into();
+        cfg_a.thinking_effort = "medium".into();
+
+        let mut cfg_b = cfg_a.clone();
+        cfg_b.gemini_model = "gemini-4-hydrogen".into();
+        cfg_b.thinking_effort = "high".into();
+
+        let req = ChatRequest {
+            chat_id: Some("chat-agy-switch".into()),
+            workspace_path: Some("/tmp/ws-switch".into()),
+            plan_mode: false,
+            ..Default::default()
+        };
+
+        if let (Some(key_a), Some(key_b)) = (
+            cli_session_cache_key("gemini", &cfg_a, &req),
+            cli_session_cache_key("gemini", &cfg_b, &req),
+        ) {
+            assert_eq!(key_a.binary, "agy");
+            assert_eq!(key_a.model, "");
+            assert_eq!(key_a, key_b);
+
+            let mut req_plan = req.clone();
+            req_plan.plan_mode = true;
+            let key_plan = cli_session_cache_key("gemini", &cfg_a, &req_plan).unwrap();
+            assert_ne!(key_a, key_plan);
+
+            let mut req_other_ws = req.clone();
+            req_other_ws.workspace_path = Some("/tmp/ws-other".into());
+            let key_ws = cli_session_cache_key("gemini", &cfg_a, &req_other_ws).unwrap();
+            assert_ne!(key_a, key_ws);
+        }
+
+        // Other CLI providers (e.g. Claude) still isolate by model.
+        let mut claude_a = MintConfig::default();
+        claude_a.anthropic_model = "claude-sonnet-5-5".into();
+        let mut claude_b = claude_a.clone();
+        claude_b.anthropic_model = "claude-opus-5-5".into();
+        let k_claude_a = cli_session_cache_key("anthropic", &claude_a, &req).unwrap();
+        let k_claude_b = cli_session_cache_key("anthropic", &claude_b, &req).unwrap();
+        assert_ne!(k_claude_a, k_claude_b);
     }
 }

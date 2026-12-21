@@ -2178,7 +2178,8 @@ mod plan_mode_promotion_tests {
             Path::new("/tmp/proj"),
         );
         assert!(followup.contains("Add edit icons to title and description"));
-        assert!(followup.contains("Return exactly one JSON object"));
+        assert!(followup.contains("plain Markdown"));
+        assert!(!followup.contains("Return exactly one JSON object"));
 
         let results = vec![
             ToolResultEntry {
@@ -2200,7 +2201,8 @@ mod plan_mode_promotion_tests {
         assert!(step_prompt.contains("Step 3 tool result(s)"));
         assert!(step_prompt.contains("Action: read_file"));
         assert!(step_prompt.contains("Action: search_code"));
-        assert!(step_prompt.contains("Return exactly one JSON object"));
+        assert!(step_prompt.contains("plain Markdown"));
+        assert!(!step_prompt.contains("Return exactly one JSON object"));
     }
 }
 
@@ -2210,7 +2212,8 @@ fn format_followup_turn_cli_resume_prompt(task: &str, root: &Path) -> String {
     format!(
         "New user message in this conversation (Workspace: {}):\n{}\n\n\
          Continue using the files and context already in this session — avoid re-reading files \
-         unless they may have changed. Return exactly one JSON object per response (or use 'finish' if done).",
+         unless they may have changed. Use your own native tools as needed and reply directly in \
+         plain Markdown (or emit a Mint JSON action only for Mint-only tools like ask_user).",
         root.display(),
         task.trim()
     )
@@ -2224,8 +2227,9 @@ fn format_step_cli_resume_prompt(step: usize, results: &[ToolResultEntry]) -> St
         out.push_str(&format!("\n- Action: {}\n{}\n", entry.action, entry.text));
     }
     out.push_str(
-        "\nProceed to the next step using these results and the context already in this session. \
-         Return exactly one JSON object per response (or use 'finish' if you have completed the task).",
+        "\nProceed using these results and the context already in this session. \
+         Use your own native tools as needed and reply directly in plain Markdown when done \
+         (or emit a Mint JSON action only for Mint-only tools like ask_user).",
     );
     out
 }

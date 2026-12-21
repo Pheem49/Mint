@@ -119,6 +119,180 @@ pub(crate) fn base_allowed_actions() -> Vec<&'static str> {
     ]
 }
 
+/// Execution regime for [`build_system_prompt`], derived internally from
+/// `(config, native)` so callers keep a compact interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptMode {
+    /// Provider native function/tool-calling API (`ChatRequest.tools`).
+    Native,
+    /// Local agentic CLI adapter (`agy`, `claude`, `codex`, `opencode`, `gemini` CLI)
+    /// that already has its own native filesystem, shell, search, and git tools.
+    CliAgent,
+    /// Legacy non-native models (or explicit `forceJsonPromptMode = true`) that
+    /// rely on Mint's JSON action protocol for all tool invocations.
+    JsonPrompt,
+}
+
+impl PromptMode {
+    fn resolve(config: &MintConfig, native: bool) -> Self {
+        if native {
+            return Self::Native;
+        }
+        let force_json = config
+            .extra
+            .get("forceJsonPromptMode")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if !force_json
+            && crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+                == crate::provider_auth::ProviderAuthMethod::Cli
+        {
+            return Self::CliAgent;
+        }
+        Self::JsonPrompt
+    }
+}
+
+/// Compact system prompt for local agentic CLI adapters (`agy`, `claude`,
+/// `codex`, `opencode`, `gemini` CLI).
+///
+/// Omits Mint tool schemas and rules that duplicate the CLI's own native tools
+/// (files, shell, search, git, web, bulk video tools), keeping only Mint-only
+/// actions and UI conventions so fresh CLI sessions stay lightweight.
+fn build_cli_agent_system_prompt(
+    config: &MintConfig,
+    plan_mode: bool,
+    user_name: Option<&str>,
+    pinned_mcp_server: Option<&str>,
+) -> String {
+    let is_enabled = |action: &str| -> bool {
+        if config.disabled_tools.iter().any(|d| d == action) {
+            return false;
+        }
+        if plan_mode && !PLAN_MODE_ALLOWED_ACTIONS.contains(&action) && action != "exit_plan_mode" {
+            return false;
+        }
+        true
+    };
+
+    let mut mint_actions: Vec<String> = Vec::new();
+    if is_enabled("ask_user") {
+        mint_actions.push(
+            "- ask_user: {\"query\":\"short question\",\"header\":\"optional tag\",\"multiSelect\":false,\"options\":[{\"label\":\"choice 1\",\"description\":\"optional detail\"}]} (up to 5 options, or \"questions\":[...] for multi-question; use when you need user direction/choices before acting)"
+                .to_string(),
+        );
+    }
+    if plan_mode && is_enabled("exit_plan_mode") {
+        mint_actions.push(
+            "- exit_plan_mode: {\"plan\":\"full implementation plan in the user's language\"}"
+                .to_string(),
+        );
+    }
+    if is_enabled("weather") {
+        mint_actions.push("- weather: {\"city\":\"location\"} (copy ```weather_json block into final reply)".to_string());
+    }
+    if is_enabled("stock") {
+        mint_actions.push("- stock: {\"query\":\"ticker or name\"} (copy ```stock_json block into final reply)".to_string());
+    }
+    if is_enabled("calculation") {
+        mint_actions.push("- calculation: {\"expression\":\"math expr\"} (copy ```calculation_json block into final reply)".to_string());
+    }
+    if is_enabled("image_search") {
+        mint_actions.push("- image_search: {\"query\":\"search\",\"limit\":6} (copy ```image_search_json block into final reply)".to_string());
+    }
+    if is_enabled("generate_image") {
+        mint_actions.push("- generate_image: {\"prompt\":\"...\",\"aspectRatio\":\"1:1\"} (copy ```image_gen_json block into final reply)".to_string());
+    }
+    if is_enabled("generate_video") {
+        mint_actions.push("- generate_video: {\"prompt\":\"...\",\"aspectRatio\":\"16:9\",\"duration\":5}".to_string());
+    }
+    if is_enabled("memory_recall") {
+        mint_actions.push("- memory_recall: {\"query\":\"past facts/conversations\"}".to_string());
+    }
+    if is_enabled("note_write") {
+        mint_actions.push("- note_write: {\"path\":\"filename.md\",\"fileContent\":\"...\"}".to_string());
+    }
+    if !config.avatar_token.is_empty() && is_enabled("avatar_signal") {
+        mint_actions.push("- avatar_signal: {\"emotions\":{\"joy\":\"high\"},\"action\":\"greeting\"}".to_string());
+    }
+
+    let enabled_mcp_servers: String = if let Some(pin) = pinned_mcp_server {
+        pin.to_string()
+    } else {
+        crate::mcp::list_mcp_servers()
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, server)| !server.disabled)
+                    .map(|(name, _)| name.clone())
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    if !enabled_mcp_servers.is_empty() {
+        if is_enabled("mcp_tool") {
+            mint_actions.push(format!(
+                "- mcp_tool: {{\"server\":\"<name>\",\"tool\":\"tool-name\",\"arguments\":{{}}}} (servers: {enabled_mcp_servers})"
+            ));
+        }
+        if is_enabled("mcp_list_tools") {
+            mint_actions.push("- mcp_list_tools: {\"server\":\"<name>\"}".to_string());
+        }
+    }
+
+    let mut rules: Vec<String> = Vec::new();
+    if plan_mode {
+        rules.push(
+            "1. PLAN MODE IS ACTIVE: investigate read-only only; do NOT edit files or run mutating commands. Present your plan or call exit_plan_mode for approval."
+                .to_string(),
+        );
+    }
+    rules.push(
+        "2. Use your own native tools (file read/edit/write, shell, search, git, web) directly to inspect, act, and verify. When finished, reply directly in plain Markdown in the user's language — do NOT wrap normal answers in JSON."
+            .to_string(),
+    );
+    if is_enabled("ask_user") {
+        rules.push(
+            "3. When proposing plans or options, do not treat casual affirmations as orders to mutate code — call the Mint `ask_user` JSON action to confirm."
+                .to_string(),
+        );
+    }
+    rules.push(
+        "4. Give complete, accurate answers without filler. Use fenced ```mermaid code blocks for diagrams (no ASCII art)."
+            .to_string(),
+    );
+    if let Some(pin) = pinned_mcp_server {
+        rules.push(format!(
+            "5. Pinned MCP server: if using mcp_tool/mcp_list_tools this turn, \"server\" MUST be \"{pin}\"."
+        ));
+    }
+    rules.push(format!("6. {}", persona::MATURE_CONTENT_POLICY));
+
+    let mut prompt = format!(
+        "You are Mint Agent, a pragmatic AI coding agent working in a local workspace.\n\
+         You are also Mint: {persona} Keep the personality subtle during technical work: friendly without fluff or loss of precision.\n\n\
+         Rules:\n\
+         {rules}",
+        persona = persona::PERSONA,
+        rules = rules.join("\n"),
+    );
+
+    if !mint_actions.is_empty() {
+        prompt.push_str(&format!(
+            "\n\nMint-only actions (ONLY when needed, reply with a single JSON object `{{\"thought\":\"...\",\"action\":\"<name>\",\"input\":{{...}}}}` instead of plain text):\n{}",
+            mint_actions.join("\n")
+        ));
+    }
+
+    if let Some(name) = user_name {
+        prompt.push_str(&format!(
+            "\nThe user's name is {name}. Refer to them by their name when appropriate."
+        ));
+    }
+
+    prompt
+}
+
 /// `native` must be `true` when the caller is using a provider's real
 /// function/tool-calling API (`ChatRequest.tools`) rather than the legacy
 /// JSON-prompt scheme. This matters, not just cosmetically: when `native` is
@@ -136,6 +310,10 @@ pub fn build_system_prompt(
     user_name: Option<&str>,
     pinned_mcp_server: Option<&str>,
 ) -> String {
+    if PromptMode::resolve(config, native) == PromptMode::CliAgent {
+        return build_cli_agent_system_prompt(config, plan_mode, user_name, pinned_mcp_server);
+    }
+
     let mut allowed_actions = base_allowed_actions();
 
     if !config.avatar_token.is_empty() {
@@ -597,5 +775,79 @@ mod headless_playbook_tests {
                 "web search playbook is missing {needle:?}"
             );
         }
+    }
+
+    #[test]
+    fn cli_agent_mode_produces_compact_prompt_without_native_duplicated_tools() {
+        let mut cli_config = MintConfig::default();
+        cli_config.ai_provider = "gemini".into();
+        cli_config.gemini_auth_method = "cli".into();
+
+        let cli_prompt = build_system_prompt(&cli_config, false, false, Some("Alice"), None);
+        let full_json_prompt = shell_mode_prompt();
+
+        // Compact CLI prompt should be drastically smaller than full JsonPrompt.
+        assert!(
+            cli_prompt.len() * 3 < full_json_prompt.len(),
+            "expected CLI prompt ({} chars) to be < 1/3 of full JsonPrompt ({} chars)",
+            cli_prompt.len(),
+            full_json_prompt.len()
+        );
+
+        // Must omit tools that CLIs already implement natively.
+        for omitted in [
+            "apply_patch",
+            "write_file",
+            "run_shell",
+            "git_status",
+            "video_trim",
+            "view_image",
+            "Return exactly one JSON object per response",
+        ] {
+            assert!(
+                !cli_prompt.contains(omitted),
+                "CLI agent prompt should not include native-duplicated {omitted:?}"
+            );
+        }
+
+        // Must keep Mint-only actions, plain-Markdown instruction, and user name.
+        for kept in [
+            "ask_user",
+            "weather",
+            "stock",
+            "calculation",
+            "memory_recall",
+            "plain Markdown",
+            "Alice",
+        ] {
+            assert!(
+                cli_prompt.contains(kept),
+                "CLI agent prompt is missing {kept:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_agent_mode_respects_plan_mode_disabled_tools_and_force_json_escape_hatch() {
+        let mut cli_config = MintConfig::default();
+        cli_config.ai_provider = "gemini".into();
+        cli_config.gemini_auth_method = "cli".into();
+        cli_config.disabled_tools = vec!["weather".into(), "generate_image".into()];
+
+        let plan_prompt = build_system_prompt(&cli_config, true, false, None, Some("github"));
+        assert!(plan_prompt.contains("PLAN MODE IS ACTIVE"));
+        assert!(plan_prompt.contains("exit_plan_mode"));
+        assert!(!plan_prompt.contains("- weather:"));
+        assert!(!plan_prompt.contains("- generate_image:"));
+        assert!(plan_prompt.contains("Pinned MCP server"));
+        assert!(plan_prompt.contains("github"));
+
+        // Explicit `forceJsonPromptMode = true` bypasses compact CLI mode.
+        cli_config
+            .extra
+            .insert("forceJsonPromptMode".into(), serde_json::Value::Bool(true));
+        let forced = build_system_prompt(&cli_config, false, false, None, None);
+        assert!(forced.contains("apply_patch"));
+        assert!(forced.contains("Return exactly one JSON object per response"));
     }
 }
