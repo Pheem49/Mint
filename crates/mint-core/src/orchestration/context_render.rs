@@ -92,7 +92,7 @@ pub(super) async fn compact_native_messages(
          Omit raw stdout/stderr logs and redundant command boilerplate. Focus strictly on facts and state.\n\n{transcript}"
     );
 
-    let summary_result = send_chat_with_fallback(
+    let summary_result = send_background_chat(
         config,
         &ChatRequest {
             message: summary_prompt,
@@ -116,7 +116,7 @@ pub(super) async fn compact_native_messages(
     .await;
 
     match summary_result {
-        Ok((summary_response, fallback_provider)) => {
+        Ok(Some((summary_response, fallback_provider))) => {
             let mut compacted = Vec::with_capacity(messages.len() - compact_message_count + 3);
             if messages.len() > history_prefix_len {
                 compacted.extend_from_slice(&messages[..history_prefix_len]);
@@ -142,6 +142,19 @@ pub(super) async fn compact_native_messages(
             });
             compacted.extend_from_slice(&messages[step_start + compact_message_count..]);
             Ok(Some((compacted, fallback_provider)))
+        }
+        Ok(None) => {
+            let reason = "no non-CLI background provider available";
+            let truncated = hard_truncate_native_messages(
+                messages,
+                history_prefix_len,
+                compact_pairs,
+                reason,
+            );
+            Ok(Some((
+                truncated,
+                Some(format!("hard-truncate fallback ({reason})")),
+            )))
         }
         Err(err) => {
             // LLM summarization failed (timeout, rate limit 429, provider offline, or context limit).

@@ -388,7 +388,9 @@ Worth saving:
         ..Default::default()
     };
 
-    let response = send_chat(config, &request).await?;
+    let Some((response, _)) = send_background_chat(config, &request).await? else {
+        return Ok(None);
+    };
     let text_reply = response.text.trim();
 
     let clean_json = if text_reply.starts_with("```") {
@@ -645,7 +647,9 @@ Example response:
     };
 
     // Send the chat request to LLM
-    let response = send_chat(config, &request).await?;
+    let Some((response, _)) = send_background_chat(config, &request).await? else {
+        return Ok(());
+    };
     let text_reply = response.text.trim();
 
     // Attempt to parse the JSON response
@@ -1005,7 +1009,9 @@ Emit at most {MAX_FACT_OPS_PER_TURN} ops."#
         ..Default::default()
     };
 
-    let response = send_chat(config, &request).await?;
+    let Some((response, _)) = send_background_chat(config, &request).await? else {
+        return Ok(());
+    };
     let text_reply = response.text.trim();
 
     let clean_json = if text_reply.starts_with("```") {

@@ -89,7 +89,7 @@ pub use auth::{
 };
 pub use chat::{
     ChatError, ChatMessage, ChatRequest, ChatResponse, ChatRole, ChatStreamEvent, ContentBlock,
-    ToolCall, ToolSpec, send_chat, send_chat_with_fallback, stream_chat, stream_chat_events,
+    ToolCall, ToolSpec, send_background_chat, send_chat, send_chat_with_fallback, stream_chat, stream_chat_events,
     stream_chat_events_with_fallback, stream_chat_with_fallback,
 };
 
@@ -146,6 +146,7 @@ pub use linked_folders::{
     LinkedFolder, LinkedFolderDraft, LinkedFolderError, LinkedFolderNote, LinkedFolderStatus,
     add_linked_folder, configured_linked_folders, linked_folder_status, list_linked_folder_notes,
     list_linked_folders, read_linked_folder_note, refresh_linked_folder, remove_linked_folder,
+    update_linked_folder_description,
     save_linked_folder_note, spawn_linked_folder_note,
 };
 pub use mcp::{

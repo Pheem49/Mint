@@ -31,7 +31,8 @@ pub(crate) mod run_control;
 use repeated_failures::RepeatedFailures;
 
 use crate::chat::{
-    ChatMessage, ChatRole, ChatStreamEvent, ContentBlock, send_chat_with_fallback,
+    ChatMessage, ChatRole, ChatStreamEvent, ContentBlock, send_background_chat,
+    send_chat_with_fallback,
     stream_chat_events_with_fallback,
 };
 use crate::code_tools::{

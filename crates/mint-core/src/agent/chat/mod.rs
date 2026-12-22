@@ -162,6 +162,125 @@ pub async fn send_chat_with_fallback(
     send_chat(config, request).await.map(|r| (r, None))
 }
 
+/// Resolves ordered candidate [`MintConfig`]s for Mint-internal background LLM
+/// calls (memory/profile/fact extraction, skill reflection, and compaction
+/// summarization).
+///
+/// - When the active provider is non-CLI, returns `[config.clone()]` unchanged.
+/// - When the active provider uses a local agentic CLI (`agy`, `claude`, `codex`,
+///   `opencode`, etc.), NEVER routes back to a CLI provider (each cold CLI call
+///   incurs ~18–20k tokens of CLI system-prompt overhead). Instead, prefers
+///   configured API-key providers (`gemini`, `deepseek`, `openrouter`, `openai`,
+///   `anthropic`, `opencode`, `huggingface`, `custom:<id>`) first — avoiding
+///   connection timeouts when local servers aren't running — and falls back to
+///   configured local models (`local_openai`, `ollama`), forcing dual-auth
+///   providers onto `"api_key"` mode.
+pub(crate) fn background_utility_provider_order(config: &MintConfig) -> Vec<MintConfig> {
+    if crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+        != crate::provider_auth::ProviderAuthMethod::Cli
+    {
+        return vec![config.clone()];
+    }
+
+    let mut candidates = Vec::new();
+    let push_api = |out: &mut Vec<MintConfig>, provider: &str| {
+        let mut alt = config_for_provider(config, provider);
+        match provider {
+            "gemini" => alt.gemini_auth_method = "api_key".to_string(),
+            "openai" => alt.openai_auth_method = "api_key".to_string(),
+            "anthropic" => alt.anthropic_auth_method = "api_key".to_string(),
+            "opencode" => alt.opencode_auth_method = "api_key".to_string(),
+            _ => {}
+        }
+        // Double-check the resolved candidate is never CLI.
+        if crate::provider_auth::auth_method_for_provider(&alt, &alt.ai_provider)
+            != crate::provider_auth::ProviderAuthMethod::Cli
+        {
+            out.push(alt);
+        }
+    };
+
+    // 1. Configured API-key providers first (fast & always-on, avoids local timeouts).
+    if !config.api_key.trim().is_empty() {
+        push_api(&mut candidates, "gemini");
+    }
+    if !config.deepseek_api_key.trim().is_empty() {
+        push_api(&mut candidates, "deepseek");
+    }
+    if !config.openrouter_api_key.trim().is_empty() {
+        push_api(&mut candidates, "openrouter");
+    }
+    if !config.openai_api_key.trim().is_empty() {
+        push_api(&mut candidates, "openai");
+    }
+    if !config.anthropic_api_key.trim().is_empty() {
+        push_api(&mut candidates, "anthropic");
+    }
+    if !config.opencode_api_key.trim().is_empty() {
+        push_api(&mut candidates, "opencode");
+    }
+    if !config.hf_api_key.trim().is_empty() {
+        push_api(&mut candidates, "huggingface");
+    }
+    for cp in &config.custom_providers {
+        if !cp.base_url.trim().is_empty() {
+            push_api(&mut candidates, &format!("custom:{}", cp.id));
+        }
+    }
+
+    // 2. Local models as fallback (when configured and no API key succeeded).
+    if !config.local_api_base_url.trim().is_empty() {
+        push_api(&mut candidates, "local_openai");
+    }
+    if !config.ollama_host.trim().is_empty() {
+        push_api(&mut candidates, "ollama");
+    }
+
+    candidates
+}
+
+/// Executes a Mint-internal background utility LLM call (memory/profile/fact
+/// extraction, skill reflection, compaction summarization).
+///
+/// When the active provider is CLI-based, routes exclusively through
+/// [`background_utility_provider_order`] (configured API keys first, then local
+/// models) via [`send_chat`] so it never falls back into a cold CLI subprocess.
+/// Returns `Ok(None)` when no non-CLI provider is available or all candidates
+/// fail.
+pub async fn send_background_chat(
+    config: &MintConfig,
+    request: &ChatRequest,
+) -> Result<Option<(ChatResponse, Option<String>)>, ChatError> {
+    if crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+        != crate::provider_auth::ProviderAuthMethod::Cli
+    {
+        return send_chat(config, request).await.map(|r| Some((r, None)));
+    }
+
+    let candidates = background_utility_provider_order(config);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+
+    let mut last_error: Option<(String, ChatError)> = None;
+    for alt in candidates {
+        let provider_name = alt.ai_provider.clone();
+        match send_chat(&alt, request).await {
+            Ok(response) => return Ok(Some((response, Some(provider_name)))),
+            Err(err) => {
+                last_error = Some((provider_name, err));
+            }
+        }
+    }
+
+    if let Some((provider, err)) = last_error {
+        crate::log_background_warning(format!(
+            "Background utility call skipped: no non-CLI fallback succeeded (last tried '{provider}': {err})"
+        ));
+    }
+    Ok(None)
+}
+
 /// Short, human-readable explanation for why `send_chat_with_fallback` swapped
 /// away from `provider` — `None` for an ordinary transient failure, so routine
 /// hiccups don't get an extra notice while specific, actionable ones do.
