@@ -5,6 +5,9 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Persistent `agy` Stream-JSON Subprocess Pool (`agent/chat/cli_bridge/{mod,persistent_agy,session}.rs`)**:
+  - Added `PERSISTENT_AGY_SESSIONS` / `run_persistent_agy_turn` using `agy --input-format stream-json --output-format stream-json` so follow-up turns and steps reuse the warm `agy` process per session (skipping cold startup, auth, eligibility checks, and telemetry shutdown timeouts that could stall 30–120s on flaky networks/IPv6).
+  - Automatically respawns with `--resume <id>` when switching model, thinking effort, or plan mode, kills & evicts stale processes on cancellation/abort, `ask_user` interception, history truncation, chat delete, or git checkpoint rewind, and falls back transparently to one-shot `run_cli_subprocess_once` if persistent mode fails before emitting output across **CLI / Full-Screen TUI, Desktop UI, and Web UI**.
 - **Desktop Rounded Window Corners & Circular Window Controls (`src-tauri/tauri.conf.json`, `src/renderer/src/css/{app-shell,desktop-tools}.css`, `DesktopTitlebar.tsx`)**:
   - Enabled `"transparent": true` on the frameless Tauri main window and rounded `.app-container` to `border-radius: 12px` when restored, snapping back to `0` (and dropping the outer border) when maximized or fullscreen via `data-window-maximized` synced from `DesktopTitlebar` (including live `onResized` updates).
   - Restyled the top-right window control buttons (`—`, `□`, `×`) into circular translucent pills matching the rounded window chrome.
