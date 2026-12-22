@@ -129,6 +129,14 @@ pub(crate) fn add_cron_job(draft: CronJobDraft) -> Result<CronJob, String> {
 }
 
 #[tauri::command]
+pub(crate) fn update_cron_job(id: String, draft: CronJobDraft) -> Result<Option<CronJob>, String> {
+    let store = CronStore::open_default().map_err(|e| e.to_string())?;
+    store
+        .update(&id, draft.name, draft.schedule, draft.task, draft.workspace)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn remove_cron_job(id: String) -> Result<bool, String> {
     CronStore::open_default()
         .and_then(|store| store.remove(&id))

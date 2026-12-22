@@ -256,10 +256,12 @@ export type RendererAdapter = MintPlatformApi & {
   listMcpServerTools: RuntimeOperation
   listCronJobs: RuntimeOperation
   addCronJob: RuntimeOperation
+  updateCronJob: RuntimeOperation
   removeCronJob: RuntimeOperation
   setCronJobEnabled: RuntimeOperation
   listLinkedFolders: RuntimeOperation
   addLinkedFolder: RuntimeOperation
+  updateLinkedFolderDescription: RuntimeOperation
   removeLinkedFolder: RuntimeOperation
   linkedFolderStatus: RuntimeOperation
   refreshLinkedFolder: RuntimeOperation
@@ -329,9 +331,9 @@ export const catalogPlatform = {
   listSubagents: operation('listSubagents'), saveSubagent: operation('saveSubagent'),
   deleteSubagent: operation('deleteSubagent'), getProfileValue: operation('getProfileValue'),
   setProfileValue: operation('setProfileValue'), listCronJobs: operation('listCronJobs'),
-  addCronJob: operation('addCronJob'), removeCronJob: operation('removeCronJob'),
+  addCronJob: operation('addCronJob'), updateCronJob: operation('updateCronJob'), removeCronJob: operation('removeCronJob'),
   setCronJobEnabled: operation('setCronJobEnabled'), listLinkedFolders: operation('listLinkedFolders'),
-  addLinkedFolder: operation('addLinkedFolder'), removeLinkedFolder: operation('removeLinkedFolder'),
+  addLinkedFolder: operation('addLinkedFolder'), updateLinkedFolderDescription: operation('updateLinkedFolderDescription'), removeLinkedFolder: operation('removeLinkedFolder'),
   linkedFolderStatus: operation('linkedFolderStatus'), refreshLinkedFolder: operation('refreshLinkedFolder'),
   listLinkedFolderNotes: operation('listLinkedFolderNotes'), readLinkedFolderNote: operation('readLinkedFolderNote'),
   openLinkedFolderNote: operation('openLinkedFolderNote'),
@@ -371,7 +373,7 @@ export const gitOpsPlatform = {
 }
 
 export const runtimePlatform = {
-  appIconPath: () => String(requireRendererPlatform().APP_ICON_PATH ?? './assets/icon.png'),
+  appIconPath: () => String(requireRendererPlatform().APP_ICON_PATH ?? '/assets/icon.png'),
   getRuntimeStatus: operation('getRuntimeStatus'), setActiveModel: operation('setActiveModel'),
   discoverEnvironment: (): Promise<EnvironmentDiscovery> => {
     const platform = requireRendererPlatform()

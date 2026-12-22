@@ -8,6 +8,7 @@ export type { LinkedFolder }
 export interface LinkedFoldersViewProps {
   listLinkedFolders: () => Promise<Record<string, LinkedFolder>>
   addLinkedFolder: (draft: LinkedFolderDraft) => Promise<any>
+  updateLinkedFolderDescription: (name: string, description: string | null) => Promise<LinkedFolder>
   removeLinkedFolder: (name: string) => Promise<any>
   linkedFolderStatus: (name: string) => Promise<LinkedFolderStatus>
   refreshLinkedFolder: (name: string) => Promise<LinkedFolderStatus>
@@ -23,7 +24,7 @@ export interface LinkedFoldersViewProps {
 }
 
 export const LinkedFoldersView: React.FC<LinkedFoldersViewProps> = React.memo(
-  function LinkedFoldersView({ listLinkedFolders, addLinkedFolder, removeLinkedFolder, linkedFolderStatus, refreshLinkedFolder, listLinkedFolderNotes, readLinkedFolderNote, openLinkedFolderNote, canOpenNote, selectFolder }) {
+  function LinkedFoldersView({ listLinkedFolders, addLinkedFolder, updateLinkedFolderDescription, removeLinkedFolder, linkedFolderStatus, refreshLinkedFolder, listLinkedFolderNotes, readLinkedFolderNote, openLinkedFolderNote, canOpenNote, selectFolder }) {
     const [folders, setFolders] = useState<LinkedFolder[]>([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
@@ -43,6 +44,9 @@ export const LinkedFoldersView: React.FC<LinkedFoldersViewProps> = React.memo(
     const detailCloseRef = useRef<HTMLButtonElement>(null)
     const detailDialogRef = useRef<HTMLDivElement>(null)
     const [detailFolder, setDetailFolder] = useState<LinkedFolder | null>(null)
+    const [editingDescription, setEditingDescription] = useState(false)
+    const [descriptionDraft, setDescriptionDraft] = useState('')
+    const [savingDescription, setSavingDescription] = useState(false)
     const [status, setStatus] = useState<LinkedFolderStatus | null>(null)
     const [notes, setNotes] = useState<LinkedFolderNote[]>([])
     const [preview, setPreview] = useState('')
@@ -157,12 +161,33 @@ export const LinkedFoldersView: React.FC<LinkedFoldersViewProps> = React.memo(
     const openDetailModal = (folder: LinkedFolder) => {
       detailOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setDetailError('')
+      setEditingDescription(false)
+      setDescriptionDraft(folder.description || '')
       setDetailFolder(folder)
     }
 
     const closeDetailModal = () => {
+      setEditingDescription(false)
       setDetailFolder(null)
       window.requestAnimationFrame(() => detailOpenerRef.current?.focus())
+    }
+
+    const handleSaveDescription = async (e: React.FormEvent) => {
+      e.preventDefault()
+      if (!detailFolder) return
+      setSavingDescription(true)
+      try {
+        const nextDesc = descriptionDraft.trim() || null
+        const updated = await updateLinkedFolderDescription(detailFolder.name, nextDesc)
+        setDetailFolder(updated)
+        setFolders((current) => current.map((f) => (f.name === updated.name ? updated : f)))
+        setEditingDescription(false)
+        setDetailError('')
+      } catch (err: any) {
+        setDetailError(err?.message || 'Could not update description')
+      } finally {
+        setSavingDescription(false)
+      }
     }
 
     useEffect(() => {
@@ -464,9 +489,53 @@ export const LinkedFoldersView: React.FC<LinkedFoldersViewProps> = React.memo(
               </div>
 
               <div className="management-modal-body">
-                <p style={{ color: 'var(--text-soft, #d1d1d4)', lineHeight: 1.55, margin: 0 }}>
-                  {detailFolder.description || 'No description'}
-                </p>
+                {editingDescription ? (
+                  <form onSubmit={(e) => void handleSaveDescription(e)} className="management-form-group" style={{ marginBottom: 8 }}>
+                    <label className="management-label" htmlFor="linked-detail-description">What should Mint remember here? <span className="linked-optional">Optional</span></label>
+                    <textarea
+                      id="linked-detail-description"
+                      className="management-textarea-field"
+                      placeholder="e.g. Cosplay outfits, references, and event plans"
+                      value={descriptionDraft}
+                      onChange={(e) => setDescriptionDraft(e.target.value)}
+                      rows={3}
+                      autoFocus
+                    />
+                    <p className="linked-field-hint">Describe the topics that belong in this folder. Mint uses this when deciding where a chat note belongs.</p>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <button type="submit" className="management-primary-btn" disabled={savingDescription}>
+                        {savingDescription ? 'Saving…' : 'Save description'}
+                      </button>
+                      <button
+                        type="button"
+                        className="management-action-btn"
+                        disabled={savingDescription}
+                        onClick={() => {
+                          setDescriptionDraft(detailFolder.description || '')
+                          setEditingDescription(false)
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                    <p style={{ color: 'var(--text-soft, #d1d1d4)', lineHeight: 1.55, margin: 0, flex: 1 }}>
+                      {detailFolder.description || 'No description'}
+                    </p>
+                    <button
+                      type="button"
+                      className="management-action-btn"
+                      onClick={() => {
+                        setDescriptionDraft(detailFolder.description || '')
+                        setEditingDescription(true)
+                      }}
+                    >
+                      {detailFolder.description ? 'Edit' : 'Add description'}
+                    </button>
+                  </div>
+                )}
                 <div className="mgmt-detail-grid">
                   <span>Path</span>
                   <code>{detailFolder.path}</code>

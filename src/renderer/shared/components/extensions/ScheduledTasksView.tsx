@@ -50,8 +50,10 @@ const luxonWeekdayToCron = (luxonWeekday: number) => luxonWeekday % 7
 export interface ScheduledTasksViewProps {
   listCronJobs: () => Promise<CronJob[]>
   addCronJob: (draft: CronJobDraft) => Promise<CronJob>
+  updateCronJob: (id: string, draft: CronJobDraft) => Promise<CronJob | null>
   removeCronJob: (id: string) => Promise<any>
   setCronJobEnabled: (id: string, enabled: boolean) => Promise<any>
+  selectFolder?: () => Promise<string | null>
   workspacePath?: string
 }
 
@@ -81,7 +83,7 @@ function runState(job: CronJob): 'running' | 'ok' | 'failed' | null {
 }
 
 export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
-  function ScheduledTasksView({ listCronJobs, addCronJob, removeCronJob, setCronJobEnabled, workspacePath }) {
+  function ScheduledTasksView({ listCronJobs, addCronJob, updateCronJob, removeCronJob, setCronJobEnabled, selectFolder, workspacePath }) {
     const [jobs, setJobs] = useState<CronJob[]>([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
@@ -93,6 +95,7 @@ export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
     const [newWorkspace, setNewWorkspace] = useState(workspacePath || '')
     const [adding, setAdding] = useState(false)
     const [showAddModal, setShowAddModal] = useState(false)
+    const [editingJob, setEditingJob] = useState<CronJob | null>(null)
     const [detailJob, setDetailJob] = useState<CronJob | null>(null)
 
     // Picker inputs for the "New scheduled task" form — build the cron
@@ -216,22 +219,51 @@ export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
       setNewWorkspace(workspacePath || '')
     }, [workspacePath])
 
+    const openEditModal = (job: CronJob) => {
+      setDetailJob(null)
+      setEditingJob(job)
+      setNewName(job.name)
+      setNewSchedule(job.schedule)
+      setNewTask(job.task)
+      setNewWorkspace(job.workspace || workspacePath || '')
+      setRepeatMode('custom')
+      setShowAddModal(true)
+    }
+
+    const handleBrowseWorkspace = async () => {
+      if (!selectFolder) return
+      try {
+        const picked = await selectFolder()
+        if (picked) setNewWorkspace(picked)
+      } catch (err: any) {
+        console.error('Failed to open folder picker:', err)
+        alert(err?.message || 'Could not open folder picker.')
+      }
+    }
+
     const handleAddJob = async (e: React.FormEvent) => {
       e.preventDefault()
       if (!newName.trim() || !newSchedule.trim() || !newTask.trim()) return
       setAdding(true)
       try {
-        await addCronJob({
+        const draft: CronJobDraft = {
           name: newName.trim(),
           schedule: newSchedule.trim(),
           task: newTask.trim(),
           workspace: newWorkspace.trim() || workspacePath || '.'
-        })
+        }
+        if (editingJob) {
+          const updated = await updateCronJob(editingJob.id, draft)
+          setEditingJob(null)
+          if (updated) setDetailJob(updated)
+        } else {
+          await addCronJob(draft)
+        }
         resetAddForm()
         setShowAddModal(false)
         fetchJobs()
       } catch (err: any) {
-        console.error('Failed to add scheduled task:', err)
+        console.error('Failed to save scheduled task:', err)
         alert(err?.message || 'Error saving scheduled task. Check the cron expression.')
       } finally {
         setAdding(false)
@@ -283,7 +315,15 @@ export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
               Tasks that run on a schedule in the background.
             </p>
           </div>
-          <button type="button" className="management-primary-btn" onClick={() => setShowAddModal(true)}>
+          <button
+            type="button"
+            className="management-primary-btn"
+            onClick={() => {
+              setEditingJob(null)
+              resetAddForm()
+              setShowAddModal(true)
+            }}
+          >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
@@ -427,13 +467,22 @@ export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
                   />
                   <span className="settings-toggle-slider"></span>
                 </label>
-                <button
-                  type="button"
-                  className="management-action-btn danger"
-                  onClick={() => handleRemoveJob(detailJob.id, detailJob.name)}
-                >
-                  Remove
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="management-action-btn"
+                    onClick={() => openEditModal(detailJob)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="management-action-btn danger"
+                    onClick={() => handleRemoveJob(detailJob.id, detailJob.name)}
+                  >
+                    Remove
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -443,8 +492,15 @@ export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
           <div className="management-modal-overlay">
             <div className="management-modal">
               <div className="management-modal-header">
-                <h2 className="management-modal-title">New scheduled task</h2>
-                <button type="button" className="management-modal-close" onClick={() => setShowAddModal(false)}>
+                <h2 className="management-modal-title">{editingJob ? 'Edit scheduled task' : 'New scheduled task'}</h2>
+                <button
+                  type="button"
+                  className="management-modal-close"
+                  onClick={() => {
+                    setShowAddModal(false)
+                    setEditingJob(null)
+                  }}
+                >
                   ✕
                 </button>
               </div>
@@ -584,22 +640,36 @@ export const ScheduledTasksView: React.FC<ScheduledTasksViewProps> = React.memo(
 
                   <div className="management-form-group">
                     <label className="management-label">Workspace path</label>
-                    <input
-                      type="text"
-                      className="management-input-field"
-                      placeholder="Defaults to the current workspace"
-                      value={newWorkspace}
-                      onChange={(e) => setNewWorkspace(e.target.value)}
-                    />
+                    <div className="linked-path-row">
+                      <input
+                        type="text"
+                        className="management-input-field"
+                        placeholder="Defaults to the current workspace"
+                        value={newWorkspace}
+                        onChange={(e) => setNewWorkspace(e.target.value)}
+                      />
+                      {selectFolder && (
+                        <button type="button" className="management-action-btn" onClick={() => void handleBrowseWorkspace()}>
+                          Browse...
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 <div className="management-modal-footer">
-                  <button type="button" className="management-action-btn" onClick={() => setShowAddModal(false)}>
+                  <button
+                    type="button"
+                    className="management-action-btn"
+                    onClick={() => {
+                      setShowAddModal(false)
+                      setEditingJob(null)
+                    }}
+                  >
                     Cancel
                   </button>
                   <button type="submit" disabled={adding} className="management-primary-btn">
-                    {adding ? 'Saving...' : 'Create Task'}
+                    {adding ? 'Saving...' : editingJob ? 'Save changes' : 'Create Task'}
                   </button>
                 </div>
               </form>

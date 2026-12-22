@@ -1943,6 +1943,23 @@ export async function addCronJob(draft: CronJobDraft): Promise<CronJob> {
   return invoke<CronJob>('add_cron_job', { draft })
 }
 
+export async function updateCronJob(id: string, draft: CronJobDraft): Promise<CronJob | null> {
+  if (typeof window === 'undefined' || !isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/cron/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(draft)
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Failed to update scheduled task.' }))
+      throw new Error(err.error || 'Failed to update scheduled task.')
+    }
+    return res.json()
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<CronJob | null>('update_cron_job', { id, draft })
+}
+
 export async function removeCronJob(id: string): Promise<void> {
   if (typeof window === 'undefined' || !isTauriRuntime()) {
     const res = await authFetch(`${getLocalApiBase()}/cron/${encodeURIComponent(id)}`, {
@@ -1992,6 +2009,23 @@ export async function addLinkedFolder(draft: LinkedFolderDraft): Promise<void> {
   }
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('add_linked_folder', { draft })
+}
+
+export async function updateLinkedFolderDescription(name: string, description: string | null): Promise<LinkedFolder> {
+  if (typeof window === 'undefined' || !isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/linked-folders/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description })
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Failed to update folder description.' }))
+      throw new Error(err.error || 'Failed to update folder description.')
+    }
+    return res.json()
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<LinkedFolder>('update_linked_folder_description', { name, description })
 }
 
 export async function removeLinkedFolder(name: string): Promise<void> {

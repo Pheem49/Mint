@@ -19,8 +19,8 @@ const { getRuntimeStatus, setActiveModel, selectWorkspaceDirectory, selectLinked
 const { convertFileSrc } = mediaPlatform
 const {
   listLearnedSkills, addLearnedSkill, deleteLearnedSkill, detectSystemTools, reauthMcpServer,
-  listMcpServerTools, setProfileValue, listCronJobs, addCronJob, removeCronJob,
-  setCronJobEnabled, listLinkedFolders, addLinkedFolder, removeLinkedFolder, runSlashCommand,
+  listMcpServerTools, setProfileValue, listCronJobs, addCronJob, updateCronJob, removeCronJob,
+  setCronJobEnabled, listLinkedFolders, addLinkedFolder, updateLinkedFolderDescription, removeLinkedFolder, runSlashCommand,
   linkedFolderStatus, refreshLinkedFolder, listLinkedFolderNotes, readLinkedFolderNote, openLinkedFolderNote,
 } = catalogPlatform
 
@@ -2139,8 +2139,10 @@ export default function MintDashboard() {
               <ScheduledTasksView
                 listCronJobs={listCronJobs}
                 addCronJob={addCronJob}
+                updateCronJob={updateCronJob}
                 removeCronJob={removeCronJob}
                 setCronJobEnabled={setCronJobEnabled}
+                selectFolder={selectLinkedFolderPath}
                 workspacePath={workspacePath}
               />
             </Suspense>
@@ -2152,6 +2154,7 @@ export default function MintDashboard() {
               <LinkedFoldersView
                 listLinkedFolders={listLinkedFolders}
                 addLinkedFolder={addLinkedFolder}
+                updateLinkedFolderDescription={updateLinkedFolderDescription}
                 removeLinkedFolder={removeLinkedFolder}
                 linkedFolderStatus={linkedFolderStatus}
                 refreshLinkedFolder={refreshLinkedFolder}

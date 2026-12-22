@@ -892,7 +892,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("DELETE", route) if route.starts_with("/api/cron/") => {
+                                ("PATCH" | "DELETE", route) if route.starts_with("/api/cron/") => {
                     routes::cron_mcp::execute(
                         routes::RequestCtx {
                             method,
@@ -958,7 +958,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("GET" | "POST", route) if route.starts_with("/api/linked-folders/") => {
+                                ("GET" | "POST" | "PATCH", route) if route.starts_with("/api/linked-folders/") => {
                     routes::linked_folders::execute(
                         routes::RequestCtx {
                             method, route, query, body,

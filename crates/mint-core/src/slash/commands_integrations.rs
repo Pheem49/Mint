@@ -200,6 +200,39 @@ pub(super) fn cmd_cron(rest: &str, workspace: &Path) -> SlashResponse {
                 Err(e) => error(e),
             }
         }
+        "edit" => {
+            let fields: Vec<&str> = args.splitn(5, '|').map(str::trim).collect();
+            let (id, name, schedule, task, ws) = match fields.as_slice() {
+                [id, n, s, t] if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() => {
+                    (*id, *n, *s, *t, workspace.to_path_buf())
+                }
+                [id, n, s, t, w] if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() => {
+                    let p = if w.is_empty() {
+                        workspace.to_path_buf()
+                    } else {
+                        Path::new(w).to_path_buf()
+                    };
+                    (*id, *n, *s, *t, p)
+                }
+                _ => {
+                    return error(
+                        "Usage: /cron edit <id> | <name> | <schedule> | <task> | [workspace]",
+                    );
+                }
+            };
+            match store.update(id, name.to_string(), schedule.to_string(), task.to_string(), ws) {
+                Ok(Some(job)) => SlashResponse::Applied {
+                    markdown: format!(
+                        "⏰ Updated cron job `{}` — next run: {}",
+                        job.id,
+                        local_time(&job.next_run)
+                    ),
+                    effects: vec![],
+                },
+                Ok(None) => error(format!("No cron job with id `{id}`.")),
+                Err(e) => error(e),
+            }
+        }
         "remove" | "rm" if !args.is_empty() => match store.remove(args) {
             Ok(true) => message(format!("🗑️ Removed `{args}`.")),
             Ok(false) => error(format!("No cron job with id `{args}`.")),
@@ -259,6 +292,22 @@ pub(super) fn cmd_link(rest: &str) -> SlashResponse {
             }
             match crate::add_linked_folder(name, Path::new(path), desc) {
                 Ok(()) => message(format!("🔗 Linked folder `{name}`.")),
+                Err(e) => error(e),
+            }
+        }
+        "describe" | "edit" => {
+            let (name, desc) = match args.split_once('|') {
+                Some((n, d)) => (n.trim(), Some(d.trim().to_string()).filter(|s| !s.is_empty())),
+                None => (args.trim(), None),
+            };
+            if name.is_empty() {
+                return error("Usage: /link describe <name> | <description>");
+            }
+            match crate::update_linked_folder_description(name, desc) {
+                Ok(folder) => match folder.description {
+                    Some(d) => message(format!("Updated description for `{name}`: {d}")),
+                    None => message(format!("Cleared description for `{name}`.")),
+                },
                 Err(e) => error(e),
             }
         }
