@@ -111,3 +111,16 @@ test('release note edits do not rebuild a development Desktop', t => {
   assert.equal(f.run().status, 0);
   assert.equal(f.builds().length, 1);
 });
+
+test('start registers a Linux desktop entry with StartupWMClass and icon when icon exists', { skip: process.platform !== 'linux' }, t => {
+  const f = fixture(t);
+  const icon = path.join(f.root, 'src/renderer/public/assets/icon.png');
+  const dataHome = path.join(f.root, 'xdg-data');
+  fs.mkdirSync(path.dirname(icon), { recursive: true });
+  fs.writeFileSync(icon, 'png');
+  assert.equal(f.run('start', [], { XDG_DATA_HOME: dataHome }).status, 0);
+  const entry = fs.readFileSync(path.join(dataHome, 'applications/com.pheem49.mint.desktop'), 'utf8');
+  assert.match(entry, /^StartupWMClass=mint-desktop$/m);
+  assert.match(entry, new RegExp(`^Icon=${icon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.match(entry, new RegExp(`^Exec="${f.binary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"$`, 'm'));
+});

@@ -4898,6 +4898,7 @@ input:checked + .slider:before {
   height: 18px;
   object-fit: contain;
   flex-shrink: 0;
+  border-radius: 4px;
 }
 
 .chat-header-title-text {

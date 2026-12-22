@@ -68,6 +68,32 @@ async function build({ fast = false, bundle = false, args = [] } = {}) {
   }
   return binary;
 }
+function ensureLinuxDesktopEntry(binary) {
+  if (process.platform !== 'linux') return;
+  const icon = path.join(root, 'src/renderer/public/assets/icon.png');
+  if (!fs.existsSync(icon)) return;
+  const dataHome = process.env.XDG_DATA_HOME || path.join(process.env.HOME || '', '.local/share');
+  if (!dataHome || dataHome === '.local/share') return;
+  const applicationsDir = path.join(dataHome, 'applications');
+  const desktopFile = path.join(applicationsDir, 'com.pheem49.mint.desktop');
+  const content = [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Mint Agent',
+    'Comment=A native Tauri desktop AI assistant with a Rust backend and React UI.',
+    `Exec="${binary.replace(/["\\]/g, '\\$&')}"`,
+    `Icon=${icon}`,
+    'Terminal=false',
+    'Categories=Utility;Development;',
+    'StartupWMClass=mint-desktop',
+    ''
+  ].join('\n');
+  try {
+    if (fs.existsSync(desktopFile) && fs.readFileSync(desktopFile, 'utf8') === content) return;
+    fs.mkdirSync(applicationsDir, { recursive: true });
+    fs.writeFileSync(desktopFile, content);
+  } catch { /* Best-effort desktop shell integration; do not block launching. */ }
+}
 async function start(args) {
   const force = args.includes('--rebuild');
   const full = args.includes('--release');
@@ -80,6 +106,7 @@ async function start(args) {
     } catch { /* Missing or invalid success receipt requires a build. */ }
   }
   if (!binary) binary = await build({ fast: !full });
+  ensureLinuxDesktopEntry(binary);
   await run(binary, appArgs);
 }
 async function packageDesktop(args) {
