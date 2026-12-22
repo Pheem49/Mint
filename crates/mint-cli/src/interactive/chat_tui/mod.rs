@@ -703,7 +703,6 @@ impl ChatTui {
         let mut state = shared_state
             .lock()
             .map_err(|_| anyhow::anyhow!("TUI state lock poisoned"))?;
-        let mut pasted_images = super::PastedImages::default();
         let mut last_ctrl_d: Option<std::time::Instant> = None;
         let mut last_sync = std::time::Instant::now();
         let mut last_key_at: Option<std::time::Instant> = None;
@@ -1166,7 +1165,7 @@ impl ChatTui {
                     if key.code == KeyCode::F(6) {
                         let _ = super::stop_cli_voice_recording();
                         let text = state.composer_text();
-                        let pasted_image = pasted_images.collect_for_text(&text);
+                        let pasted_image = state.pasted_images.collect_for_text(&text);
                         return Ok(Some(InteractiveInput {
                             text,
                             pasted_image,
@@ -1240,19 +1239,7 @@ impl ChatTui {
                             continue;
                         }
                         KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                            if let Ok(Some(uri)) = crate::image::read_clipboard_image() {
-                                let mut image_draft = state.composer.clone();
-                                let cursor = state.cursor;
-                                let mut end = cursor;
-                                pasted_images.insert(&mut image_draft, &mut end, uri);
-                                state.replace_composer(
-                                    cursor..cursor,
-                                    &image_draft[cursor..end].iter().collect::<String>(),
-                                );
-                                state.set_notice("Image attached");
-                            } else {
-                                state.set_notice("No image found in clipboard");
-                            }
+                            state.paste_clipboard_image();
                         }
                         KeyCode::PageUp => {
                             state.scroll_from_bottom = state.scroll_from_bottom.saturating_add(10)
@@ -1328,7 +1315,7 @@ impl ChatTui {
                                     let workspace = state.current_dir.clone();
                                     state.reload_transcript_with(&memory, &chat_id, &workspace);
                                 }
-                                let pasted_image = pasted_images.collect_for_text(&text);
+                                let pasted_image = state.pasted_images.collect_for_text(&text);
                                 return Ok(Some(InteractiveInput {
                                     text,
                                     pasted_image,
@@ -1338,7 +1325,7 @@ impl ChatTui {
 
                             state.clear_notice();
                             if !text.trim().is_empty() {
-                                let pasted_image = pasted_images.collect_for_text(&text);
+                                let pasted_image = state.pasted_images.collect_for_text(&text);
                                 return Ok(Some(InteractiveInput {
                                     text,
                                     pasted_image,
@@ -1364,11 +1351,18 @@ impl ChatTui {
                             }
                             if !state.composer.is_empty() {
                                 state.take_prompt();
-                                pasted_images.clear();
+                                if state.queued_items.is_empty() {
+                                    state.pasted_images.clear();
+                                } else {
+                                    let reserved = state.queued_items.join("\n");
+                                    state.pasted_images.prune_for_text(&reserved);
+                                }
                                 state.slash_selected = 0;
                                 state.clear_notice();
                             } else {
-                                pasted_images.clear();
+                                if state.queued_items.is_empty() {
+                                    state.pasted_images.clear();
+                                }
                                 state.set_notice("Press Ctrl+D twice to exit");
                             }
                         }
@@ -2198,6 +2192,9 @@ pub(super) fn handle_busy_composer_key(
     }
 
     match key.code {
+        KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            state.paste_clipboard_image();
+        }
         KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
             drop_last_queued(handle, state);
         }

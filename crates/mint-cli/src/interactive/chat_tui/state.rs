@@ -89,6 +89,7 @@ pub(crate) struct ChatViewState {
     pub(super) watermark_frame: u8,
     pub(super) watermark_animating: bool,
     pub(crate) queued_items: Vec<String>,
+    pub(crate) pasted_images: super::super::PastedImages,
     pub(super) hovered_queue_action: Option<QueueTrayAction>,
     pub(crate) theme: crate::terminal_theme::TuiTheme,
     pub(super) assistant_pacer: Option<crate::agent::ProgressiveMarkdownPacer>,
@@ -1081,6 +1082,30 @@ impl ChatViewState {
         self.expanded_paste = None;
         self.cursor = 0;
         text
+    }
+    /// Inserts an image data URI as an `[Image #N]` placeholder at the cursor,
+    /// preserving any image entries already referenced by `queued_items`.
+    pub(super) fn paste_image_uri(&mut self, uri: String) {
+        let mut image_draft = self.composer.clone();
+        let cursor = self.cursor;
+        let mut end = cursor;
+        let reserved = self.queued_items.join("\n");
+        self.pasted_images
+            .insert_with_reserved(&mut image_draft, &mut end, uri, &reserved);
+        self.replace_composer(
+            cursor..cursor,
+            &image_draft[cursor..end].iter().collect::<String>(),
+        );
+        self.set_notice("Image attached");
+    }
+    pub(super) fn paste_clipboard_image(&mut self) -> bool {
+        if let Ok(Some(uri)) = crate::image::read_clipboard_image() {
+            self.paste_image_uri(uri);
+            true
+        } else {
+            self.set_notice("No image found in clipboard");
+            false
+        }
     }
     pub(crate) fn restore_queued_to_composer(&mut self, queued: &[String]) {
         if queued.is_empty() {

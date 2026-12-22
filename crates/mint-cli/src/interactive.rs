@@ -917,6 +917,18 @@ pub async fn run_interactive_chat_with_session(
         let model_str = active_model(&session.config.ai_provider, &session.config).to_owned();
 
         let query_str = if let Some(queued) = pending_inputs.pop_front() {
+            if let Some((_, state, _)) = tui.as_ref()
+                && !queued.trim_start().starts_with('/')
+                && let Ok(guard) = state.lock()
+                && let Some(uri) = guard.pasted_images.collect_for_text(&queued)
+            {
+                if let Some(ref mut current) = session.pending_image {
+                    current.push(' ');
+                    current.push_str(&uri);
+                } else {
+                    session.pending_image = Some(uri);
+                }
+            }
             if tui.is_none() {
                 let (term_width, _) = crate::markdown::terminal_size_or_default();
                 let echo_divider = format!(

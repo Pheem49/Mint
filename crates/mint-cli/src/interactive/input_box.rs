@@ -1648,9 +1648,33 @@ impl PastedImages {
 
     /// Inserts a new `[Image #N]` placeholder at `cursor_pos` and binds `uri` to `N`.
     pub fn insert(&mut self, input_chars: &mut Vec<char>, cursor_pos: &mut usize, uri: String) {
-        let current_text: String = input_chars.iter().collect();
-        self.prune_for_text(&current_text);
-        let idx = insert_image_placeholder(input_chars, cursor_pos);
+        self.insert_with_reserved(input_chars, cursor_pos, uri, "");
+    }
+
+    /// Inserts a new `[Image #N]` placeholder at `cursor_pos` and binds `uri` to `N`,
+    /// while preserving entries referenced by `extra_keep_text` (e.g. queued prompts)
+    /// and avoiding placeholder index collisions with them.
+    pub fn insert_with_reserved(
+        &mut self,
+        input_chars: &mut Vec<char>,
+        cursor_pos: &mut usize,
+        uri: String,
+        extra_keep_text: &str,
+    ) {
+        let mut combined: String = input_chars.iter().collect();
+        if !extra_keep_text.is_empty() {
+            combined.push('\n');
+            combined.push_str(extra_keep_text);
+        }
+        self.prune_for_text(&combined);
+        let mut idx = 1;
+        while combined.contains(&format!("[Image #{}]", idx)) {
+            idx += 1;
+        }
+        let placeholder = format!("[Image #{}]", idx);
+        let placeholder_chars: Vec<char> = placeholder.chars().collect();
+        input_chars.splice(*cursor_pos..*cursor_pos, placeholder_chars.iter().copied());
+        *cursor_pos += placeholder_chars.len();
         self.entries.retain(|(existing, _)| *existing != idx);
         self.entries.push((idx, uri));
     }
@@ -1676,6 +1700,7 @@ impl PastedImages {
     }
 }
 
+#[cfg(test)]
 pub fn insert_image_placeholder(input_chars: &mut Vec<char>, cursor_pos: &mut usize) -> usize {
     let input: String = input_chars.iter().collect();
     let mut idx = 1;

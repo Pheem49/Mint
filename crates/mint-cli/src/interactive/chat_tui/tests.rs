@@ -1924,6 +1924,44 @@ mod dialog_tests {
     }
 
     #[test]
+    fn pasting_images_while_busy_preserves_distinct_placeholders_across_queued_prompts() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        {
+            let mut guard = state.lock().unwrap();
+            guard.paste_image_uri("data:image/png;base64,AAA".into());
+            let c1 = guard.cursor;
+            guard.replace_composer(c1..c1, " first");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                80,
+                false,
+            );
+            guard.paste_image_uri("data:image/png;base64,BBB".into());
+            let c2 = guard.cursor;
+            guard.replace_composer(c2..c2, " second");
+            assert_eq!(guard.queued_items, vec!["[Image #1] first".to_string()]);
+            assert_eq!(guard.composer_text(), "[Image #2] second");
+            assert_eq!(
+                guard
+                    .pasted_images
+                    .collect_for_text(&guard.queued_items[0])
+                    .as_deref(),
+                Some("data:image/png;base64,AAA")
+            );
+            assert_eq!(
+                guard
+                    .pasted_images
+                    .collect_for_text(&guard.composer_text())
+                    .as_deref(),
+                Some("data:image/png;base64,BBB")
+            );
+        }
+    }
+
+    #[test]
     fn update_dialog_requires_explicit_selection_before_installing() {
         let (tx, _rx) = mpsc::channel();
         let mut dialog = DialogState::new_update("1.0.0", "2.0.0", tx);
