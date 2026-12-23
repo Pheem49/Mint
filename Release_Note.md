@@ -5,6 +5,12 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Cancelling Stops the CLI Process (`agent/chat/cli_bridge/{mod,process_guard}.rs`)**:
+  - Stop / Esc / Ctrl+C now kills the running Claude, Codex, OpenCode or one-shot `agy` process and the commands it started, in **CLI / Full-Screen TUI, Desktop UI, and Web UI**; before, it kept working in the background.
+- **Codex App-Server Startup Timeout (`agent/chat/cli_bridge/{mod,process_guard}.rs`)**:
+  - If `codex app-server` has not opened a thread within 30 seconds, it is stopped and the turn runs through read-only `codex exec`, across **CLI / Full-Screen TUI, Desktop UI, and Web UI**. Running turns are not timed.
+- **LLM Wiki Path Setting (`shared/components/Settings/SettingsWindow.tsx`, `shared/constants/config.ts`)**:
+  - The custom wiki path entered in **Desktop UI and Web UI** Settings is now read and saved under the `wikiPath` key the backend uses; before, it had no effect.
 - **Readable Thinking Timers (`agent/live_status.rs`, `interactive/thought_viewer.rs`, `shared/utils/agentActivity.ts`, `ChatPanel.tsx`, `ContextCompactionStatus.tsx`, `AgentActivityTable.tsx`)**:
   - The main thinking, thought and context-compaction timers now read in days, hours, minutes and seconds (e.g. `1h 2m 5s`; the terminal pads it as `1h 02m 05s`) across **CLI / Full-Screen TUI, Desktop UI, and Web UI**.
 - **Codex CLI Permission Prompts in Mint (`agent/chat/cli_bridge/{mod,codex_app_server,permission}.rs`)**:

@@ -8,6 +8,7 @@ mod codex_app_server;
 mod parser;
 mod permission;
 mod persistent_agy;
+mod process_guard;
 mod prompt;
 mod session;
 mod tools;
@@ -19,6 +20,7 @@ use std::io::{BufRead, BufReader, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -36,6 +38,7 @@ use persistent_agy::{
     PersistentAgyTurnGuard, build_persistent_agy_args, evict_persistent_agy_session,
     get_or_spawn_persistent_agy_session, is_agy_turn_terminal_event,
 };
+use process_guard::CliProcessGuard;
 use prompt::{
     build_cli_command_with_images, format_cli_prompt, format_cli_spawn_error,
     format_resumed_cli_prompt_with_images,
@@ -606,6 +609,10 @@ where
 /// Prefix of the error returned when `codex app-server` cannot start a turn.
 const CODEX_APP_SERVER_UNAVAILABLE: &str = "Codex app-server unavailable: ";
 
+/// How long `codex app-server` may take to open a thread. Only the handshake is
+/// timed: a turn can run for hours or wait on the user.
+const CODEX_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[allow(clippy::too_many_arguments)]
 async fn run_cli_subprocess_once<F>(
     provider: &str,
@@ -741,6 +748,9 @@ where
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
     let binary_for_task = resolved_binary;
+    // Dropping this turn (Esc, Stop, Ctrl+C) kills the CLI and its commands.
+    let process_guard = CliProcessGuard::default();
+    let process_slot = process_guard.0.clone();
     let runner = tokio::task::spawn_blocking(move || -> Result<CliUsageTokens, String> {
         let mut cmd = Command::new(&binary_for_task);
         cmd.args(&args)
@@ -756,6 +766,7 @@ where
         let mut child = cmd
             .spawn()
             .map_err(|e| format_cli_spawn_error(&binary_for_task, &provider_owned, &e))?;
+        process_slot.set(child.id());
 
         // The control protocol needs stdin open for replies until the turn's
         // `result` event; otherwise it closes once the prompt is written.
@@ -768,6 +779,19 @@ where
                 .map(|stdin| CodexTurn::start(stdin, sender, settings)),
             _ => None,
         };
+        // Dropping the sender disarms the watchdog.
+        let mut handshake_watchdog = codex.is_some().then(|| {
+            let (armed, disarmed) = std::sync::mpsc::channel::<()>();
+            let slot = process_slot.clone();
+            std::thread::spawn(move || {
+                if disarmed.recv_timeout(CODEX_HANDSHAKE_TIMEOUT)
+                    == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    slot.kill();
+                }
+            });
+            armed
+        });
         if let Some(prompt_text) = stdin_prompt
             && let Some(mut stdin) = child.stdin.take()
         {
@@ -873,8 +897,11 @@ where
                 }
             }
             if let Some(turn) = codex.as_ref() {
+                if turn.started() {
+                    handshake_watchdog.take();
+                }
                 if let Some(error) = turn.handshake_error.as_deref() {
-                    let _ = child.kill();
+                    process_slot.kill();
                     let _ = child.wait();
                     // A failed resume is retried as a fresh turn by the caller.
                     return Err(if turn.resuming() {
@@ -895,11 +922,13 @@ where
             && !turn.started()
             && !turn.resuming()
         {
+            process_slot.clear();
             let _ = child.wait();
             return Err(format!(
-                "{CODEX_APP_SERVER_UNAVAILABLE}it exited before starting the turn"
+                "{CODEX_APP_SERVER_UNAVAILABLE}it did not start the turn"
             ));
         }
+        process_slot.clear();
         let status = child
             .wait()
             .map_err(|e| format!("Failed waiting for CLI '{binary_for_task}': {e}"))?;
