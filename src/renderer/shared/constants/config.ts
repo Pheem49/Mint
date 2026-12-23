@@ -168,6 +168,9 @@ export const DEFAULT_CONFIG = {
 
   // Custom Model Selections per Provider
   customModelSelections: {} as Record<string, string>,
+
+  // LLM Wiki directory; null uses <config dir>/wiki
+  wikiPath: null as string | null,
 }
 
 export const migrateTuiTheme = <T extends Record<string, any>>(config: T): T & { tuiTheme: 'system' | 'dark' | 'light' } => {

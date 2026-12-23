@@ -62,6 +62,7 @@ describe('web search image links', () => {
       imageSearchData: null,
       imageGenData: null,
       planData: null,
+      planStatus: 'approved',
     })
     expect(extractToolCardPayloads(progress, '```weather_json\n{"city":"Bangkok"}\n```').weatherData).toBeNull()
   })
