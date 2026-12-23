@@ -2382,7 +2382,10 @@ pub(super) async fn handle_legacy_slash_command(
                 }
                 "describe" | "edit" => {
                     let (name, desc) = match args.split_once('|') {
-                        Some((n, d)) => (n.trim(), Some(d.trim().to_string()).filter(|s| !s.is_empty())),
+                        Some((n, d)) => (
+                            n.trim(),
+                            Some(d.trim().to_string()).filter(|s| !s.is_empty()),
+                        ),
                         None => (args.trim(), None),
                     };
                     if name.is_empty() {
@@ -2392,7 +2395,9 @@ pub(super) async fn handle_legacy_slash_command(
                     } else {
                         match mint_core::update_linked_folder_description(name, desc) {
                             Ok(folder) => match folder.description {
-                                Some(d) => println!("{DIM}Updated description for {name}: {d}{RESET}\n"),
+                                Some(d) => {
+                                    println!("{DIM}Updated description for {name}: {d}{RESET}\n")
+                                }
                                 None => println!("{DIM}Cleared description for {name}.{RESET}\n"),
                             },
                             Err(e) => println!("{ERROR}Error:{RESET} {e}\n"),

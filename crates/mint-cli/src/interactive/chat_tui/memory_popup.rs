@@ -232,7 +232,10 @@ impl MemoryPopupState {
             return;
         };
         if page.is_repo_local {
-            self.feedback = Some((false, "Repo-local .mint/wiki pages cannot be deleted here.".into()));
+            self.feedback = Some((
+                false,
+                "Repo-local .mint/wiki pages cannot be deleted here.".into(),
+            ));
             return;
         }
         let path = page.path.clone();
@@ -257,12 +260,9 @@ impl MemoryPopupState {
         };
         match WikiStore::open_from_config(&self.config) {
             Ok(wiki) => {
-                if let Err(e) = wiki.append_inbox(
-                    "promote",
-                    None,
-                    item.workspace.as_deref(),
-                    &item.content,
-                ) {
+                if let Err(e) =
+                    wiki.append_inbox("promote", None, item.workspace.as_deref(), &item.content)
+                {
                     self.feedback = Some((false, format!("Promote failed: {e}")));
                     return;
                 }
@@ -270,7 +270,10 @@ impl MemoryPopupState {
                 self.reload_data();
                 self.feedback = Some((
                     true,
-                    format!("Promoted `{}` to main inbox (run /memory ingest to compile).", item.id),
+                    format!(
+                        "Promoted `{}` to main inbox (run /memory ingest to compile).",
+                        item.id
+                    ),
                 ));
             }
             Err(e) => {
@@ -600,7 +603,10 @@ impl MemoryPopupState {
                         } else {
                             lines.push(Line::from(vec![
                                 Span::raw("   "),
-                                Span::styled(format!("[{scope_tag:<7}] "), Style::default().fg(BLUE)),
+                                Span::styled(
+                                    format!("[{scope_tag:<7}] "),
+                                    Style::default().fg(BLUE),
+                                ),
                                 Span::styled(body, Style::default().fg(TEXT)),
                             ]));
                         }

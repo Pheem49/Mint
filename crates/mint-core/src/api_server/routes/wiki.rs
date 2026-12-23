@@ -1,8 +1,8 @@
 use serde::Deserialize;
 use tokio::net::TcpStream;
 
-use super::RequestCtx;
 use super::super::*;
+use super::RequestCtx;
 
 pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStream) {
     let RequestCtx {
@@ -131,7 +131,14 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 if let Some(raw) = req.raw_content {
                     wiki.write_raw_page(&req.path, &raw)
                 } else {
-                    wiki.write_page(&req.path, &req.title, &req.tags, &req.summary, &req.body, "edit")
+                    wiki.write_page(
+                        &req.path,
+                        &req.title,
+                        &req.tags,
+                        &req.summary,
+                        &req.body,
+                        "edit",
+                    )
                 }
             })
             .await;
@@ -261,7 +268,9 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             }
             let req = serde_json::from_str::<IngestReq>(body).unwrap_or_default();
             let config = crate::load_config().unwrap_or_default();
-            let result = if let Some(src) = req.source_path.as_deref().filter(|s| !s.trim().is_empty()) {
+            let result = if let Some(src) =
+                req.source_path.as_deref().filter(|s| !s.trim().is_empty())
+            {
                 crate::orchestration::ingest_wiki_source(
                     &config,
                     req.workspace.as_deref(),

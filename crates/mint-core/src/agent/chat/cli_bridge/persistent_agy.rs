@@ -286,7 +286,13 @@ pub(super) fn get_or_spawn_persistent_agy_session(
         }
     }
 
-    let fresh = PersistentAgySession::spawn(binary_path, args, workspace, model.to_string(), resume_session_id)?;
+    let fresh = PersistentAgySession::spawn(
+        binary_path,
+        args,
+        workspace,
+        model.to_string(),
+        resume_session_id,
+    )?;
     let arc = Arc::new(tokio::sync::Mutex::new(fresh));
     if let Ok(mut map) = PERSISTENT_AGY_SESSIONS.lock() {
         map.insert(key.clone(), Arc::clone(&arc));

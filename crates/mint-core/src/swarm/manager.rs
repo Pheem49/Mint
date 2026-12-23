@@ -544,12 +544,7 @@ impl SubagentManager {
                 rec.status = "running".into();
                 rec.background = true;
                 rec.started_at = Instant::now();
-                (
-                    rec.parent_chat_id.clone(),
-                    msg_record,
-                    true,
-                    rec.snapshot(),
-                )
+                (rec.parent_chat_id.clone(), msg_record, true, rec.snapshot())
             }
         };
 
@@ -708,11 +703,12 @@ impl SubagentManager {
                     let tagged = tag_subagent_progress(event, &label_for_progress);
                     SUBAGENT_MANAGER.record_progress(&subagent_id_for_progress, tagged);
                 };
-                let mut on_approve = |_approval: &AgentApproval| -> Result<ApprovalOutcome, String> {
-                    // Background subagents without an interactive approval channel are denied
-                    // destructive actions unless read-only or pre-approved by permission rules.
-                    Ok(ApprovalOutcome::Denied)
-                };
+                let mut on_approve =
+                    |_approval: &AgentApproval| -> Result<ApprovalOutcome, String> {
+                        // Background subagents without an interactive approval channel are denied
+                        // destructive actions unless read-only or pre-approved by permission rules.
+                        Ok(ApprovalOutcome::Denied)
+                    };
                 let res = scope_permissions(
                     Some(permissions),
                     scope_system_prompt_override(
@@ -749,14 +745,20 @@ impl SubagentManager {
             let (status, reply_text) = match result {
                 Ok(agent_res) => {
                     if was_cancelled {
-                        (AgentStatus::Cancelled, "Subagent stopped by user.".to_string())
+                        (
+                            AgentStatus::Cancelled,
+                            "Subagent stopped by user.".to_string(),
+                        )
                     } else {
                         (AgentStatus::Completed, agent_res.summary)
                     }
                 }
                 Err(err) => {
                     if was_cancelled {
-                        (AgentStatus::Cancelled, "Subagent stopped by user.".to_string())
+                        (
+                            AgentStatus::Cancelled,
+                            "Subagent stopped by user.".to_string(),
+                        )
                     } else {
                         (AgentStatus::Failed, format!("Error: {err}"))
                     }
@@ -1086,7 +1088,12 @@ mod tests {
         );
 
         let snap = mgr
-            .send_message(&id, "user", "Also check auth middleware", &MintConfig::default())
+            .send_message(
+                &id,
+                "user",
+                "Also check auth middleware",
+                &MintConfig::default(),
+            )
             .expect("queue message");
         assert_eq!(snap.queued_count, 1);
         let detail = mgr.get(&id).unwrap();

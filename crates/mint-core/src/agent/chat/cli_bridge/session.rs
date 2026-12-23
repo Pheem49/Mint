@@ -5,9 +5,7 @@ use std::sync::{LazyLock, Mutex};
 
 use serde_json::Value;
 
-use super::persistent_agy::{
-    evict_persistent_agy_session, evict_persistent_agy_sessions_for_chat,
-};
+use super::persistent_agy::{evict_persistent_agy_session, evict_persistent_agy_sessions_for_chat};
 use crate::memory::CliBridgeSessionKey as CliSessionKey;
 use crate::{ChatRequest, MemoryStore, MintConfig};
 

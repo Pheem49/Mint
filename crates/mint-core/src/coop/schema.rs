@@ -28,7 +28,11 @@ pub fn provider_identity(provider: &str) -> (String, String, &'static str) {
         let handle = handle.trim_matches('-').to_string();
         return (
             display,
-            if handle.is_empty() { "custom".into() } else { handle },
+            if handle.is_empty() {
+                "custom".into()
+            } else {
+                handle
+            },
             "#10b981",
         );
     }
@@ -196,9 +200,8 @@ fn add_column_if_missing(
 /// receives a default session so historical conversations remain intact and isolated
 /// from newly created sessions.
 fn backfill_legacy_coop_sessions(connection: &Connection) -> Result<(), rusqlite::Error> {
-    let mut stmt = connection.prepare(
-        "SELECT DISTINCT room_id FROM coop_messages WHERE session_id IS NULL",
-    )?;
+    let mut stmt = connection
+        .prepare("SELECT DISTINCT room_id FROM coop_messages WHERE session_id IS NULL")?;
     let room_ids: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .filter_map(Result::ok)
@@ -222,15 +225,14 @@ fn backfill_legacy_coop_sessions(connection: &Connection) -> Result<(), rusqlite
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "Previous session".to_string());
 
-        let (min_created, max_updated): (String, String) = connection
-            .query_row(
-                "SELECT COALESCE(MIN(created_at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        let (min_created, max_updated): (String, String) = connection.query_row(
+            "SELECT COALESCE(MIN(created_at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                         COALESCE(MAX(updated_at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                  FROM coop_messages
                  WHERE room_id = ?1 AND session_id IS NULL",
-                params![room_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+            params![room_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
 
         connection.execute(
             "INSERT OR IGNORE INTO coop_sessions (id, room_id, title, created_at, updated_at)
@@ -300,7 +302,9 @@ fn sanitize_legacy_read_only_tools(connection: &Connection) -> Result<(), rusqli
         "SELECT id, tools_json FROM coop_agents WHERE tools_json LIKE '%\"fetch_url\"%'",
     )?;
     let rows: Vec<(String, String)> = stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
 
@@ -333,7 +337,8 @@ fn seed_default_roster_if_needed(connection: &Connection) -> Result<(), rusqlite
         return Ok(());
     }
 
-    let read_only_tools_json = serde_json::to_string(&default_read_only_tools()).unwrap_or_default();
+    let read_only_tools_json =
+        serde_json::to_string(&default_read_only_tools()).unwrap_or_default();
 
     let starter_agents: &[(&str, &str, &str, &str, &str, &str, &str, &str, Option<&str>)] = &[
         (
@@ -387,7 +392,9 @@ fn seed_default_roster_if_needed(connection: &Connection) -> Result<(), rusqlite
             "INSERT OR IGNORE INTO coop_agents
                 (id, handle, name, role, color, avatar, provider, system_prompt, tools_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![id, handle, name, role, color, avatar, provider, prompt, tools_json],
+            params![
+                id, handle, name, role, color, avatar, provider, prompt, tools_json
+            ],
         )?;
     }
 
@@ -496,12 +503,11 @@ fn migrate_legacy_starter_agents_to_providers(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(provider);
-        let (resolved_name, base_handle, resolved_color) =
-            if target_provider != *provider {
-                provider_identity(target_provider)
-            } else {
-                ((*new_name).to_string(), (*new_handle).to_string(), *color)
-            };
+        let (resolved_name, base_handle, resolved_color) = if target_provider != *provider {
+            provider_identity(target_provider)
+        } else {
+            ((*new_name).to_string(), (*new_handle).to_string(), *color)
+        };
         // Disambiguate with `-2`, `-3`, ... if the target handle is already in use so
         // no legacy row gets permanently skipped by a collision.
         let mut resolved_handle = base_handle.clone();

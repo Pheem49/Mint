@@ -178,11 +178,26 @@ impl CoopStore {
             params![agent_id],
         )?;
         let dm_room_id = dm_room_id_for_agent(agent_id);
-        conn.execute("DELETE FROM coop_delegations WHERE room_id = ?1", params![dm_room_id])?;
-        conn.execute("DELETE FROM coop_messages WHERE room_id = ?1", params![dm_room_id])?;
-        conn.execute("DELETE FROM coop_runs WHERE room_id = ?1", params![dm_room_id])?;
-        conn.execute("DELETE FROM coop_sessions WHERE room_id = ?1", params![dm_room_id])?;
-        conn.execute("DELETE FROM coop_room_members WHERE room_id = ?1", params![dm_room_id])?;
+        conn.execute(
+            "DELETE FROM coop_delegations WHERE room_id = ?1",
+            params![dm_room_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_messages WHERE room_id = ?1",
+            params![dm_room_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_runs WHERE room_id = ?1",
+            params![dm_room_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_sessions WHERE room_id = ?1",
+            params![dm_room_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_room_members WHERE room_id = ?1",
+            params![dm_room_id],
+        )?;
         conn.execute("DELETE FROM coop_rooms WHERE id = ?1", params![dm_room_id])?;
         let deleted = conn.execute("DELETE FROM coop_agents WHERE id = ?1", params![agent_id])?;
         Ok(deleted > 0)
@@ -193,9 +208,8 @@ impl CoopStore {
         subagent_name: &str,
         workspace: Option<&Path>,
     ) -> Result<CoopAgent, MemoryError> {
-        let def = crate::subagents::find_subagent(subagent_name, workspace).ok_or_else(|| {
-            MemoryError::Coop(format!("Subagent '{subagent_name}' not found"))
-        })?;
+        let def = crate::subagents::find_subagent(subagent_name, workspace)
+            .ok_or_else(|| MemoryError::Coop(format!("Subagent '{subagent_name}' not found")))?;
         let display_name = title_case_slug(&def.name);
         let role = if def.description.trim().is_empty() {
             "Specialist".to_string()
@@ -247,7 +261,9 @@ impl CoopStore {
             "SELECT room_id, agent_id FROM coop_room_members ORDER BY joined_at ASC, agent_id ASC",
         )?;
         let mut members_by_room: HashMap<String, Vec<String>> = HashMap::new();
-        for row in member_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        for row in
+            member_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        {
             let (room_id, agent_id) = row?;
             members_by_room.entry(room_id).or_default().push(agent_id);
         }
@@ -346,7 +362,10 @@ impl CoopStore {
             ],
         )?;
 
-        conn.execute("DELETE FROM coop_room_members WHERE room_id = ?1", params![id])?;
+        conn.execute(
+            "DELETE FROM coop_room_members WHERE room_id = ?1",
+            params![id],
+        )?;
         for agent_id in &dedup_members {
             conn.execute(
                 "INSERT OR IGNORE INTO coop_room_members (room_id, agent_id) VALUES (?1, ?2)",
@@ -360,11 +379,23 @@ impl CoopStore {
 
     pub fn delete_room(&self, room_id: &str) -> Result<bool, MemoryError> {
         let conn = self.memory.connection()?;
-        conn.execute("DELETE FROM coop_delegations WHERE room_id = ?1", params![room_id])?;
-        conn.execute("DELETE FROM coop_messages WHERE room_id = ?1", params![room_id])?;
+        conn.execute(
+            "DELETE FROM coop_delegations WHERE room_id = ?1",
+            params![room_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_messages WHERE room_id = ?1",
+            params![room_id],
+        )?;
         conn.execute("DELETE FROM coop_runs WHERE room_id = ?1", params![room_id])?;
-        conn.execute("DELETE FROM coop_sessions WHERE room_id = ?1", params![room_id])?;
-        conn.execute("DELETE FROM coop_room_members WHERE room_id = ?1", params![room_id])?;
+        conn.execute(
+            "DELETE FROM coop_sessions WHERE room_id = ?1",
+            params![room_id],
+        )?;
+        conn.execute(
+            "DELETE FROM coop_room_members WHERE room_id = ?1",
+            params![room_id],
+        )?;
         let deleted = conn.execute("DELETE FROM coop_rooms WHERE id = ?1", params![room_id])?;
         Ok(deleted > 0)
     }
@@ -472,7 +503,10 @@ impl CoopStore {
             "DELETE FROM coop_runs WHERE session_id = ?1",
             params![session_id],
         )?;
-        let deleted = conn.execute("DELETE FROM coop_sessions WHERE id = ?1", params![session_id])?;
+        let deleted = conn.execute(
+            "DELETE FROM coop_sessions WHERE id = ?1",
+            params![session_id],
+        )?;
         Ok(deleted > 0)
     }
 
@@ -508,7 +542,11 @@ impl CoopStore {
             .ok_or_else(|| MemoryError::Coop("Failed to open Co-op DM room".into()))
     }
 
-    pub fn list_messages(&self, room_id: &str, limit: usize) -> Result<Vec<CoopMessage>, MemoryError> {
+    pub fn list_messages(
+        &self,
+        room_id: &str,
+        limit: usize,
+    ) -> Result<Vec<CoopMessage>, MemoryError> {
         self.list_messages_for_session(room_id, None, limit)
     }
 
@@ -520,7 +558,11 @@ impl CoopStore {
     ) -> Result<Vec<CoopMessage>, MemoryError> {
         let resolved_session = match session_id.map(str::trim).filter(|s| !s.is_empty()) {
             Some(sid) => Some(sid.to_string()),
-            None => self.list_sessions(room_id)?.into_iter().next().map(|s| s.id),
+            None => self
+                .list_sessions(room_id)?
+                .into_iter()
+                .next()
+                .map(|s| s.id),
         };
         let conn = self.memory.connection()?;
         let cap = limit.clamp(1, 500) as i64;

@@ -145,12 +145,8 @@ pub(super) async fn compact_native_messages(
         }
         Ok(None) => {
             let reason = "no non-CLI background provider available";
-            let truncated = hard_truncate_native_messages(
-                messages,
-                history_prefix_len,
-                compact_pairs,
-                reason,
-            );
+            let truncated =
+                hard_truncate_native_messages(messages, history_prefix_len, compact_pairs, reason);
             Ok(Some((
                 truncated,
                 Some(format!("hard-truncate fallback ({reason})")),
@@ -1343,7 +1339,8 @@ mod compaction_progress_tests {
 
     #[test]
     fn test_prune_historic_tool_results_handles_multibyte_error_line() {
-        let thai_err = "เกิดข้อผิดพลาดในการคอมไพล์ไฟล์แม่แบบภาษาไทยที่มีความยาวเกินเจ็ดสิบตัวอักษรเพื่อทดสอบขอบเขตอักขระ";
+        let thai_err =
+            "เกิดข้อผิดพลาดในการคอมไพล์ไฟล์แม่แบบภาษาไทยที่มีความยาวเกินเจ็ดสิบตัวอักษรเพื่อทดสอบขอบเขตอักขระ";
         let mut messages = vec![
             ChatMessage {
                 role: ChatRole::Tool,

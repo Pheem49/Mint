@@ -42,7 +42,8 @@ fn http_json(addr: SocketAddr, method: &str, path: &str, body: Option<Value>) ->
     stream.read_to_string(&mut raw).unwrap();
     let (head, resp_body) = raw.split_once("\r\n\r\n").expect("valid HTTP response");
     let status = head.lines().next().unwrap_or("").to_string();
-    let parsed: Value = serde_json::from_str(resp_body).unwrap_or_else(|_| json!({ "raw": resp_body }));
+    let parsed: Value =
+        serde_json::from_str(resp_body).unwrap_or_else(|_| json!({ "raw": resp_body }));
     (status, parsed)
 }
 
@@ -88,7 +89,10 @@ async fn live_subagent_http_stream_steering_and_individual_stop() {
     let mut reader = BufReader::new(stream_conn);
     let mut header_line = String::new();
     reader.read_line(&mut header_line).unwrap();
-    assert!(header_line.contains("200 OK"), "stream status: {header_line}");
+    assert!(
+        header_line.contains("200 OK"),
+        "stream status: {header_line}"
+    );
     loop {
         let mut h = String::new();
         reader.read_line(&mut h).unwrap();
@@ -185,9 +189,15 @@ async fn live_subagent_http_stream_steering_and_individual_stop() {
         &format!("/api/subagents/live/{enc_tracer}/message"),
         Some(json!({ "message": "Also inspect auth middleware" })),
     );
-    assert!(msg_status.contains("200"), "message status: {msg_status} {msg_resp}");
+    assert!(
+        msg_status.contains("200"),
+        "message status: {msg_status} {msg_resp}"
+    );
     assert_eq!(msg_resp["subagent"]["queuedCount"], 1);
-    println!("[E2E STEER] queued steering message -> queuedCount={}", msg_resp["subagent"]["queuedCount"]);
+    println!(
+        "[E2E STEER] queued steering message -> queuedCount={}",
+        msg_resp["subagent"]["queuedCount"]
+    );
 
     // 5. Inspect full detail via GET `/api/subagents/live/:id`
     let (det_status, det_resp) = http_json(
@@ -197,8 +207,14 @@ async fn live_subagent_http_stream_steering_and_individual_stop() {
         None,
     );
     assert!(det_status.contains("200"));
-    assert_eq!(det_resp["subagent"]["queuedMessages"][0], "Also inspect auth middleware");
-    assert_eq!(det_resp["subagent"]["progress"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        det_resp["subagent"]["queuedMessages"][0],
+        "Also inspect auth middleware"
+    );
+    assert_eq!(
+        det_resp["subagent"]["progress"].as_array().unwrap().len(),
+        2
+    );
 
     // 6. Stop ONLY `tracer` via POST `/api/subagents/live/:id/stop`, verify `reviewer` keeps running!
     let (stop_status, stop_resp) = http_json(
@@ -284,7 +300,10 @@ async fn coop_http_routes_crud_starter_roster_and_dm() {
     );
 
     // 3. Create custom agent + open 1-on-1 DM + delete test agent cleanly
-    let unique = format!("e2e-test-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
+    let unique = format!(
+        "e2e-test-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..6]
+    );
     let (create_status, created) = http_json(
         addr,
         "POST",
@@ -296,7 +315,10 @@ async fn coop_http_routes_crud_starter_roster_and_dm() {
             "systemPrompt": "Verify endpoints."
         })),
     );
-    assert!(create_status.contains("200"), "create agent: {create_status} {created}");
+    assert!(
+        create_status.contains("200"),
+        "create agent: {create_status} {created}"
+    );
     let created_id = created["agent"]["id"].as_str().unwrap().to_string();
 
     let (dm_status, dm_resp) = http_json(

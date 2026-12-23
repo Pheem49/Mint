@@ -96,7 +96,14 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                     }
                     Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
                 },
-                Err(e) => send_error(socket, "400 Bad Request", &format!("Invalid agent payload: {e}")).await,
+                Err(e) => {
+                    send_error(
+                        socket,
+                        "400 Bad Request",
+                        &format!("Invalid agent payload: {e}"),
+                    )
+                    .await
+                }
             },
             _ => send_error(socket, "405 Method Not Allowed", "Method not allowed").await,
         }
@@ -124,7 +131,14 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                     Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
                 }
             }
-            Err(e) => send_error(socket, "400 Bad Request", &format!("Invalid import payload: {e}")).await,
+            Err(e) => {
+                send_error(
+                    socket,
+                    "400 Bad Request",
+                    &format!("Invalid import payload: {e}"),
+                )
+                .await
+            }
         }
         return;
     }
@@ -174,7 +188,14 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                     }
                     Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
                 },
-                Err(e) => send_error(socket, "400 Bad Request", &format!("Invalid room payload: {e}")).await,
+                Err(e) => {
+                    send_error(
+                        socket,
+                        "400 Bad Request",
+                        &format!("Invalid room payload: {e}"),
+                    )
+                    .await
+                }
             },
             _ => send_error(socket, "405 Method Not Allowed", "Method not allowed").await,
         }
@@ -183,18 +204,27 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
 
     if route == "/api/coop/dm" && method == "POST" {
         match serde_json::from_str::<OpenDmBody>(body) {
-            Ok(req) => match store.get_or_create_dm_room(&req.agent_id, req.workspace_path.as_deref()) {
-                Ok(room) => {
-                    send_json_response(
-                        socket,
-                        "200 OK",
-                        &serde_json::json!({ "room": room }).to_string(),
-                    )
-                    .await;
+            Ok(req) => {
+                match store.get_or_create_dm_room(&req.agent_id, req.workspace_path.as_deref()) {
+                    Ok(room) => {
+                        send_json_response(
+                            socket,
+                            "200 OK",
+                            &serde_json::json!({ "room": room }).to_string(),
+                        )
+                        .await;
+                    }
+                    Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
                 }
-                Err(e) => send_error(socket, "400 Bad Request", &e.to_string()).await,
-            },
-            Err(e) => send_error(socket, "400 Bad Request", &format!("Invalid DM payload: {e}")).await,
+            }
+            Err(e) => {
+                send_error(
+                    socket,
+                    "400 Bad Request",
+                    &format!("Invalid DM payload: {e}"),
+                )
+                .await
+            }
         }
         return;
     }
@@ -221,8 +251,12 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                     }
                 }
                 Err(e) => {
-                    send_error(socket, "400 Bad Request", &format!("Invalid session payload: {e}"))
-                        .await
+                    send_error(
+                        socket,
+                        "400 Bad Request",
+                        &format!("Invalid session payload: {e}"),
+                    )
+                    .await
                 }
             },
             "DELETE" => match store.delete_session(&session_id) {
@@ -338,7 +372,12 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             let req = match serde_json::from_str::<StreamMessageBody>(body) {
                 Ok(r) => r,
                 Err(e) => {
-                    send_error(socket, "400 Bad Request", &format!("Invalid stream payload: {e}")).await;
+                    send_error(
+                        socket,
+                        "400 Bad Request",
+                        &format!("Invalid stream payload: {e}"),
+                    )
+                    .await;
                     return;
                 }
             };

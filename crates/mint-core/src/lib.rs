@@ -90,8 +90,8 @@ pub use auth::{
 };
 pub use chat::{
     ChatError, ChatMessage, ChatRequest, ChatResponse, ChatRole, ChatStreamEvent, ContentBlock,
-    ToolCall, ToolSpec, send_background_chat, send_chat, send_chat_with_fallback, stream_chat, stream_chat_events,
-    stream_chat_events_with_fallback, stream_chat_with_fallback,
+    ToolCall, ToolSpec, send_background_chat, send_chat, send_chat_with_fallback, stream_chat,
+    stream_chat_events, stream_chat_events_with_fallback, stream_chat_with_fallback,
 };
 
 pub use auto_shorts::{
@@ -110,11 +110,6 @@ pub use config::{
     DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD, MintConfig, PermissionDecision, PermissionRule,
     ToolCallingMode, config_path, initialize_config, load_config, mint_config_dir,
     permission_decision_for, save_config, set_config_value,
-};
-pub use wiki::{
-    MigrationReport, WikiError, WikiInboxItem, WikiOverview, WikiPage, WikiPageSummary,
-    WikiProfile, WikiSearchHit, WikiStore, WikiStructuralLint, default_wiki_path,
-    detect_repo_wiki_path, migrate_from_sqlite_if_needed, resolve_wiki_path,
 };
 pub use cron::{
     CronError, CronJob, CronJobDraft, CronStore, localize_schedule, start_cron_scheduler,
@@ -152,8 +147,7 @@ pub use linked_folders::{
     LinkedFolder, LinkedFolderDraft, LinkedFolderError, LinkedFolderNote, LinkedFolderStatus,
     add_linked_folder, configured_linked_folders, linked_folder_status, list_linked_folder_notes,
     list_linked_folders, read_linked_folder_note, refresh_linked_folder, remove_linked_folder,
-    update_linked_folder_description,
-    save_linked_folder_note, spawn_linked_folder_note,
+    save_linked_folder_note, spawn_linked_folder_note, update_linked_folder_description,
 };
 pub use mcp::{
     McpError, McpRegistryArgInput, McpRegistryEntry, McpRegistryEnvVar, McpServer, add_mcp_server,
@@ -178,11 +172,10 @@ pub use mic_transcribe::{
 };
 pub use orchestration::{
     ActivePlan, AgentApproval, AgentProgress, AgentResult, ApprovalOutcome, AskUserOption,
-    AskUserQuestion,
-    ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError, PlanTaskItem,
-    RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task, compact_agent_progress,
-    discard_worktree_task, format_turn_failure_message, get_worktree_task_diff, is_dummy_value,
-    is_rate_limit_error, list_worktree_tasks,
+    AskUserQuestion, ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError,
+    PlanTaskItem, RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task,
+    compact_agent_progress, discard_worktree_task, format_turn_failure_message,
+    get_worktree_task_diff, is_dummy_value, is_rate_limit_error, list_worktree_tasks,
     merge_worktree_task, orchestrate_agent_loop, orchestrate_chat,
     orchestrate_chat_events_with_fallback, orchestrate_chat_stream,
     orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback, start_worktree_task,
@@ -245,6 +238,11 @@ pub use video_edit::{
 };
 pub use video_gen::{VideoGenError, VideoGenRequest, VideoGenResponse, generate_video};
 pub use weather::{WeatherError, WeatherReport, weather};
+pub use wiki::{
+    MigrationReport, WikiError, WikiInboxItem, WikiOverview, WikiPage, WikiPageSummary,
+    WikiProfile, WikiSearchHit, WikiStore, WikiStructuralLint, default_wiki_path,
+    detect_repo_wiki_path, migrate_from_sqlite_if_needed, resolve_wiki_path,
+};
 pub mod api_server;
 pub use api_server::start_api_server;
 pub use channels::start_channels;

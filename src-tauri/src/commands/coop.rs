@@ -126,8 +126,7 @@ pub(crate) async fn coop_rename_session(
 
 #[tauri::command]
 pub(crate) async fn coop_delete_session(session_id: String) -> Result<bool, String> {
-    with_coop_store(move |store| store.delete_session(&session_id).map_err(|e| e.to_string()))
-        .await
+    with_coop_store(move |store| store.delete_session(&session_id).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]

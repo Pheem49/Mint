@@ -32,8 +32,7 @@ use repeated_failures::RepeatedFailures;
 
 use crate::chat::{
     ChatMessage, ChatRole, ChatStreamEvent, ContentBlock, send_background_chat,
-    send_chat_with_fallback,
-    stream_chat_events_with_fallback,
+    send_chat_with_fallback, stream_chat_events_with_fallback,
 };
 use crate::code_tools::{
     CodeEdit, apply_code_edits, build_code_patch, list_code_files, propose_code_edits,
@@ -64,12 +63,12 @@ mod request_builder;
 mod stream_retry;
 pub mod worktree_tasks;
 
-pub use agent_loop::{orchestrate_agent_loop, scope_system_prompt_override};
 #[allow(unused_imports)]
 use agent_loop::{
     COMPACTION_KEEP_RECENT_STEPS, MAX_OBSERVATION_BYTES, MAX_RETAINED_IMAGE_STEPS, dispatch_swarm,
     plan_mode_allows, provider_truncated_response,
 };
+pub use agent_loop::{orchestrate_agent_loop, scope_system_prompt_override};
 pub use request_builder::resolve_github_links;
 pub(crate) use request_builder::{build_user_content_blocks, truncate_for_context};
 use request_builder::{

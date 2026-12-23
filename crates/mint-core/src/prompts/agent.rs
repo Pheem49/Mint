@@ -190,10 +190,16 @@ fn build_cli_agent_system_prompt(
         );
     }
     if is_enabled("weather") {
-        mint_actions.push("- weather: {\"city\":\"location\"} (copy ```weather_json block into final reply)".to_string());
+        mint_actions.push(
+            "- weather: {\"city\":\"location\"} (copy ```weather_json block into final reply)"
+                .to_string(),
+        );
     }
     if is_enabled("stock") {
-        mint_actions.push("- stock: {\"query\":\"ticker or name\"} (copy ```stock_json block into final reply)".to_string());
+        mint_actions.push(
+            "- stock: {\"query\":\"ticker or name\"} (copy ```stock_json block into final reply)"
+                .to_string(),
+        );
     }
     if is_enabled("calculation") {
         mint_actions.push("- calculation: {\"expression\":\"math expr\"} (copy ```calculation_json block into final reply)".to_string());
@@ -205,7 +211,10 @@ fn build_cli_agent_system_prompt(
         mint_actions.push("- generate_image: {\"prompt\":\"...\",\"aspectRatio\":\"1:1\"} (copy ```image_gen_json block into final reply)".to_string());
     }
     if is_enabled("generate_video") {
-        mint_actions.push("- generate_video: {\"prompt\":\"...\",\"aspectRatio\":\"16:9\",\"duration\":5}".to_string());
+        mint_actions.push(
+            "- generate_video: {\"prompt\":\"...\",\"aspectRatio\":\"16:9\",\"duration\":5}"
+                .to_string(),
+        );
     }
     if is_enabled("memory_recall") {
         mint_actions.push("- memory_recall: {\"query\":\"past facts/conversations\",\"page\":\"optional pages/topic.md\"}".to_string());
@@ -214,10 +223,14 @@ fn build_cli_agent_system_prompt(
         mint_actions.push("- memory_write: {\"action\":\"write_page|update_profile|append_inbox|delete_page\",\"path\":\"pages/topic.md\",\"title\":\"Title\",\"content\":\"Markdown body\"}".to_string());
     }
     if is_enabled("note_write") {
-        mint_actions.push("- note_write: {\"path\":\"filename.md\",\"fileContent\":\"...\"}".to_string());
+        mint_actions
+            .push("- note_write: {\"path\":\"filename.md\",\"fileContent\":\"...\"}".to_string());
     }
     if !config.avatar_token.is_empty() && is_enabled("avatar_signal") {
-        mint_actions.push("- avatar_signal: {\"emotions\":{\"joy\":\"high\"},\"action\":\"greeting\"}".to_string());
+        mint_actions.push(
+            "- avatar_signal: {\"emotions\":{\"joy\":\"high\"},\"action\":\"greeting\"}"
+                .to_string(),
+        );
     }
 
     let enabled_mcp_servers: String = if let Some(pin) = pinned_mcp_server {

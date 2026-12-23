@@ -844,7 +844,10 @@ pub fn format_usage_markdown(report: &ProviderUsageReport) -> String {
         return "No CLI subscription quota providers detected yet.\n\nInstall `agy` (Antigravity), `codex`, or `opencode` CLI to view live usage, or run `/usage stats [7d|30d|all]` for token & cost analytics.".to_string();
     }
 
-    let mut lines = vec!["### Subscription Quota & CLI Usage".to_string(), String::new()];
+    let mut lines = vec![
+        "### Subscription Quota & CLI Usage".to_string(),
+        String::new(),
+    ];
     for card in &report.providers {
         lines.push(format!("#### {} (`{}`)", card.label, card.source));
         if let Some(err) = &card.error {
@@ -1167,6 +1170,9 @@ mod tests {
         assert_eq!(parsed.top_models.len(), 2);
         // Sorted by total_tokens descending
         assert_eq!(parsed.top_models[0].model, "opencode/subq-savant-1.4-free");
-        assert_eq!(parsed.top_models[1].model, "opencode/deepseek-v4.1-flash-free");
+        assert_eq!(
+            parsed.top_models[1].model,
+            "opencode/deepseek-v4.1-flash-free"
+        );
     }
 }

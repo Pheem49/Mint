@@ -168,7 +168,9 @@ pub(super) fn openai_responses_payload(
     Ok(payload)
 }
 
-fn openai_responses_input_items(messages: &[ChatMessage]) -> Result<(String, Vec<Value>), ChatError> {
+fn openai_responses_input_items(
+    messages: &[ChatMessage],
+) -> Result<(String, Vec<Value>), ChatError> {
     let mut system_parts = Vec::new();
     let mut items = Vec::new();
 
@@ -531,7 +533,9 @@ impl ResponsesStreamState {
                         .or_else(|| {
                             val.get("output_index")
                                 .and_then(Value::as_u64)
-                                .and_then(|i| self.item_to_call_idx.get(&format!("idx:{i}")).copied())
+                                .and_then(|i| {
+                                    self.item_to_call_idx.get(&format!("idx:{i}")).copied()
+                                })
                         });
                     if let Some(idx) = target_idx
                         && let Some(call) = self.calls.get_mut(idx)

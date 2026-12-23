@@ -95,13 +95,19 @@ pub(super) fn cmd_memory(rest: &str, config: &MintConfig, workspace: &Path) -> S
         }
         "profile" => match wiki.read_profile() {
             Ok(p) => {
-                let name = if p.name.is_empty() { "(unset)" } else { &p.name };
+                let name = if p.name.is_empty() {
+                    "(unset)"
+                } else {
+                    &p.name
+                };
                 let prefs = if p.preferences.is_empty() {
                     "_No preferences set yet._"
                 } else {
                     &p.preferences
                 };
-                message(format!("🧠 **Profile (`profile.md`)**\n\n- **Name**: {name}\n\n{prefs}"))
+                message(format!(
+                    "🧠 **Profile (`profile.md`)**\n\n- **Name**: {name}\n\n{prefs}"
+                ))
             }
             Err(e) => error(e),
         },
@@ -135,9 +141,7 @@ pub(super) fn cmd_memory(rest: &str, config: &MintConfig, workspace: &Path) -> S
             Err(e) => error(e),
         },
         "inbox" => match wiki.list_inbox() {
-            Ok(items) if items.is_empty() => {
-                message("📥 Wiki inbox is empty.")
-            }
+            Ok(items) if items.is_empty() => message("📥 Wiki inbox is empty."),
             Ok(items) => {
                 let rows = items
                     .iter()
@@ -176,7 +180,9 @@ pub(super) fn cmd_memory(rest: &str, config: &MintConfig, workspace: &Path) -> S
                     && lint.orphan_pages.is_empty()
                     && lint.empty_pages.is_empty()
                 {
-                    out.push_str("\n✅ No broken `[[wikilinks]]`, orphan pages, or empty pages found.");
+                    out.push_str(
+                        "\n✅ No broken `[[wikilinks]]`, orphan pages, or empty pages found.",
+                    );
                 } else {
                     if !lint.broken_links.is_empty() {
                         out.push_str("\n**Broken `[[wikilinks]]`:**\n");
@@ -241,17 +247,26 @@ pub(super) fn cmd_memory(rest: &str, config: &MintConfig, workspace: &Path) -> S
         "promote" if !args.is_empty() => {
             let items = wiki.list_inbox().unwrap_or_default();
             if let Some(target) = items.into_iter().find(|i| i.id == args) {
-                match wiki.append_inbox("promote", None, target.workspace.as_deref(), &target.content) {
+                match wiki.append_inbox(
+                    "promote",
+                    None,
+                    target.workspace.as_deref(),
+                    &target.content,
+                ) {
                     Ok(_) => {
                         let _ = wiki.delete_inbox_items(&[target.id]);
-                        message(format!("🧠 Promoted `{args}` from subagent inbox to main inbox. Run `/memory ingest` to compile."))
+                        message(format!(
+                            "🧠 Promoted `{args}` from subagent inbox to main inbox. Run `/memory ingest` to compile."
+                        ))
                     }
                     Err(e) => error(e),
                 }
             } else if let Ok(id) = args.parse::<i64>() {
                 match store.promote_fact(id) {
                     Ok(true) => message(format!("🧠 Promoted legacy fact {id} to shared memory.")),
-                    Ok(false) => message(format!("No inbox item or subagent fact matched `{args}`.")),
+                    Ok(false) => {
+                        message(format!("No inbox item or subagent fact matched `{args}`."))
+                    }
                     Err(e) => error(e),
                 }
             } else {
@@ -385,10 +400,14 @@ pub(super) fn cmd_cron(rest: &str, workspace: &Path) -> SlashResponse {
         "edit" => {
             let fields: Vec<&str> = args.splitn(5, '|').map(str::trim).collect();
             let (id, name, schedule, task, ws) = match fields.as_slice() {
-                [id, n, s, t] if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() => {
+                [id, n, s, t]
+                    if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() =>
+                {
                     (*id, *n, *s, *t, workspace.to_path_buf())
                 }
-                [id, n, s, t, w] if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() => {
+                [id, n, s, t, w]
+                    if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() =>
+                {
                     let p = if w.is_empty() {
                         workspace.to_path_buf()
                     } else {
@@ -402,7 +421,13 @@ pub(super) fn cmd_cron(rest: &str, workspace: &Path) -> SlashResponse {
                     );
                 }
             };
-            match store.update(id, name.to_string(), schedule.to_string(), task.to_string(), ws) {
+            match store.update(
+                id,
+                name.to_string(),
+                schedule.to_string(),
+                task.to_string(),
+                ws,
+            ) {
                 Ok(Some(job)) => SlashResponse::Applied {
                     markdown: format!(
                         "⏰ Updated cron job `{}` — next run: {}",
@@ -479,7 +504,10 @@ pub(super) fn cmd_link(rest: &str) -> SlashResponse {
         }
         "describe" | "edit" => {
             let (name, desc) = match args.split_once('|') {
-                Some((n, d)) => (n.trim(), Some(d.trim().to_string()).filter(|s| !s.is_empty())),
+                Some((n, d)) => (
+                    n.trim(),
+                    Some(d.trim().to_string()).filter(|s| !s.is_empty()),
+                ),
                 None => (args.trim(), None),
             };
             if name.is_empty() {

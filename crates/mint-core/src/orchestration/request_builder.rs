@@ -127,9 +127,7 @@ pub(super) fn construct_system_prompt(
     // Keep system prompts static across turns so KV/prompt caches stay 100% valid.
     // Only the static user profile is attached here; cross-session facts and past
     // conversations are retrieved on-demand via the `memory_recall` tool.
-    if !config.active_ollama_has_custom_system()
-        && !config.is_small_local_model()
-    {
+    if !config.active_ollama_has_custom_system() && !config.is_small_local_model() {
         if let Some(profile) = render_static_profile_context(memory) {
             system_prompt = format!("{}\n\n{}", system_prompt.trim(), profile);
         }
@@ -139,12 +137,8 @@ pub(super) fn construct_system_prompt(
     }
     let (transcript_limit, transcript_max_chars) = transcript_budget_for_config(config);
     if !system_prompt_native
-        && let Some(transcript) = render_conversation_transcript(
-            memory,
-            chat_id,
-            transcript_limit,
-            transcript_max_chars,
-        )
+        && let Some(transcript) =
+            render_conversation_transcript(memory, chat_id, transcript_limit, transcript_max_chars)
     {
         system_prompt = format!(
             "{}\n\nRecent conversation context:\n{}",
@@ -231,12 +225,8 @@ pub(super) fn enrich_request_with_custom_persona(
     let (transcript_limit, transcript_max_chars) = transcript_budget_for_config(config);
     if !supports_structured_messages
         && enriched.messages.is_none()
-        && let Some(transcript) = render_conversation_transcript(
-            memory,
-            &chat_id,
-            transcript_limit,
-            transcript_max_chars,
-        )
+        && let Some(transcript) =
+            render_conversation_transcript(memory, &chat_id, transcript_limit, transcript_max_chars)
     {
         enriched.system_instruction = format!(
             "{}\n\nRecent conversation context:\n{}",

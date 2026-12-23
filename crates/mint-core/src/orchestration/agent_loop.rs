@@ -2093,8 +2093,7 @@ fn promote_plan_mode_finish_if_needed(
     if !plan_mode || provider_truncated || decision.action != "finish" {
         return false;
     }
-    let (inline_thought, cleaned) =
-        crate::chat::extract_think_tag(decision.input.summary.trim());
+    let (inline_thought, cleaned) = crate::chat::extract_think_tag(decision.input.summary.trim());
     let plan = cleaned.trim();
     if plan.is_empty() {
         return false;
@@ -2124,12 +2123,23 @@ mod plan_mode_promotion_tests {
                 ..AgentInput::default()
             },
         };
-        assert!(!promote_plan_mode_finish_if_needed(false, false, &mut decision));
+        assert!(!promote_plan_mode_finish_if_needed(
+            false,
+            false,
+            &mut decision
+        ));
         assert_eq!(decision.action, "finish");
 
-        assert!(promote_plan_mode_finish_if_needed(true, false, &mut decision));
+        assert!(promote_plan_mode_finish_if_needed(
+            true,
+            false,
+            &mut decision
+        ));
         assert_eq!(decision.action, "exit_plan_mode");
-        assert_eq!(decision.input.plan, "## Plan\n1. Update SEO\n2. Verify build");
+        assert_eq!(
+            decision.input.plan,
+            "## Plan\n1. Update SEO\n2. Verify build"
+        );
         assert!(decision.input.summary.is_empty());
     }
 
@@ -2143,7 +2153,11 @@ mod plan_mode_promotion_tests {
                 ..AgentInput::default()
             },
         };
-        assert!(!promote_plan_mode_finish_if_needed(true, true, &mut decision));
+        assert!(!promote_plan_mode_finish_if_needed(
+            true,
+            true,
+            &mut decision
+        ));
         assert_eq!(decision.action, "finish");
         assert!(decision.input.summary.contains("output-length limit"));
         assert!(decision.input.plan.is_empty());
@@ -2156,7 +2170,11 @@ mod plan_mode_promotion_tests {
             action: "finish".into(),
             input: AgentInput::default(),
         };
-        assert!(!promote_plan_mode_finish_if_needed(true, false, &mut empty_finish));
+        assert!(!promote_plan_mode_finish_if_needed(
+            true,
+            false,
+            &mut empty_finish
+        ));
         assert_eq!(empty_finish.action, "finish");
 
         let mut read_action = AgentDecision {
@@ -2167,7 +2185,11 @@ mod plan_mode_promotion_tests {
                 ..AgentInput::default()
             },
         };
-        assert!(!promote_plan_mode_finish_if_needed(true, false, &mut read_action));
+        assert!(!promote_plan_mode_finish_if_needed(
+            true,
+            false,
+            &mut read_action
+        ));
         assert_eq!(read_action.action, "read_file");
     }
 

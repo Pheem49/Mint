@@ -493,7 +493,12 @@ pub enum AgentProgress {
         subagent: String,
         profile: String,
         task: String,
-        #[serde(default, rename = "subagentId", alias = "subagent_id", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            rename = "subagentId",
+            alias = "subagent_id",
+            skip_serializing_if = "Option::is_none"
+        )]
         subagent_id: Option<String>,
         #[serde(default)]
         background: bool,
@@ -506,7 +511,12 @@ pub enum AgentProgress {
         steps: u32,
         #[serde(default, alias = "summary_preview", rename = "summaryPreview")]
         summary_preview: String,
-        #[serde(default, rename = "subagentId", alias = "subagent_id", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            rename = "subagentId",
+            alias = "subagent_id",
+            skip_serializing_if = "Option::is_none"
+        )]
         subagent_id: Option<String>,
     },
 }
@@ -823,7 +833,9 @@ mod failure_format_tests {
         assert!(is_rate_limit_error(
             "CLI 'agy' failed: RESOURCE_EXHAUSTED: Five hour limit reached (resets in 46m)"
         ));
-        assert!(is_rate_limit_error("API returned HTTP 429 Too Many Requests"));
+        assert!(is_rate_limit_error(
+            "API returned HTTP 429 Too Many Requests"
+        ));
         assert!(!is_rate_limit_error("Connection refused"));
 
         let formatted = format_turn_failure_message(

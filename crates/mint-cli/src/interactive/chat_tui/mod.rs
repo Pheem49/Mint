@@ -13,10 +13,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{
-        Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-        Wrap,
-    },
+    widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
 };
 use std::io::{self, Write};
 use std::path::Path;
@@ -72,11 +69,11 @@ use self::{
     dialog::{resume_picker_lines, theme_picker_lines},
     models_popup::{ModelsPopupClickTarget, ModelsPopupMouseAction},
     render::{ActivityToggleTarget, PromptJumpTarget, RenderAreas, mod_layout},
-    state::QueueTrayAction,
     selection::{
         CopyMethod, MouseSelection, ScreenPoint, TextClipboard, TranscriptSelection,
         apply_mouse_selection, input_index_at, selected_cells_match, selected_screen_text,
     },
+    state::QueueTrayAction,
     state::clip_text,
     thought::{ThinkingSegment, shimmer_thinking_line, thought_tail},
     transcript::{TranscriptLayout, highlighted_user_content},
@@ -492,7 +489,8 @@ impl ChatTui {
                     self.transcript_selection = None;
                     let pos = Position::new(point.column, point.row);
                     if allow_coop_actions
-                        && let Some(action) = resolve_coop_left_click(&self.visible_coop_targets, pos)
+                        && let Some(action) =
+                            resolve_coop_left_click(&self.visible_coop_targets, pos)
                     {
                         match action {
                             CoopUiAction::Mention(handle) => state.insert_coop_mention(&handle),

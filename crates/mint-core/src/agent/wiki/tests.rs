@@ -140,7 +140,11 @@ fn repo_local_mint_wiki_override_is_discovered() {
     let global_wiki = WikiStore::open(&global_dir).expect("open global wiki");
     let ws = repo_dir.to_string_lossy().to_string();
     let pages = global_wiki.list_pages(Some(&ws)).expect("list pages");
-    assert!(pages.iter().any(|p| p.is_repo_local && p.path == "repo:pages/deploy.md"));
+    assert!(
+        pages
+            .iter()
+            .any(|p| p.is_repo_local && p.path == "repo:pages/deploy.md")
+    );
 
     let hits = global_wiki
         .search("cargo build", Some(&ws), 5)
@@ -165,10 +169,23 @@ fn migrates_legacy_sqlite_profile_and_facts_once() {
         .add_fact("user", None, "Lives in Bangkok", None, None)
         .unwrap();
     memory
-        .add_fact("project", Some("/work/mint-cli"), "Uses Rust 2024", None, None)
+        .add_fact(
+            "project",
+            Some("/work/mint-cli"),
+            "Uses Rust 2024",
+            None,
+            None,
+        )
         .unwrap();
     memory
-        .add_fact_for_agent("user", None, "Subagent draft", None, None, Some("researcher"))
+        .add_fact_for_agent(
+            "user",
+            None,
+            "Subagent draft",
+            None,
+            None,
+            Some("researcher"),
+        )
         .unwrap();
 
     let wiki = WikiStore::open(&wiki_dir).expect("open wiki");
@@ -184,7 +201,11 @@ fn migrates_legacy_sqlite_profile_and_facts_once() {
 
     let pages = wiki.list_pages(None).unwrap();
     assert!(pages.iter().any(|p| p.path == "pages/user-notes.md"));
-    assert!(pages.iter().any(|p| p.path == "projects/mint-cli/overview.md"));
+    assert!(
+        pages
+            .iter()
+            .any(|p| p.path == "projects/mint-cli/overview.md")
+    );
 
     let inbox = wiki.list_inbox().unwrap();
     assert_eq!(inbox.len(), 1);

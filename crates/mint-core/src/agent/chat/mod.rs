@@ -30,8 +30,8 @@ pub use ollama::{
 };
 use openai::*;
 pub use opencode::{
-    OPENCODE_ZEN_DEFAULT_MODEL, OPENCODE_ZEN_MODELS_URL, OpenCodeZenModelInfo,
-    OpenCodeZenProtocol, fetch_opencode_zen_models_cached, invalidate_opencode_zen_models_cache,
+    OPENCODE_ZEN_DEFAULT_MODEL, OPENCODE_ZEN_MODELS_URL, OpenCodeZenModelInfo, OpenCodeZenProtocol,
+    fetch_opencode_zen_models_cached, invalidate_opencode_zen_models_cache,
     is_opencode_zen_free_model, normalize_opencode_zen_model_id, opencode_zen_context_window,
     resolve_opencode_zen_route,
 };
@@ -330,7 +330,10 @@ where
         Ok(r) => return Ok((r, None)),
         Err(e) if !is_recoverable(&e) => return Err(e),
         Err(e) => {
-            crate::log_background_warning(format!("Ollama stream chat failed, falling back: {:?}", e));
+            crate::log_background_warning(format!(
+                "Ollama stream chat failed, falling back: {:?}",
+                e
+            ));
             e
         }
     };

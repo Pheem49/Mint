@@ -6,12 +6,15 @@ use mint_core::coop::{
 };
 
 use super::*;
-use crate::interactive::chat_tui::{
-    CoopMemberBadge, CoopViewContext, format_coop_speaker_header,
-};
+use crate::interactive::chat_tui::{CoopMemberBadge, CoopViewContext, format_coop_speaker_header};
 
 fn format_effort_label(effort: &str) -> &'static str {
-    match effort.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+    match effort
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .as_str()
+    {
         "low" => "Low",
         "high" => "High",
         "extra_high" | "extra" => "Extra High",
@@ -21,8 +24,7 @@ fn format_effort_label(effort: &str) -> &'static str {
 
 fn format_agent_model_summary(config: &mint_core::MintConfig, agent: &CoopAgent) -> String {
     let eff = config_for_agent(config, agent);
-    let provider_label =
-        mint_core::slash::models::provider_display_name(&eff, &eff.ai_provider);
+    let provider_label = mint_core::slash::models::provider_display_name(&eff, &eff.ai_provider);
     let model = eff.active_model().trim();
     let short_model = model.rsplit('/').next().unwrap_or(model);
     let (thinking_on, effort) = eff.resolved_thinking();
@@ -156,9 +158,13 @@ fn enter_coop_room_session(
     explicit_session_id: Option<&str>,
 ) {
     let same_room = session.active_coop_room.as_deref() == Some(room.id.as_str());
-    let candidate_sid = explicit_session_id
-        .map(str::to_string)
-        .or_else(|| if same_room { session.active_coop_session.clone() } else { None });
+    let candidate_sid = explicit_session_id.map(str::to_string).or_else(|| {
+        if same_room {
+            session.active_coop_session.clone()
+        } else {
+            None
+        }
+    });
     let active_sess = candidate_sid
         .as_deref()
         .and_then(|sid| store.get_session(sid).ok().flatten())
@@ -234,11 +240,8 @@ fn enter_coop_room_session(
                 CoopSenderKind::Agent => {
                     let name = msg.agent_name.as_deref().unwrap_or("Agent");
                     let role = msg.agent_role.as_deref().unwrap_or("Agent");
-                    let header = format_coop_speaker_header(
-                        name,
-                        role,
-                        msg.model.as_deref().unwrap_or(""),
-                    );
+                    let header =
+                        format_coop_speaker_header(name, role, msg.model.as_deref().unwrap_or(""));
                     let color = msg.agent_color.as_deref().unwrap_or("#10b981");
                     ui.push_coop_message(&header, color, &msg.content);
                 }
@@ -424,12 +427,9 @@ async fn prompt_agent_provider_and_model(
     // Full-Screen TUI: open the native Mint `/models` bottom drawer (provider tabs,
     // global search, Thinking Effort pills Off/Low/Med/High/XHigh, auth switch, refresh,
     // and full mouse interaction) without overwriting Mint's global active chat model.
-    if let Ok(Some(picked)) = ui.pick_model_popup(
-        &mut session.config,
-        title,
-        initial_provider,
-        initial_model,
-    ) {
+    if let Ok(Some(picked)) =
+        ui.pick_model_popup(&mut session.config, title, initial_provider, initial_model)
+    {
         return picked.map(|sel| (Some(sel.provider), Some(sel.model)));
     }
 
@@ -445,16 +445,48 @@ async fn prompt_agent_provider_and_model(
     };
 
     let mut provider_options: Vec<(String, String, String)> = vec![
-        (String::new(), "Follow Mint Active Model".into(), default_desc),
-        ("gemini".into(), mint_core::slash::models::provider_display_name(&session.config, "gemini"), "gemini".into()),
-        ("anthropic".into(), mint_core::slash::models::provider_display_name(&session.config, "anthropic"), "anthropic".into()),
-        ("openai".into(), mint_core::slash::models::provider_display_name(&session.config, "openai"), "openai".into()),
-        ("opencode".into(), mint_core::slash::models::provider_display_name(&session.config, "opencode"), "opencode".into()),
-        ("openrouter".into(), "OpenRouter".into(), "openrouter".into()),
+        (
+            String::new(),
+            "Follow Mint Active Model".into(),
+            default_desc,
+        ),
+        (
+            "gemini".into(),
+            mint_core::slash::models::provider_display_name(&session.config, "gemini"),
+            "gemini".into(),
+        ),
+        (
+            "anthropic".into(),
+            mint_core::slash::models::provider_display_name(&session.config, "anthropic"),
+            "anthropic".into(),
+        ),
+        (
+            "openai".into(),
+            mint_core::slash::models::provider_display_name(&session.config, "openai"),
+            "openai".into(),
+        ),
+        (
+            "opencode".into(),
+            mint_core::slash::models::provider_display_name(&session.config, "opencode"),
+            "opencode".into(),
+        ),
+        (
+            "openrouter".into(),
+            "OpenRouter".into(),
+            "openrouter".into(),
+        ),
         ("deepseek".into(), "DeepSeek".into(), "deepseek".into()),
-        ("huggingface".into(), "Hugging Face".into(), "huggingface".into()),
+        (
+            "huggingface".into(),
+            "Hugging Face".into(),
+            "huggingface".into(),
+        ),
         ("ollama".into(), "Ollama".into(), "ollama".into()),
-        ("local_openai".into(), "LM Studio / Local".into(), "local_openai".into()),
+        (
+            "local_openai".into(),
+            "LM Studio / Local".into(),
+            "local_openai".into(),
+        ),
     ];
     for cp in &session.config.custom_providers {
         let pid = format!("custom:{}", cp.id);
@@ -585,8 +617,14 @@ fn prompt_agent_tools(
     existing_tools: Option<&[String]>,
 ) -> Option<Vec<String>> {
     let mut choices = vec![
-        ChoiceItem::new("Full Agentic", "Files, shell, web search, and MCP (serialized write lane)"),
-        ChoiceItem::new("Read-Only + Web Search", "Parallel-safe analysis without file writes or shell"),
+        ChoiceItem::new(
+            "Full Agentic",
+            "Files, shell, web search, and MCP (serialized write lane)",
+        ),
+        ChoiceItem::new(
+            "Read-Only + Web Search",
+            "Parallel-safe analysis without file writes or shell",
+        ),
     ];
     let has_custom = existing_tools.is_some_and(|t| {
         let ro = default_read_only_tools();
@@ -598,7 +636,11 @@ fn prompt_agent_tools(
             "Preserve imported custom tool list",
         ));
     }
-    match ui.prompt_choice("Tool Permissions", "Choose tool access for this teammate:", &choices) {
+    match ui.prompt_choice(
+        "Tool Permissions",
+        "Choose tool access for this teammate:",
+        &choices,
+    ) {
         Ok(Some(0)) => None,
         Ok(Some(1)) => Some(default_read_only_tools()),
         Ok(Some(2)) if has_custom => existing_tools.map(|t| t.to_vec()),
@@ -606,11 +648,7 @@ fn prompt_agent_tools(
     }
 }
 
-fn handle_import_subagent(
-    session: &InteractiveSession,
-    ui: &mut dyn CommandUi,
-    store: &CoopStore,
-) {
+fn handle_import_subagent(session: &InteractiveSession, ui: &mut dyn CommandUi, store: &CoopStore) {
     let subagents = mint_core::subagents::list_subagents(Some(&session.current_dir));
     if subagents.is_empty() {
         ui.push_notice("No subagents found to import.");
@@ -705,7 +743,10 @@ fn handle_create_room(
             "Routing Mode",
             "How should agents coordinate in this channel?",
             &[
-                ChoiceItem::new("Lead-led", "Team Lead splits work and delegates in parallel"),
+                ChoiceItem::new(
+                    "Lead-led",
+                    "Team Lead splits work and delegates in parallel",
+                ),
                 ChoiceItem::new("Broadcast", "Auto-pick relevant teammates per message"),
             ],
         )
@@ -739,14 +780,9 @@ async fn handle_create_agent(
     ui: &mut dyn CommandUi,
     store: &CoopStore,
 ) {
-    let Some((provider, model)) = prompt_agent_provider_and_model(
-        session,
-        ui,
-        "Select Model · New AI Teammate",
-        None,
-        None,
-    )
-    .await
+    let Some((provider, model)) =
+        prompt_agent_provider_and_model(session, ui, "Select Model · New AI Teammate", None, None)
+            .await
     else {
         return;
     };
@@ -769,7 +805,11 @@ async fn handle_create_agent(
         .filter(|s| !s.is_empty())
         .unwrap_or(default_handle);
     let role = ui
-        .prompt_text("Agent Role", "Role badge (e.g. Builder, Research)", Some("Specialist"))
+        .prompt_text(
+            "Agent Role",
+            "Role badge (e.g. Builder, Research)",
+            Some("Specialist"),
+        )
         .ok()
         .flatten()
         .unwrap_or_else(|| "Specialist".into());
@@ -798,7 +838,10 @@ async fn handle_create_agent(
             if let Some(active_id) = session.active_coop_room.clone()
                 && let Ok(Some(active_room)) = store.get_room(&active_id)
                 && active_room.kind == CoopRoomKind::Channel
-                && !active_room.member_agent_ids.iter().any(|id| id == &agent.id)
+                && !active_room
+                    .member_agent_ids
+                    .iter()
+                    .any(|id| id == &agent.id)
             {
                 let mut next_members = active_room.member_agent_ids.clone();
                 next_members.push(agent.id.clone());
@@ -838,9 +881,15 @@ async fn handle_new_menu(
         "New in Co-op",
         "Create a team channel, add an AI teammate, or import a subagent:",
         &[
-            ChoiceItem::new("+ New AI Teammate", "Add an AI teammate with provider, model, and role"),
+            ChoiceItem::new(
+                "+ New AI Teammate",
+                "Add an AI teammate with provider, model, and role",
+            ),
             ChoiceItem::new("+ New Team Channel", "Create a multi-agent Co-op channel"),
-            ChoiceItem::new("Import Subagent (.md)", "Import an existing .agents/subagents/ or mint-agents/ profile"),
+            ChoiceItem::new(
+                "Import Subagent (.md)",
+                "Import an existing .agents/subagents/ or mint-agents/ profile",
+            ),
         ],
     ) else {
         return;
@@ -952,7 +1001,11 @@ async fn handle_edit_agent(
     let (_, next_handle, next_color) = provider_identity(next_effective);
     let tools = prompt_agent_tools(ui, agent.tools.as_deref());
     let prompt = ui
-        .prompt_text("System Prompt", "Persona & instructions", Some(&agent.system_prompt))
+        .prompt_text(
+            "System Prompt",
+            "Persona & instructions",
+            Some(&agent.system_prompt),
+        )
         .ok()
         .flatten()
         .unwrap_or_else(|| agent.system_prompt.clone());
@@ -997,7 +1050,10 @@ fn handle_delete_agent(
     agent: &CoopAgent,
 ) {
     if ui
-        .prompt_confirm(&format!("Delete agent {} (@{})?", agent.name, agent.handle), false)
+        .prompt_confirm(
+            &format!("Delete agent {} (@{})?", agent.name, agent.handle),
+            false,
+        )
         .unwrap_or(false)
     {
         match store.delete_agent(&agent.id) {
@@ -1050,7 +1106,10 @@ async fn handle_agent_action_menu(
     if let Some(active_id) = session.active_coop_room.as_deref()
         && let Ok(Some(active_room)) = store.get_room(active_id)
         && active_room.kind == CoopRoomKind::Channel
-        && active_room.member_agent_ids.iter().any(|id| id == &agent.id)
+        && active_room
+            .member_agent_ids
+            .iter()
+            .any(|id| id == &agent.id)
         && active_room.member_agent_ids.len() > 1
     {
         choices.push(ChoiceItem::new(
@@ -1110,10 +1169,7 @@ async fn handle_agent_action_menu(
             match store.save_room(&draft) {
                 Ok(updated) => {
                     enter_coop_room(session, ui, store, &updated);
-                    ui.push_notice(format!(
-                        "Removed @{} from #{}.",
-                        agent.handle, updated.name
-                    ));
+                    ui.push_notice(format!("Removed @{} from #{}.", agent.handle, updated.name));
                 }
                 Err(err) => ui.push_notice(format!("Failed to remove agent from channel: {err}")),
             }
@@ -1138,11 +1194,19 @@ async fn handle_manage_agents(
         .map(|a| {
             ChoiceItem::new(
                 format!("@{} · {}", a.handle, a.name),
-                format!("{} · {}", a.role, format_agent_model_summary(&session.config, a)),
+                format!(
+                    "{} · {}",
+                    a.role,
+                    format_agent_model_summary(&session.config, a)
+                ),
             )
         })
         .collect();
-    let Ok(Some(idx)) = ui.prompt_choice("Manage Agents", "Select an agent to edit or delete:", &choices) else {
+    let Ok(Some(idx)) = ui.prompt_choice(
+        "Manage Agents",
+        "Select an agent to edit or delete:",
+        &choices,
+    ) else {
         return;
     };
     let Some(agent) = agents.get(idx) else {
@@ -1175,7 +1239,11 @@ fn handle_manage_rooms(
             )
         })
         .collect();
-    let Ok(Some(idx)) = ui.prompt_choice("Manage Channels", "Select a channel to edit or delete:", &choices) else {
+    let Ok(Some(idx)) = ui.prompt_choice(
+        "Manage Channels",
+        "Select a channel to edit or delete:",
+        &choices,
+    ) else {
         return;
     };
     let Some(room) = channels.get(idx).copied() else {
@@ -1187,7 +1255,10 @@ fn handle_manage_rooms(
         &[
             ChoiceItem::new("Manage Members", "Add or remove teammates in this channel"),
             ChoiceItem::new("Edit Channel", "Update name, topic, and routing mode"),
-            ChoiceItem::new("Delete Channel", "Remove this channel and its message history"),
+            ChoiceItem::new(
+                "Delete Channel",
+                "Remove this channel and its message history",
+            ),
         ],
     ) else {
         return;
@@ -1205,7 +1276,11 @@ fn handle_manage_rooms(
                 let mark = if in_room { "[✓ Member]" } else { "[  Add  ]" };
                 ChoiceItem::new(
                     format!("{mark} @{} · {}", a.handle, a.name),
-                    format!("{} · {}", a.role, format_agent_model_summary(&session.config, a)),
+                    format!(
+                        "{} · {}",
+                        a.role,
+                        format_agent_model_summary(&session.config, a)
+                    ),
                 )
             })
             .collect();
@@ -1292,13 +1367,20 @@ fn handle_manage_rooms(
             "Routing Mode",
             "How should agents coordinate in this channel?",
             &[
-                ChoiceItem::new("Lead-led", "Team Lead splits work and delegates in parallel"),
+                ChoiceItem::new(
+                    "Lead-led",
+                    "Team Lead splits work and delegates in parallel",
+                ),
                 ChoiceItem::new("Broadcast", "Auto-pick relevant teammates per message"),
             ],
         )
         .ok()
         .flatten()
-        .unwrap_or(if room.routing_mode == CoopRoutingMode::Broadcast { 1 } else { 0 });
+        .unwrap_or(if room.routing_mode == CoopRoutingMode::Broadcast {
+            1
+        } else {
+            0
+        });
     let routing_mode = if mode_idx == 1 {
         CoopRoutingMode::Broadcast
     } else {
@@ -1390,7 +1472,9 @@ pub(super) async fn handle_coop_command(
             {
                 handle_toggle_room_mode(session, ui, &store, active_room);
             } else {
-                ui.push_notice("Enter a Co-op team channel first to toggle Lead-led / Broadcast mode.");
+                ui.push_notice(
+                    "Enter a Co-op team channel first to toggle Lead-led / Broadcast mode.",
+                );
             }
             return SlashResult::Handled;
         }
@@ -1404,10 +1488,9 @@ pub(super) async fn handle_coop_command(
             let query = arg.trim_start_matches('@').to_ascii_lowercase();
             if query.is_empty() {
                 handle_manage_agents(session, ui, &store, &agents).await;
-            } else if let Some(agent) = agents
-                .iter()
-                .find(|a| a.handle.eq_ignore_ascii_case(&query) || a.name.eq_ignore_ascii_case(&query))
-            {
+            } else if let Some(agent) = agents.iter().find(|a| {
+                a.handle.eq_ignore_ascii_case(&query) || a.name.eq_ignore_ascii_case(&query)
+            }) {
                 handle_change_agent_model(session, ui, &store, agent).await;
             } else {
                 ui.push_notice(format!("No Co-op teammate matched '{arg}'."));
@@ -1419,10 +1502,9 @@ pub(super) async fn handle_coop_command(
             let query = arg.trim_start_matches('@').to_ascii_lowercase();
             if query.is_empty() {
                 handle_manage_agents(session, ui, &store, &agents).await;
-            } else if let Some(agent) = agents
-                .iter()
-                .find(|a| a.handle.eq_ignore_ascii_case(&query) || a.name.eq_ignore_ascii_case(&query))
-            {
+            } else if let Some(agent) = agents.iter().find(|a| {
+                a.handle.eq_ignore_ascii_case(&query) || a.name.eq_ignore_ascii_case(&query)
+            }) {
                 handle_agent_action_menu(session, ui, &store, agent).await;
             } else {
                 ui.push_notice(format!("No Co-op teammate matched '{arg}'."));

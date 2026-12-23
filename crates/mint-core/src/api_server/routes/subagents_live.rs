@@ -70,8 +70,12 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             let req = match serde_json::from_str::<SendMessageBody>(body) {
                 Ok(v) => v,
                 Err(e) => {
-                    send_error(socket, "400 Bad Request", &format!("Invalid message body: {e}"))
-                        .await;
+                    send_error(
+                        socket,
+                        "400 Bad Request",
+                        &format!("Invalid message body: {e}"),
+                    )
+                    .await;
                     return;
                 }
             };

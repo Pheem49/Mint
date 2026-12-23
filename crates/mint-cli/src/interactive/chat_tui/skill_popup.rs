@@ -54,9 +54,7 @@ impl SkillPopupState {
         let stripped_body = mint_core::skills::strip_skill_frontmatter(&skill.content).to_string();
         let summary = resolve_skill_summary(&skill, &stripped_body);
         let display_path = format_skill_display_path(&skill.source_path, workspace_dir);
-        let task = task
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty());
+        let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
 
         Self {
             skill_name: skill.name,
@@ -181,17 +179,13 @@ impl SkillPopupState {
                 let page = self.instructions_page_size.get().max(1);
                 match key.code {
                     KeyCode::Up | KeyCode::Char('k') => {
-                        self.instructions_scroll = self
-                            .instructions_scroll
-                            .min(max_scroll)
-                            .saturating_sub(1);
+                        self.instructions_scroll =
+                            self.instructions_scroll.min(max_scroll).saturating_sub(1);
                         None
                     }
                     KeyCode::Down | KeyCode::Char('j') => {
-                        self.instructions_scroll = self
-                            .instructions_scroll
-                            .saturating_add(1)
-                            .min(max_scroll);
+                        self.instructions_scroll =
+                            self.instructions_scroll.saturating_add(1).min(max_scroll);
                         None
                     }
                     KeyCode::PageUp => {
@@ -232,11 +226,8 @@ impl SkillPopupState {
         let inner_width = width.saturating_sub(2).max(20) as usize;
 
         // Row 1: Skill · <name>  [<location>]  <path>
-        let prefix_width = " Skill · ".width()
-            + self.skill_name.width()
-            + 2
-            + self.location_label.width()
-            + 2;
+        let prefix_width =
+            " Skill · ".width() + self.skill_name.width() + 2 + self.location_label.width() + 2;
         let path_budget = (width as usize).saturating_sub(prefix_width + 3);
         let mut header_spans = vec![
             Span::styled(" Skill · ", Style::default().fg(MUTED)),
@@ -277,7 +268,9 @@ impl SkillPopupState {
         match self.tab {
             SkillPopupTab::Summary => {
                 if !self.summary.is_empty() {
-                    for summary_line in wrap_plain_lines(&self.summary, inner_width, SUMMARY_MAX_LINES) {
+                    for summary_line in
+                        wrap_plain_lines(&self.summary, inner_width, SUMMARY_MAX_LINES)
+                    {
                         lines.push(Line::styled(
                             format!(" {summary_line}"),
                             Style::default().fg(TEXT),
@@ -300,7 +293,10 @@ impl SkillPopupState {
 
                 let actions = [
                     ("Activate skill", "Run this turn with this skill"),
-                    ("Inspect full SKILL.md", "Read instructions before activating"),
+                    (
+                        "Inspect full SKILL.md",
+                        "Read instructions before activating",
+                    ),
                     ("Cancel", "Do not activate this skill"),
                 ];
                 for (idx, (label, desc)) in actions.iter().enumerate() {

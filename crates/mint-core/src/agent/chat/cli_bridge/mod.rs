@@ -34,7 +34,7 @@ use prompt::{
     format_resumed_cli_prompt_with_images,
 };
 use session::{
-    cli_session_cache_key, clear_cli_session_key, extract_cli_session_id, lookup_cli_session_id,
+    clear_cli_session_key, cli_session_cache_key, extract_cli_session_id, lookup_cli_session_id,
     remember_cli_session_id,
 };
 use tools::{CliInterceptedQuestion, CliToolTracker};
@@ -300,7 +300,10 @@ impl CliTurnStreamState {
             None
         } else {
             usage.thinking_tokens.map(|tokens| {
-                let summary = format!("Internal reasoning: {tokens} thinking tokens ({})", self.model);
+                let summary = format!(
+                    "Internal reasoning: {tokens} thinking tokens ({})",
+                    self.model
+                );
                 self.emitted_any_event = true;
                 on_event(ChatStreamEvent::ReasoningDelta {
                     delta: summary.clone(),
@@ -489,8 +492,7 @@ where
     let mut fatal_error: Option<String> = None;
     let mut last_plain_stdout: Option<String> = None;
     let mut usage_tokens = CliUsageTokens::default();
-    let mut tool_tracker =
-        CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
+    let mut tool_tracker = CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
     let mut saw_terminal_event = false;
     let mut stream_state = CliTurnStreamState::new(model);
 

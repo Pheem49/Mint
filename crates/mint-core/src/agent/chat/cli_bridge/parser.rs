@@ -187,12 +187,9 @@ fn extract_cli_json_error(provider: &str, val: &Value) -> Option<String> {
                 }
                 if ev.eq_ignore_ascii_case("result") {
                     let is_err = val.get("is_error").and_then(Value::as_bool) == Some(true)
-                        || val
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| {
-                                s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
-                            })
+                        || val.get("status").and_then(Value::as_str).is_some_and(|s| {
+                            s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
+                        })
                         || val
                             .get("error")
                             .and_then(Value::as_str)
@@ -204,12 +201,10 @@ fn extract_cli_json_error(provider: &str, val: &Value) -> Option<String> {
                 }
                 if ev == "step_update" {
                     if let Some(step) = val.get("step_update") {
-                        let is_agent_response = step.get("step_type").and_then(Value::as_str)
-                            == Some("agent_response");
-                        let failed_state = step
-                            .get("state")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| {
+                        let is_agent_response =
+                            step.get("step_type").and_then(Value::as_str) == Some("agent_response");
+                        let failed_state =
+                            step.get("state").and_then(Value::as_str).is_some_and(|s| {
                                 s.eq_ignore_ascii_case("ERROR") || s.eq_ignore_ascii_case("FAILED")
                             });
                         if is_agent_response && failed_state {
@@ -226,12 +221,9 @@ fn extract_cli_json_error(provider: &str, val: &Value) -> Option<String> {
                 }
                 Some("result") => {
                     let is_err = val.get("is_error").and_then(Value::as_bool) == Some(true)
-                        || val
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| {
-                                s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
-                            });
+                        || val.get("status").and_then(Value::as_str).is_some_and(|s| {
+                            s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
+                        });
                     if is_err {
                         return extract_error_text(val)
                             .or_else(|| Some("CLI returned an error result".to_string()));
@@ -314,7 +306,9 @@ pub(super) fn format_cli_failure_error(
             "claude" => " (Run 'claude login' in a terminal to sign in again.)",
             "codex" => " (Run 'codex login' in a terminal to sign in again.)",
             "gemini" => " (Run 'gemini' in a terminal to sign in again.)",
-            "opencode" => " (Run 'opencode auth' in a terminal to configure or refresh your provider credentials.)",
+            "opencode" => {
+                " (Run 'opencode auth' in a terminal to configure or refresh your provider credentials.)"
+            }
             _ => " (Sign in to the CLI again and retry.)",
         }
     } else if crate::orchestration::is_rate_limit_error(&detail) {
@@ -445,16 +439,18 @@ pub(crate) fn extract_cli_stream_events(
                                     } else {
                                         None
                                     };
-                                    events.push(CliStreamChunk::SubagentSpawn(SubagentSpawnEvent {
-                                        step_index: step_idx,
-                                        sub_idx,
-                                        role,
-                                        profile,
-                                        task,
-                                        conversation_id,
-                                        log_uri,
-                                        synchronous_done,
-                                    }));
+                                    events.push(CliStreamChunk::SubagentSpawn(
+                                        SubagentSpawnEvent {
+                                            step_index: step_idx,
+                                            sub_idx,
+                                            role,
+                                            profile,
+                                            task,
+                                            conversation_id,
+                                            log_uri,
+                                            synchronous_done,
+                                        },
+                                    ));
                                 }
                             } else {
                                 // Fallback for `browser_subagent` or subagent steps without `subagent_info.subagents`.
@@ -517,7 +513,9 @@ pub(crate) fn extract_cli_stream_events(
                             events.push(CliStreamChunk::ParentSystemMessage);
                             return events;
                         }
-                        Some("checkpoint") | Some("compact") | Some("compaction")
+                        Some("checkpoint")
+                        | Some("compact")
+                        | Some("compaction")
                         | Some("context_compaction") => {
                             let state = step.get("state").and_then(Value::as_str).unwrap_or("");
                             if matches!(state, "ACTIVE" | "RUNNING" | "PENDING") {
@@ -550,7 +548,9 @@ pub(crate) fn extract_cli_stream_events(
                                 .get("tool_info")
                                 .and_then(|ti| ti.get("parameters"))
                                 .unwrap_or(&Value::Null);
-                            if let Some(question) = extract_cli_question_request(raw_name, raw_params) {
+                            if let Some(question) =
+                                extract_cli_question_request(raw_name, raw_params)
+                            {
                                 events.push(CliStreamChunk::AskUserIntercepted(question));
                                 return events;
                             }
@@ -1117,9 +1117,7 @@ pub(crate) fn extract_cli_stream_events(
                             .and_then(|s| s.get("status"))
                             .and_then(Value::as_str)
                             .unwrap_or("completed");
-                        let raw_input = state
-                            .and_then(|s| s.get("input"))
-                            .unwrap_or(&Value::Null);
+                        let raw_input = state.and_then(|s| s.get("input")).unwrap_or(&Value::Null);
                         if let Some(question) = extract_cli_question_request(raw_name, raw_input) {
                             events.push(CliStreamChunk::AskUserIntercepted(question));
                             return events;
@@ -1147,9 +1145,8 @@ pub(crate) fn extract_cli_stream_events(
                                     .or_else(|| {
                                         state.and_then(|s| s.get("output").and_then(Value::as_str))
                                     });
-                                let result = summarize_cli_tool_result(
-                                    &action, &input, raw_output, success,
-                                );
+                                let result =
+                                    summarize_cli_tool_result(&action, &input, raw_output, success);
                                 events.extend(tracker.finish(
                                     call_id,
                                     Some(action),

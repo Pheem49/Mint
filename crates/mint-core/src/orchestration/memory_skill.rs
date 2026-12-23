@@ -1255,7 +1255,8 @@ pub async fn run_wiki_lint(
         && structural.orphan_pages.is_empty()
         && structural.empty_pages.is_empty()
     {
-        report.push_str("- Structural checks: OK (no broken wikilinks, orphans, or empty pages).\n");
+        report
+            .push_str("- Structural checks: OK (no broken wikilinks, orphans, or empty pages).\n");
     } else {
         if !structural.broken_links.is_empty() {
             report.push_str("- Broken [[wikilinks]]:\n");
@@ -1307,7 +1308,11 @@ pub async fn run_wiki_lint(
         }
     }
 
-    let _ = wiki.append_log("lint", "Wiki health check", &format!("{} pages checked", structural.total_pages));
+    let _ = wiki.append_log(
+        "lint",
+        "Wiki health check",
+        &format!("{} pages checked", structural.total_pages),
+    );
     Ok(report)
 }
 

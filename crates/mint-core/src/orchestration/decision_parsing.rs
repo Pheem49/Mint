@@ -278,7 +278,12 @@ pub(super) struct AskUserQuestionInput {
     pub(super) question: String,
     #[serde(default)]
     pub(super) header: String,
-    #[serde(default, alias = "multi_select", alias = "is_multi_select", alias = "multiple")]
+    #[serde(
+        default,
+        alias = "multi_select",
+        alias = "is_multi_select",
+        alias = "multiple"
+    )]
     pub(super) multi_select: bool,
     #[serde(default)]
     pub(super) options: Vec<AskUserOptionInput>,

@@ -28,8 +28,8 @@ use crate::{ChatRequest, MintConfig};
 
 use super::store::CoopStore;
 use super::types::{
-    CoopAgent, CoopDelegationTask, CoopEvent, CoopMessage, CoopRoom, CoopRoomKind,
-    CoopRoutingMode, CoopRunStatus, CoopSenderKind, CoopTurnRequest,
+    CoopAgent, CoopDelegationTask, CoopEvent, CoopMessage, CoopRoom, CoopRoomKind, CoopRoutingMode,
+    CoopRunStatus, CoopSenderKind, CoopTurnRequest,
 };
 
 static WORKSPACE_WRITE_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Semaphore>>>> =
@@ -68,7 +68,11 @@ pub fn parse_mentions(prompt: &str, members: &[CoopAgent]) -> MentionTarget {
     let mut saw_all = false;
 
     for token in prompt.split(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | ':' | '(' | ')' | '[' | ']' | '"' | '\'' | '!' | '?')
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';' | ':' | '(' | ')' | '[' | ']' | '"' | '\'' | '!' | '?'
+            )
     }) {
         let Some(raw) = token.strip_prefix('@') else {
             continue;
@@ -217,10 +221,7 @@ pub fn parse_assignments_json(raw: &str) -> Vec<PlannedAssignment> {
 fn strip_json_fence(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("```") {
-        let after_lang = rest
-            .split_once('\n')
-            .map(|(_, tail)| tail)
-            .unwrap_or(rest);
+        let after_lang = rest.split_once('\n').map(|(_, tail)| tail).unwrap_or(rest);
         return after_lang.trim().trim_end_matches("```").trim();
     }
     trimmed
@@ -329,7 +330,13 @@ where
     let user_msg = store
         .insert_user_message_in_session(&room.id, &session_id, &run_id, &prompt)
         .map_err(|e| e.to_string())?;
-    let _ = store.create_run_in_session(&run_id, &room.id, Some(&session_id), user_msg.id, mode_label);
+    let _ = store.create_run_in_session(
+        &run_id,
+        &room.id,
+        Some(&session_id),
+        user_msg.id,
+        mode_label,
+    );
     let session_title = store
         .get_session(&session_id)
         .ok()
@@ -572,7 +579,7 @@ where
             1. Reply concisely to the user in the channel explaining your plan or answer.\n\
             2. If any teammates should act on this request in parallel, append a single block at the very end of your reply:\n\
             <coop_delegate>[{{\"agent\":\"handle\",\"task\":\"clear, self-contained instruction for that teammate\"}}]</coop_delegate>\n\
-            3. Only delegate to teammates whose role fits the work. If you can answer completely yourself, omit <coop_delegate>." ,
+            3. Only delegate to teammates whose role fits the work. If you can answer completely yourself, omit <coop_delegate>.",
             room_name = room.name
         )
     };
@@ -998,7 +1005,11 @@ where
         name = agent.name,
         handle = agent.handle,
         role = agent.role,
-        kind = if room.kind == CoopRoomKind::Dm { "direct message" } else { "channel" },
+        kind = if room.kind == CoopRoomKind::Dm {
+            "direct message"
+        } else {
+            "channel"
+        },
         room_name = room.name,
         base = agent.system_prompt,
     );
@@ -1106,9 +1117,7 @@ where
     )
     .await;
 
-    if strip_delegate_tag
-        && let Ok(mut f) = delegate_filter.lock()
-    {
+    if strip_delegate_tag && let Ok(mut f) = delegate_filter.lock() {
         let tail = f.finish();
         if !tail.is_empty() {
             emit(CoopEvent::AgentChunk {
@@ -1132,10 +1141,7 @@ where
     match loop_result {
         Ok(res) => {
             let raw_final = if res.summary.trim().is_empty() {
-                streamed_text
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default()
+                streamed_text.lock().map(|g| g.clone()).unwrap_or_default()
             } else {
                 res.summary.clone()
             };

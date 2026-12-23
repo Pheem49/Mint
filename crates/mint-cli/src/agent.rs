@@ -1013,8 +1013,12 @@ pub async fn run_code_agent_with_options(
                             Some(h) => format!("({}/{total}) {h}", idx + 1),
                             None => format!("Question {}/{total}", idx + 1),
                         };
-                        match ask_single(&q.question, &q.options, Some(&step_header), q.multi_select)?
-                        {
+                        match ask_single(
+                            &q.question,
+                            &q.options,
+                            Some(&step_header),
+                            q.multi_select,
+                        )? {
                             ApprovalOutcome::Intercepted(ans) => {
                                 answers[idx] = Some(ans);
                                 idx += 1;

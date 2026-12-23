@@ -729,7 +729,8 @@ impl MintConfig {
             // OpenCode routes across configured providers (or OpenCode Zen API);
             // prefer cached Zen metadata when available, otherwise infer conservatively.
             "opencode" => {
-                if let Some(zen_ctx) = crate::chat::opencode_zen_context_window(&self.opencode_model)
+                if let Some(zen_ctx) =
+                    crate::chat::opencode_zen_context_window(&self.opencode_model)
                 {
                     return zen_ctx;
                 }

@@ -270,13 +270,36 @@ fn extract_zen_protocol_and_base_url(item: &Value) -> Option<(OpenCodeZenProtoco
     // `generate-content` and `interactions`, and Mint's Gemini adapter speaks
     // `generateContent` / `streamGenerateContent?alt=sse`).
     let ordered_keys: &[&str] = match recommended {
-        Some("chat-completions") => &["chat-completions", "responses", "messages", "generate-content"],
-        Some("messages") => &["messages", "chat-completions", "responses", "generate-content"],
-        Some("responses") => &["responses", "chat-completions", "messages", "generate-content"],
-        Some("interactions") | Some("generate-content") => {
-            &["generate-content", "chat-completions", "messages", "responses"]
-        }
-        _ => &["chat-completions", "messages", "generate-content", "responses"],
+        Some("chat-completions") => &[
+            "chat-completions",
+            "responses",
+            "messages",
+            "generate-content",
+        ],
+        Some("messages") => &[
+            "messages",
+            "chat-completions",
+            "responses",
+            "generate-content",
+        ],
+        Some("responses") => &[
+            "responses",
+            "chat-completions",
+            "messages",
+            "generate-content",
+        ],
+        Some("interactions") | Some("generate-content") => &[
+            "generate-content",
+            "chat-completions",
+            "messages",
+            "responses",
+        ],
+        _ => &[
+            "chat-completions",
+            "messages",
+            "generate-content",
+            "responses",
+        ],
     };
 
     for &key in ordered_keys {
@@ -294,10 +317,7 @@ fn extract_zen_protocol_and_base_url(item: &Value) -> Option<(OpenCodeZenProtoco
                     OpenCodeZenProtocol::GenerateContent,
                     OPENCODE_ZEN_GOOGLE_BASE_URL,
                 ),
-                "responses" => (
-                    OpenCodeZenProtocol::Responses,
-                    OPENCODE_ZEN_OPENAI_BASE_URL,
-                ),
+                "responses" => (OpenCodeZenProtocol::Responses, OPENCODE_ZEN_OPENAI_BASE_URL),
                 _ => continue,
             };
             let base_url = cfg
@@ -316,10 +336,10 @@ fn extract_zen_protocol_and_base_url(item: &Value) -> Option<(OpenCodeZenProtoco
 
 async fn ensure_route_for_model(api_key: &str, model_id: &str) -> (OpenCodeZenProtocol, String) {
     let bare = normalize_opencode_zen_model_id(model_id);
-    let cache_fresh = ZEN_CATALOG_CACHE
-        .lock()
-        .ok()
-        .is_some_and(|g| g.fetched_at.is_some_and(|ts| ts.elapsed() < ZEN_CATALOG_TTL));
+    let cache_fresh = ZEN_CATALOG_CACHE.lock().ok().is_some_and(|g| {
+        g.fetched_at
+            .is_some_and(|ts| ts.elapsed() < ZEN_CATALOG_TTL)
+    });
     if !cache_fresh {
         let _ = fetch_opencode_zen_models_cached(api_key).await;
     }
@@ -341,7 +361,10 @@ pub(super) async fn call_opencode(
     let (protocol, base_url) = ensure_route_for_model(&api_key, &model).await;
     match protocol {
         OpenCodeZenProtocol::ChatCompletions => {
-            call_openai_at(client, config, &base_url, &api_key, model, "opencode", request).await
+            call_openai_at(
+                client, config, &base_url, &api_key, model, "opencode", request,
+            )
+            .await
         }
         OpenCodeZenProtocol::Messages => {
             call_anthropic_at(client, config, &base_url, &api_key, model, request).await
@@ -376,10 +399,16 @@ where
     let (protocol, base_url) = ensure_route_for_model(&api_key, &model).await;
     match protocol {
         OpenCodeZenProtocol::ChatCompletions => {
-            stream_openai_at(client, config, &base_url, &api_key, model, request, on_event).await
+            stream_openai_at(
+                client, config, &base_url, &api_key, model, request, on_event,
+            )
+            .await
         }
         OpenCodeZenProtocol::Messages => {
-            stream_anthropic_at(client, config, &base_url, &api_key, model, request, on_event).await
+            stream_anthropic_at(
+                client, config, &base_url, &api_key, model, request, on_event,
+            )
+            .await
         }
         OpenCodeZenProtocol::GenerateContent => {
             stream_gemini_at(

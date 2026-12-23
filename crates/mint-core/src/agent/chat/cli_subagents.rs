@@ -341,10 +341,7 @@ impl ExternalSubagentWatcher {
                 if !tool_calls.is_empty() {
                     self.close_all_pending_tools(idx, true, "Completed", events);
                     for tc in tool_calls {
-                        let raw_name = tc
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("cli_tool");
+                        let raw_name = tc.get("name").and_then(Value::as_str).unwrap_or("cli_tool");
                         let raw_args = tc.get("args").unwrap_or(&Value::Null);
                         let decoded_args = decode_transcript_tool_args(raw_args);
 
@@ -415,8 +412,8 @@ impl ExternalSubagentWatcher {
             "GENERIC" => {
                 let raw_content = val.get("content").and_then(Value::as_str).unwrap_or("");
                 let cleaned = strip_transcript_timestamps(raw_content);
-                let ok = !status.eq_ignore_ascii_case("ERROR")
-                    && !status.eq_ignore_ascii_case("FAILED");
+                let ok =
+                    !status.eq_ignore_ascii_case("ERROR") && !status.eq_ignore_ascii_case("FAILED");
 
                 if !self.subagents[idx].pending_tools.is_empty() {
                     let result = if cleaned.is_empty() {
@@ -729,10 +726,8 @@ mod tests {
 
     #[test]
     fn watcher_tracks_parallel_subagents_live_tools_and_completion() {
-        let tmp = std::env::temp_dir().join(format!(
-            "mint-agy-subagent-test-{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("mint-agy-subagent-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let sub_dir = tmp.join("sub-1/.system_generated/logs");
         let parent_dir = tmp.join("parent-1/.system_generated/logs");

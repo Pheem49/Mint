@@ -14,9 +14,8 @@ pub use runtime::{
 pub use schema::{default_read_only_tools, provider_identity};
 pub use store::{CoopStore, dm_room_id_for_agent};
 pub use types::{
-    CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopEvent, CoopMessage, CoopRoom,
-    CoopRoomDraft, CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind, CoopSession,
-    CoopTurnRequest,
+    CoopAgent, CoopAgentDraft, CoopDelegationTask, CoopEvent, CoopMessage, CoopRoom, CoopRoomDraft,
+    CoopRoomKind, CoopRoutingMode, CoopRunStatus, CoopSenderKind, CoopSession, CoopTurnRequest,
 };
 
 #[cfg(test)]
@@ -38,10 +37,26 @@ mod tests {
         let store = temp_store("seed");
         let agents = store.list_agents().expect("list seeded agents");
         assert_eq!(agents.len(), 4);
-        assert!(agents.iter().any(|a| a.handle == "gemini" && a.name == "Gemini"));
-        assert!(agents.iter().any(|a| a.handle == "claude" && a.name == "Claude"));
-        assert!(agents.iter().any(|a| a.handle == "openai" && a.name == "OpenAI"));
-        assert!(agents.iter().any(|a| a.handle == "opencode" && a.name == "OpenCode"));
+        assert!(
+            agents
+                .iter()
+                .any(|a| a.handle == "gemini" && a.name == "Gemini")
+        );
+        assert!(
+            agents
+                .iter()
+                .any(|a| a.handle == "claude" && a.name == "Claude")
+        );
+        assert!(
+            agents
+                .iter()
+                .any(|a| a.handle == "openai" && a.name == "OpenAI")
+        );
+        assert!(
+            agents
+                .iter()
+                .any(|a| a.handle == "opencode" && a.name == "OpenCode")
+        );
 
         let rooms = store.list_rooms().expect("list seeded rooms");
         assert_eq!(rooms.len(), 1);
@@ -92,9 +107,10 @@ mod tests {
         assert_eq!(dm.member_agent_ids, vec![created.id.clone()]);
 
         // Simulate an internal Co-op TurnLease chat_session row and verify list_chat_sessions hides it.
-        let _ = store
-            .memory()
-            .set_chat_session_workspace("coop::room-general::subagent::agent-claude::run-1", Some("/tmp"));
+        let _ = store.memory().set_chat_session_workspace(
+            "coop::room-general::subagent::agent-claude::run-1",
+            Some("/tmp"),
+        );
         let sessions = store
             .memory()
             .list_chat_sessions()
@@ -138,17 +154,30 @@ mod tests {
         let store = CoopStore::new(memory.clone());
         let agents = store.list_agents().expect("agents");
 
-        let openai = agents.iter().find(|a| a.handle == "openai").expect("openai");
-        let opencode = agents.iter().find(|a| a.handle == "opencode").expect("opencode");
-        let claude = agents.iter().find(|a| a.handle == "claude").expect("claude");
-        let gemini = agents.iter().find(|a| a.handle == "gemini").expect("gemini");
+        let openai = agents
+            .iter()
+            .find(|a| a.handle == "openai")
+            .expect("openai");
+        let opencode = agents
+            .iter()
+            .find(|a| a.handle == "opencode")
+            .expect("opencode");
+        let claude = agents
+            .iter()
+            .find(|a| a.handle == "claude")
+            .expect("claude");
+        let gemini = agents
+            .iter()
+            .find(|a| a.handle == "gemini")
+            .expect("gemini");
 
         assert!(
             !crate::swarm::AgentPermissions::from_tools(openai.tools.as_deref()).is_write_capable(),
             "OpenAI research starter must be read-only so it runs in parallel"
         );
         assert!(
-            !crate::swarm::AgentPermissions::from_tools(opencode.tools.as_deref()).is_write_capable(),
+            !crate::swarm::AgentPermissions::from_tools(opencode.tools.as_deref())
+                .is_write_capable(),
             "OpenCode QA starter must be read-only so it runs in parallel"
         );
         assert!(
@@ -168,7 +197,10 @@ mod tests {
             .expect("inject legacy fetch_url");
             schema::initialize(&conn).expect("re-init schema");
         }
-        let healed = store.get_agent("agent-openai").expect("get").expect("openai");
+        let healed = store
+            .get_agent("agent-openai")
+            .expect("get")
+            .expect("openai");
         assert!(
             !crate::swarm::AgentPermissions::from_tools(healed.tools.as_deref()).is_write_capable(),
             "legacy fetch_url must be removed on schema init"
@@ -199,18 +231,27 @@ mod tests {
             schema::initialize(&conn).expect("run migration");
         }
 
-        let atlas = store.get_agent("agent-atlas").expect("get").expect("migrated gemini");
+        let atlas = store
+            .get_agent("agent-atlas")
+            .expect("get")
+            .expect("migrated gemini");
         assert_eq!(atlas.handle, "gemini");
         assert_eq!(atlas.name, "Gemini");
         assert_eq!(atlas.provider.as_deref(), Some("gemini"));
         assert!(atlas.system_prompt.starts_with("You are Gemini,"));
 
-        let forge = store.get_agent("agent-forge").expect("get").expect("migrated claude");
+        let forge = store
+            .get_agent("agent-forge")
+            .expect("get")
+            .expect("migrated claude");
         assert_eq!(forge.handle, "claude");
         assert_eq!(forge.name, "Claude");
         assert_eq!(forge.provider.as_deref(), Some("anthropic"));
 
-        let dm = store.get_room("dm-agent-atlas").expect("get dm").expect("dm exists");
+        let dm = store
+            .get_room("dm-agent-atlas")
+            .expect("get dm")
+            .expect("dm exists");
         assert_eq!(dm.name, "Gemini");
     }
 
@@ -310,10 +351,17 @@ mod tests {
         let room_id = &rooms[0].id;
 
         // First session starts as "New session" and auto-titles on first user message (stripping leading @handle).
-        let s1 = store.ensure_default_session(room_id).expect("default session");
+        let s1 = store
+            .ensure_default_session(room_id)
+            .expect("default session");
         assert_eq!(s1.title, "New session");
         store
-            .insert_user_message_in_session(room_id, &s1.id, "run-1", "@claude Fix OAuth token refresh")
+            .insert_user_message_in_session(
+                room_id,
+                &s1.id,
+                "run-1",
+                "@claude Fix OAuth token refresh",
+            )
             .expect("insert msg in s1");
         let s1_after = store.get_session(&s1.id).expect("get s1").unwrap();
         assert_eq!(s1_after.title, "Fix OAuth token refresh");
@@ -361,7 +409,12 @@ mod tests {
             .expect("dm room");
         let dm_sess = store.ensure_default_session(&dm.id).expect("dm session");
         assert!(store.delete_agent(&agent_id).expect("delete agent"));
-        assert!(store.get_session(&dm_sess.id).expect("check dm session").is_none());
+        assert!(
+            store
+                .get_session(&dm_sess.id)
+                .expect("check dm session")
+                .is_none()
+        );
         assert!(store.list_sessions(&dm.id).expect("dm sessions").is_empty());
     }
 }

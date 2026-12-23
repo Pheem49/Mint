@@ -107,7 +107,11 @@ pub(crate) struct ChatViewState {
     pub(crate) coop_mentions: Vec<(String, String)>,
 }
 
-pub(crate) fn format_coop_speaker_header(agent_name: &str, agent_role: &str, model: &str) -> String {
+pub(crate) fn format_coop_speaker_header(
+    agent_name: &str,
+    agent_role: &str,
+    model: &str,
+) -> String {
     if model.trim().is_empty() {
         format!("{agent_name} · {agent_role}")
     } else {
@@ -171,12 +175,7 @@ impl TuiHandle {
         }
     }
 
-    pub fn push_coop_message(
-        &self,
-        header: String,
-        color_hex: &str,
-        content: String,
-    ) {
+    pub fn push_coop_message(&self, header: String, color_hex: &str, content: String) {
         if let Ok(mut state) = self.state.lock() {
             let color = super::transcript::parse_hex_color(color_hex);
             state
@@ -2032,7 +2031,9 @@ impl ChatViewState {
                     .to_ascii_lowercase();
                 for (handle, desc) in &self.coop_mentions {
                     if handle.to_ascii_lowercase().starts_with(&query)
-                        || desc.to_ascii_lowercase().contains(query.trim_start_matches('@'))
+                        || desc
+                            .to_ascii_lowercase()
+                            .contains(query.trim_start_matches('@'))
                     {
                         results.push((handle.clone(), desc.clone()));
                     }
@@ -2209,7 +2210,8 @@ impl ChatViewState {
             } else if Self::is_run_summary_notice(text) {
                 if text.starts_with("✓ Verified in ") {
                     status_badge = Some("✓ Verified");
-                } else if text.starts_with("✓ Completed in ") || text.starts_with("✓ Done in ") {
+                } else if text.starts_with("✓ Completed in ") || text.starts_with("✓ Done in ")
+                {
                     status_badge = Some("✓ Completed");
                 } else if text.starts_with("? Unverified") || text.starts_with("⚠ Unverified") {
                     status_badge = Some("? Unverified");
@@ -2327,7 +2329,11 @@ impl ChatViewState {
         spans
     }
 
-    fn render_thought_excerpt_lines(text: &str, width: u16, max_lines: usize) -> Vec<Line<'static>> {
+    fn render_thought_excerpt_lines(
+        text: &str,
+        width: u16,
+        max_lines: usize,
+    ) -> Vec<Line<'static>> {
         let rail = Span::styled("  │ ", Style::default().fg(crate::terminal_theme::SUBTLE));
         let body_style = Style::default().fg(crate::terminal_theme::MUTED);
         let bold_style = Style::default()
@@ -2336,7 +2342,11 @@ impl ChatViewState {
         let inner_width = (width as usize).saturating_sub(5).max(16);
 
         let mut all_lines: Vec<Line<'static>> = Vec::new();
-        for raw in text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()) {
+        for raw in text
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.trim().is_empty())
+        {
             let trimmed = raw.trim();
             if let Some(heading) = trimmed
                 .strip_prefix("**")
@@ -2596,7 +2606,8 @@ impl ChatViewState {
                             lines.push(Line::default());
                         }
                         if let Some(tool) = self.tools.iter().find(|t| t.entry == member_idx) {
-                            for tool_line in tool.lines_with_theme(width.saturating_sub(2), tokens) {
+                            for tool_line in tool.lines_with_theme(width.saturating_sub(2), tokens)
+                            {
                                 let mut spans = vec![Span::raw("  ")];
                                 spans.extend(tool_line.spans);
                                 lines.push(Line::from(spans));
@@ -2694,10 +2705,7 @@ impl ChatViewState {
                 if entry.role == TranscriptRole::User && content_index == 0 {
                     sel_line.spans.insert(
                         0,
-                        Span::styled(
-                            "› ",
-                            Style::default().fg(crate::terminal_theme::MUTED),
-                        ),
+                        Span::styled("› ", Style::default().fg(crate::terminal_theme::MUTED)),
                     );
                 }
                 if entry.role == TranscriptRole::Assistant
@@ -2773,10 +2781,7 @@ impl ChatViewState {
         for entry in &self.transcript {
             if entry.role == TranscriptRole::User {
                 let mut content = entry.plain_lines.iter();
-                lines.push(format!(
-                    "› {}",
-                    content.next().map_or("", String::as_str)
-                ));
+                lines.push(format!("› {}", content.next().map_or("", String::as_str)));
                 lines.extend(content.cloned());
                 lines.push(String::new());
                 continue;

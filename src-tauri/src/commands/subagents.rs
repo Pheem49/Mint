@@ -5,7 +5,9 @@ use mint_core::swarm::{SUBAGENT_MANAGER, SubagentSessionDetail, SubagentSessionS
 use tauri::{AppHandle, Emitter};
 
 #[tauri::command]
-pub(crate) async fn subagents_list_live(chat_id: String) -> Result<Vec<SubagentSessionSnapshot>, String> {
+pub(crate) async fn subagents_list_live(
+    chat_id: String,
+) -> Result<Vec<SubagentSessionSnapshot>, String> {
     Ok(SUBAGENT_MANAGER.list_for_chat(&chat_id))
 }
 

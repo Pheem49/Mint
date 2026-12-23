@@ -16,9 +16,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::terminal_theme::{
-    ACCENT, BLUE, MUTED, SELECTION_BACKGROUND, SELECTION_TEXT, TEXT,
-};
+use crate::terminal_theme::{ACCENT, BLUE, MUTED, SELECTION_BACKGROUND, SELECTION_TEXT, TEXT};
 
 use super::dialog::DialogAnswer;
 
@@ -205,7 +203,9 @@ impl PlanPopupState {
         let inner_width = width.saturating_sub(2).max(20) as usize;
 
         // Row 1: Plan · <title>  [Plan Review]
-        let title_budget = inner_width.saturating_sub(" Plan ·  [Plan Review]".width()).max(12);
+        let title_budget = inner_width
+            .saturating_sub(" Plan ·  [Plan Review]".width())
+            .max(12);
         lines.push(Line::from(vec![
             Span::styled(" Plan · ", Style::default().fg(MUTED)),
             Span::styled(
@@ -309,10 +309,7 @@ impl PlanPopupState {
                 let offset = self.scroll.min(max_scroll);
 
                 if rendered.is_empty() {
-                    lines.push(Line::styled(
-                        " (Empty plan.)",
-                        Style::default().fg(MUTED),
-                    ));
+                    lines.push(Line::styled(" (Empty plan.)", Style::default().fg(MUTED)));
                 } else {
                     for line in rendered.iter().skip(offset).take(viewport) {
                         let mut padded = line.clone();
@@ -541,7 +538,10 @@ mod tests {
         let md = "# Implementation Plan: Item 3\n\nEliminate avoidable token spikes in `agy / CLI` mode.\n\n## Steps\n- Step 1";
         let (title, summary) = extract_plan_title_and_summary(md);
         assert_eq!(title, "Implementation Plan: Item 3");
-        assert_eq!(summary, "Eliminate avoidable token spikes in agy / CLI mode.");
+        assert_eq!(
+            summary,
+            "Eliminate avoidable token spikes in agy / CLI mode."
+        );
 
         let (fallback_title, _) = extract_plan_title_and_summary("Just plain text without heading");
         assert_eq!(fallback_title, "Implementation Plan");

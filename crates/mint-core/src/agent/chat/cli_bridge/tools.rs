@@ -30,7 +30,10 @@ impl CliInterceptedQuestion {
             {
                 obj.insert("header".to_string(), Value::String(header.to_string()));
             }
-            if q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false) {
+            if q.get("multiSelect")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
                 obj.insert("multiSelect".to_string(), Value::Bool(true));
             }
             if let Some(opts) = q.get("options").and_then(Value::as_array)
@@ -126,14 +129,12 @@ fn normalize_cli_question_item(item: &Value) -> Option<Value> {
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
                         })?;
-                    let description = ["description", "detail", "subtitle"]
-                        .iter()
-                        .find_map(|k| {
-                            o.get(*k)
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                        });
+                    let description = ["description", "detail", "subtitle"].iter().find_map(|k| {
+                        o.get(*k)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    });
                     let mut out = Map::new();
                     let explicit_rec = o
                         .get("recommended")
@@ -141,7 +142,8 @@ fn normalize_cli_question_item(item: &Value) -> Option<Value> {
                         .or_else(|| o.get("is_recommended"))
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let (clean_label, inferred_rec) = crate::AskUserOption::strip_recommended_tag(label);
+                    let (clean_label, inferred_rec) =
+                        crate::AskUserOption::strip_recommended_tag(label);
                     out.insert("label".to_string(), Value::String(clean_label));
                     if let Some(desc) = description {
                         out.insert("description".to_string(), Value::String(desc.to_string()));
@@ -581,7 +583,12 @@ impl CliToolTracker {
         }
     }
 
-    pub(super) fn start(&mut self, call_id: String, action: String, input: Value) -> Option<CliStreamChunk> {
+    pub(super) fn start(
+        &mut self,
+        call_id: String,
+        action: String,
+        input: Value,
+    ) -> Option<CliStreamChunk> {
         if self.pending.contains_key(&call_id) {
             return None;
         }
@@ -672,7 +679,10 @@ impl CliToolTracker {
     }
 }
 
-pub(super) fn first_string_field<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+pub(super) fn first_string_field<'a>(
+    obj: &'a Map<String, Value>,
+    keys: &[&str],
+) -> Option<&'a str> {
     for &key in keys {
         if let Some(s) = obj.get(key).and_then(Value::as_str) {
             let trimmed = s.trim();
@@ -753,20 +763,22 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
                     "target_file",
                 ],
             );
-            let copy_line_num =
-                |src: &Map<String, Value>, dst: &mut Map<String, Value>, dest: &str, keys: &[&str]| {
-                    if !dst.contains_key(dest) {
-                        for &k in keys {
-                            if let Some(n) = src.get(k).and_then(|v| {
-                                v.as_u64()
-                                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-                            }) {
-                                dst.insert(dest.to_string(), Value::from(n));
-                                break;
-                            }
+            let copy_line_num = |src: &Map<String, Value>,
+                                 dst: &mut Map<String, Value>,
+                                 dest: &str,
+                                 keys: &[&str]| {
+                if !dst.contains_key(dest) {
+                    for &k in keys {
+                        if let Some(n) = src.get(k).and_then(|v| {
+                            v.as_u64()
+                                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                        }) {
+                            dst.insert(dest.to_string(), Value::from(n));
+                            break;
                         }
                     }
-                };
+                }
+            };
             copy_line_num(
                 &src_snapshot,
                 &mut normalized,

@@ -18,12 +18,14 @@ pub fn format_provider_display_name(provider: &str, config: &mint_core::MintConf
                 "cli" => "OpenAI (Codex CLI)".to_owned(),
                 _ => "OpenAI (API Key)".to_owned(),
             },
-            "opencode" => match mint_core::provider_auth::auth_method_for_provider(config, "opencode") {
-                mint_core::provider_auth::ProviderAuthMethod::ApiKey => {
-                    "OpenCode (API Key)".to_owned()
+            "opencode" => {
+                match mint_core::provider_auth::auth_method_for_provider(config, "opencode") {
+                    mint_core::provider_auth::ProviderAuthMethod::ApiKey => {
+                        "OpenCode (API Key)".to_owned()
+                    }
+                    _ => "OpenCode (OpenCode CLI)".to_owned(),
                 }
-                _ => "OpenCode (OpenCode CLI)".to_owned(),
-            },
+            }
             "openrouter" => "OpenRouter".to_owned(),
             "deepseek" => "DeepSeek".to_owned(),
             "huggingface" => "Hugging Face".to_owned(),

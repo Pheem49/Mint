@@ -288,7 +288,10 @@ impl WikiStore {
         if combined.chars().count() <= max_chars {
             combined
         } else {
-            let mut out: String = combined.chars().take(max_chars.saturating_sub(24)).collect();
+            let mut out: String = combined
+                .chars()
+                .take(max_chars.saturating_sub(24))
+                .collect();
             out.push_str("\n... (truncated)");
             out
         }
@@ -368,14 +371,19 @@ impl WikiStore {
     }
 
     /// Reads a single wiki page by relative path (supports `repo:<rel>` for `.mint/wiki/`).
-    pub fn read_page(&self, rel_path: &str, workspace: Option<&str>) -> Result<WikiPage, WikiError> {
-        let (base_root, clean_input, is_repo_local) = if let Some(rest) = rel_path.strip_prefix("repo:") {
-            let repo_root = detect_repo_wiki_path(workspace)
-                .ok_or_else(|| WikiError::NotFound(rel_path.to_string()))?;
-            (repo_root, rest, true)
-        } else {
-            (self.root.clone(), rel_path, false)
-        };
+    pub fn read_page(
+        &self,
+        rel_path: &str,
+        workspace: Option<&str>,
+    ) -> Result<WikiPage, WikiError> {
+        let (base_root, clean_input, is_repo_local) =
+            if let Some(rest) = rel_path.strip_prefix("repo:") {
+                let repo_root = detect_repo_wiki_path(workspace)
+                    .ok_or_else(|| WikiError::NotFound(rel_path.to_string()))?;
+                (repo_root, rest, true)
+            } else {
+                (self.root.clone(), rel_path, false)
+            };
 
         let (clean, full_path) = resolve_sandboxed(&base_root, clean_input)?;
         if !full_path.is_file() {
@@ -433,8 +441,7 @@ impl WikiStore {
         } else {
             summary.trim().to_string()
         };
-        let rendered =
-            render_page_markdown(&resolved_title, scope, tags, &resolved_summary, body);
+        let rendered = render_page_markdown(&resolved_title, scope, tags, &resolved_summary, body);
 
         with_write_lock(|| {
             write_atomic_unlocked(&full_path, &rendered)?;
@@ -470,7 +477,10 @@ impl WikiStore {
     /// Deletes a wiki page, refreshes `index.md`, and logs the removal.
     pub fn delete_page(&self, rel_path: &str) -> Result<(), WikiError> {
         let (clean, full_path) = resolve_sandboxed(&self.root, rel_path)?;
-        if matches!(clean.as_str(), "index.md" | "log.md" | "SCHEMA.md" | "profile.md") {
+        if matches!(
+            clean.as_str(),
+            "index.md" | "log.md" | "SCHEMA.md" | "profile.md"
+        ) {
             return Err(WikiError::InvalidPath(format!(
                 "cannot delete system wiki file: {clean}"
             )));
@@ -500,7 +510,11 @@ impl WikiStore {
             return Err(WikiError::InvalidPath("empty inbox note".into()));
         }
         let folder = match agent_id.map(str::trim).filter(|a| !a.is_empty()) {
-            Some(agent) => self.root.join("inbox").join("subagents").join(slugify(agent)),
+            Some(agent) => self
+                .root
+                .join("inbox")
+                .join("subagents")
+                .join(slugify(agent)),
             None => self.root.join("inbox"),
         };
         let filename = format!("{}.md", now_stamp_filename());
@@ -508,7 +522,10 @@ impl WikiStore {
         let mut content = String::new();
         content.push_str("---\n");
         content.push_str(&format!("created: {}\n", now_utc_iso()));
-        content.push_str(&format!("chat_id: \"{}\"\n", source_chat_id.replace('"', "")));
+        content.push_str(&format!(
+            "chat_id: \"{}\"\n",
+            source_chat_id.replace('"', "")
+        ));
         if let Some(agent) = agent_id.filter(|a| !a.trim().is_empty()) {
             content.push_str(&format!("agent_id: \"{}\"\n", agent.replace('"', "")));
         }
@@ -559,7 +576,11 @@ impl WikiStore {
                 }
             }
         }
-        items.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        items.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         Ok(items)
     }
 
@@ -596,7 +617,11 @@ impl WikiStore {
         let dest = self.root.join("raw").join(file_name);
         fs::create_dir_all(self.root.join("raw"))?;
         fs::copy(source, &dest)?;
-        self.append_log("raw", file_name, &format!("Copied source to `raw/{file_name}`"))?;
+        self.append_log(
+            "raw",
+            file_name,
+            &format!("Copied source to `raw/{file_name}`"),
+        )?;
         Ok(dest)
     }
 
@@ -741,7 +766,10 @@ impl WikiStore {
     }
 
     /// Deterministic structural health check (orphans, broken `[[wikilinks]]`, empty pages).
-    pub fn lint_structural(&self, workspace: Option<&str>) -> Result<WikiStructuralLint, WikiError> {
+    pub fn lint_structural(
+        &self,
+        workspace: Option<&str>,
+    ) -> Result<WikiStructuralLint, WikiError> {
         let pages = self.list_pages(workspace)?;
         let inbox = self.list_inbox()?;
         let valid_targets: HashSet<String> = pages
@@ -947,7 +975,12 @@ fn extract_wikilinks(body: &str) -> Vec<String> {
     links
 }
 
-fn extract_matching_snippet(body: &str, q_lower: &str, tokens: &[String], max_chars: usize) -> String {
+fn extract_matching_snippet(
+    body: &str,
+    q_lower: &str,
+    tokens: &[String],
+    max_chars: usize,
+) -> String {
     for line in body.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {

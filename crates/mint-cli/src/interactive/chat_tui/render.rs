@@ -194,7 +194,8 @@ impl ChatViewState {
             spans
         }
 
-        let show_mods_side = self.mods_open && self.dialog.is_none() && self.thought_modal.is_none();
+        let show_mods_side =
+            self.mods_open && self.dialog.is_none() && self.thought_modal.is_none();
         let show_coop_side = !show_mods_side
             && self.active_coop_context.is_some()
             && !self.coop_panel_hidden
@@ -305,22 +306,24 @@ impl ChatViewState {
             }
         };
         let total_panel_items = self.swarm_agents.len() + active_worktrees.len();
-        let swarm_height =
-            if total_panel_items == 0 || self.dialog.is_some() || self.thought_modal.is_some() {
+        let swarm_height = if total_panel_items == 0
+            || self.dialog.is_some()
+            || self.thought_modal.is_some()
+        {
+            0
+        } else {
+            let max_avail = main_area.height.saturating_sub(
+                6 + 3 + status_height + suggestion_height + queue_tray_height + composer_height + 1,
+            );
+            if max_avail == 0 {
                 0
+            } else if main_area.height < 24 || max_avail < 3 {
+                1
             } else {
-                let max_avail = main_area.height.saturating_sub(
-                    6 + 3 + status_height + suggestion_height + queue_tray_height + composer_height + 1,
-                );
-                if max_avail == 0 {
-                    0
-                } else if main_area.height < 24 || max_avail < 3 {
-                    1
-                } else {
-                    let needed = (total_panel_items.min(5) as u16) + 2;
-                    needed.min(max_avail)
-                }
-            };
+                let needed = (total_panel_items.min(5) as u16) + 2;
+                needed.min(max_avail)
+            }
+        };
 
         let coop_header_height: u16 = if self.active_coop_context.is_some() {
             if coop_side_area.is_some() { 1 } else { 2 }
@@ -445,7 +448,11 @@ impl ChatViewState {
                 } else {
                     total
                 };
-                (start_row, end_row.max(start_row + 1), anchor.preview.as_str())
+                (
+                    start_row,
+                    end_row.max(start_row + 1),
+                    anchor.preview.as_str(),
+                )
             })
             .collect();
 
@@ -505,7 +512,11 @@ impl ChatViewState {
         };
 
         let mut visible_prompt_jumps = Vec::new();
-        if self.dialog.is_none() && self.thought_modal.is_none() && max_scroll > 0 && rows[1].height > 0 {
+        if self.dialog.is_none()
+            && self.thought_modal.is_none()
+            && max_scroll > 0
+            && rows[1].height > 0
+        {
             let sticky_rows = usize::from(sticky_prompt.is_some());
             let view_start = scroll + sticky_rows;
             let view_end = scroll + rows[1].height as usize;
@@ -542,11 +553,7 @@ impl ChatViewState {
             let view_end = scroll + rows[1].height as usize;
             let bar_width = rows[1].width.saturating_sub(1).max(1);
             for anchor in &activity_anchors {
-                let start_row = transcript
-                    .row_starts
-                    .get(anchor.line)
-                    .copied()
-                    .unwrap_or(0);
+                let start_row = transcript.row_starts.get(anchor.line).copied().unwrap_or(0);
                 let end_row = transcript
                     .row_starts
                     .get(anchor.line + 1)
@@ -1226,7 +1233,8 @@ impl ChatViewState {
                         for (line_idx, filtered_idx) in rendered_option_rows {
                             let y_offset = Paragraph::new(lines[..line_idx].to_vec())
                                 .wrap(Wrap { trim: false })
-                                .line_count(wrap_w) as u16;
+                                .line_count(wrap_w)
+                                as u16;
                             let opt_h = Paragraph::new(vec![lines[line_idx].clone()])
                                 .wrap(Wrap { trim: false })
                                 .line_count(wrap_w)
@@ -2071,10 +2079,7 @@ fn render_queue_tray(
             let text_budget = width.saturating_sub(prefix_width + 1);
             let preview = truncate_display_width(item, text_budget);
             lines.push(Line::from(vec![
-                Span::styled(
-                    "  │ ",
-                    Style::default().fg(crate::terminal_theme::ACCENT),
-                ),
+                Span::styled("  │ ", Style::default().fg(crate::terminal_theme::ACCENT)),
                 Span::styled(num, Style::default().fg(crate::terminal_theme::MUTED)),
                 Span::styled(preview, Style::default().fg(crate::terminal_theme::TEXT)),
             ]));
@@ -2082,10 +2087,7 @@ fn render_queue_tray(
         if overflow {
             let hidden = items.len().saturating_sub(shown);
             lines.push(Line::from(vec![
-                Span::styled(
-                    "  │ ",
-                    Style::default().fg(crate::terminal_theme::MUTED),
-                ),
+                Span::styled("  │ ", Style::default().fg(crate::terminal_theme::MUTED)),
                 Span::styled(
                     format!("+{hidden} more queued…"),
                     Style::default().fg(crate::terminal_theme::MUTED),

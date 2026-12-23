@@ -81,10 +81,7 @@ pub(in crate::orchestration) async fn execute(
                 let wiki = crate::WikiStore::open_from_config(config)
                     .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
                 return match wiki.read_page(page_target, Some(workspace_str.as_ref())) {
-                    Ok(page) => Ok(format!(
-                        "[Wiki Page: {}]\n{}",
-                        page.path, page.raw_content
-                    )),
+                    Ok(page) => Ok(format!("[Wiki Page: {}]\n{}", page.path, page.raw_content)),
                     Err(e) => Ok(format!("Wiki page `{page_target}` not found: {e}")),
                 };
             }
@@ -207,7 +204,9 @@ pub(in crate::orchestration) async fn execute(
                     };
                     wiki.delete_page(rel_path)
                         .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
-                    Ok(format!("Deleted wiki page `{rel_path}` and refreshed `index.md`."))
+                    Ok(format!(
+                        "Deleted wiki page `{rel_path}` and refreshed `index.md`."
+                    ))
                 }
                 other => Err(OrchestrationError::Agent(format!(
                     "Unsupported memory_write action: {other}. Expected write_page, update_profile, append_inbox, or delete_page."

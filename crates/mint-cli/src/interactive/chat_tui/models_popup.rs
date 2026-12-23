@@ -203,7 +203,8 @@ impl ModelsPopupState {
                 current_model,
                 ..
             } => {
-                let en = config.resolved_thinking_enabled_for_model(current_provider, current_model);
+                let en =
+                    config.resolved_thinking_enabled_for_model(current_provider, current_model);
                 let eff = config.resolved_thinking_effort_for_model(current_model);
                 (en, eff.to_string())
             }
@@ -492,8 +493,7 @@ impl ModelsPopupState {
         let Some(provider) = self.target_provider_for_auth_switch() else {
             self.feedback = Some((
                 false,
-                "Auth mode switch is available for Gemini, OpenAI, Anthropic, and OpenCode."
-                    .into(),
+                "Auth mode switch is available for Gemini, OpenAI, Anthropic, and OpenCode.".into(),
             ));
             return;
         };
@@ -990,8 +990,8 @@ impl ModelsPopupState {
                 }
 
                 let is_sel = idx == selected;
-                let is_active =
-                    row.provider.eq_ignore_ascii_case(&active_provider) && row.model == active_model_target;
+                let is_active = row.provider.eq_ignore_ascii_case(&active_provider)
+                    && row.model == active_model_target;
                 let prov_badge = if show_provider_badge {
                     let pname = provider_display_name(&self.config, &row.provider);
                     let mode = match auth_method_for_provider(&self.config, &row.provider) {
@@ -1253,7 +1253,8 @@ mod tests {
     }
 
     #[test]
-    fn models_popup_picker_mode_returns_selection_and_updates_model_thinking_without_clobbering_global() {
+    fn models_popup_picker_mode_returns_selection_and_updates_model_thinking_without_clobbering_global()
+     {
         let mut cfg = MintConfig::default();
         cfg.ai_provider = "gemini".into();
         cfg.gemini_model = "gemini-4-hydrogen".into();
@@ -1272,10 +1273,26 @@ mod tests {
         // Render with mouse targets and verify Provider, Thinking, and Model row hitboxes exist.
         let (lines, targets) = popup.render_lines_with_targets(Position::new(0, 10), 100, 16);
         assert!(lines[0].to_string().contains("Select Model · @claude"));
-        assert!(targets.iter().any(|t| t.action == ModelsPopupMouseAction::SelectTab(0)));
-        assert!(targets.iter().any(|t| t.action == ModelsPopupMouseAction::SetEffort("high")));
-        assert!(targets.iter().any(|t| t.action == ModelsPopupMouseAction::SetEffort("off")));
-        assert!(targets.iter().any(|t| matches!(t.action, ModelsPopupMouseAction::SelectRow(_))));
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.action == ModelsPopupMouseAction::SelectTab(0))
+        );
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.action == ModelsPopupMouseAction::SetEffort("high"))
+        );
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.action == ModelsPopupMouseAction::SetEffort("off"))
+        );
+        assert!(
+            targets
+                .iter()
+                .any(|t| matches!(t.action, ModelsPopupMouseAction::SelectRow(_)))
+        );
 
         // Click Thinking pill `High` and apply current selection.
         popup.set_effort("high");

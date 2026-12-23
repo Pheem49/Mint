@@ -3728,9 +3728,11 @@ mod swarm_panel_tests {
 
         let backend = ratatui::backend::TestBackend::new(90, 28);
         let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| {
-            let _ = state.render(f);
-        }).unwrap();
+        terminal
+            .draw(|f| {
+                let _ = state.render(f);
+            })
+            .unwrap();
         let summary_screen: String = terminal
             .backend()
             .buffer()
@@ -3749,9 +3751,11 @@ mod swarm_panel_tests {
             event::KeyCode::Tab,
             event::KeyModifiers::NONE,
         ));
-        terminal.draw(|f| {
-            let _ = state.render(f);
-        }).unwrap();
+        terminal
+            .draw(|f| {
+                let _ = state.render(f);
+            })
+            .unwrap();
 
         route_mouse_wheel(&mut state, event::MouseEventKind::ScrollDown, None, None);
         let scroll_after = state
@@ -3762,7 +3766,10 @@ mod swarm_panel_tests {
             .as_ref()
             .unwrap()
             .instructions_scroll;
-        assert!(scroll_after > 0, "mouse wheel should scroll skill instructions");
+        assert!(
+            scroll_after > 0,
+            "mouse wheel should scroll skill instructions"
+        );
     }
 
     #[test]
@@ -3907,9 +3914,12 @@ mod swarm_panel_tests {
             updated_at: None,
         });
         state.push_notice("Thought · 6.4s (Ctrl+T to view)");
-        state.push_notice("⚠ Switched provider: gemini returned HTTP 503 — continuing with openai.");
+        state
+            .push_notice("⚠ Switched provider: gemini returned HTTP 503 — continuing with openai.");
         // Use ANSI-colored summary matching `crate::agent::run_summary_lines`.
-        state.push_notice("  \x1b[32m✓ Verified\x1b[0m \x1b[2min 6.9s · 0 tools · 0 files changed\x1b[0m");
+        state.push_notice(
+            "  \x1b[32m✓ Verified\x1b[0m \x1b[2min 6.9s · 0 tools · 0 files changed\x1b[0m",
+        );
         state.push_assistant("Latency mainly depends on initial metadata fetch.");
 
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
@@ -4074,12 +4084,18 @@ mod swarm_panel_tests {
         let locked = state.lock().unwrap();
         assert_eq!(locked.transcript.len(), 2);
         assert_eq!(
-            locked.transcript[0].speaker_header.as_ref().map(|(h, _)| h.as_str()),
+            locked.transcript[0]
+                .speaker_header
+                .as_ref()
+                .map(|(h, _)| h.as_str()),
             Some("Forge · Builder · gpt-5")
         );
         assert_eq!(locked.transcript[0].text, "Building API routes.");
         assert_eq!(
-            locked.transcript[1].speaker_header.as_ref().map(|(h, _)| h.as_str()),
+            locked.transcript[1]
+                .speaker_header
+                .as_ref()
+                .map(|(h, _)| h.as_str()),
             Some("Scout · Research · claude-sonnet")
         );
         assert_eq!(locked.transcript[1].text, "Researching schema options.");
@@ -4123,10 +4139,7 @@ mod swarm_panel_tests {
         let mut locked = state.lock().unwrap();
         locked.set_draft("Hey @fo".into());
         let matches = locked.suggestions();
-        assert_eq!(
-            matches.first().map(|(tok, _)| tok.as_str()),
-            Some("@forge")
-        );
+        assert_eq!(matches.first().map(|(tok, _)| tok.as_str()), Some("@forge"));
 
         locked.set_draft("@".into());
         let all_matches = locked.suggestions();
@@ -4199,7 +4212,10 @@ mod swarm_panel_tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(screen.contains("Co-op Team (2)"), "screen missing right team card: {screen}");
+        assert!(
+            screen.contains("Co-op Team (2)"),
+            "screen missing right team card: {screen}"
+        );
         assert!(screen.contains("Fix auth"));
         assert!(screen.contains("@gemini"));
         assert!(screen.contains("gemini-4-hydrogen"));
@@ -4252,7 +4268,10 @@ mod swarm_panel_tests {
         let claude_model = find_target(&CoopUiAction::ChangeModel("claude".into()));
         let model_pos = Position::new(claude_model.area.x, claude_model.area.y);
         let model_action = resolve_coop_left_click(&areas.visible_coop_targets, model_pos).unwrap();
-        assert_eq!(action_to_slash_command(&model_action), Some("/co-op model @claude".into()));
+        assert_eq!(
+            action_to_slash_command(&model_action),
+            Some("/co-op model @claude".into())
+        );
         // Right-clicking the model row also opens the agent action menu.
         assert_eq!(
             resolve_coop_right_click(&areas.visible_coop_targets, model_pos),
@@ -4266,7 +4285,10 @@ mod swarm_panel_tests {
             Position::new(claude_menu.area.x, claude_menu.area.y),
         )
         .unwrap();
-        assert_eq!(action_to_slash_command(&menu_action), Some("/co-op agent @claude".into()));
+        assert_eq!(
+            action_to_slash_command(&menu_action),
+            Some("/co-op agent @claude".into())
+        );
 
         // Top bar `#general`, `Fix auth` session pill, `+` new session, `Lead-led`, bottom `[Switch]`, `[+ New]`, `[Leave]`, and `F4 team` all have targets.
         for (action, expected_cmd) in [

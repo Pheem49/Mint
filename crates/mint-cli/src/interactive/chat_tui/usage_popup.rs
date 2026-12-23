@@ -291,10 +291,7 @@ impl UsagePopupState {
                             format!("  · {:>2.0}% cache", w.cache_hit_pct),
                             Style::default().fg(ACCENT),
                         ),
-                        Span::styled(
-                            format!("  · {cost_str}"),
-                            Style::default().fg(TEXT),
-                        ),
+                        Span::styled(format!("  · {cost_str}"), Style::default().fg(TEXT)),
                         Span::styled(
                             format!("  · {} sessions ({} prompts)", w.sessions, w.prompts),
                             Style::default().fg(MUTED),
@@ -317,10 +314,7 @@ impl UsagePopupState {
                         };
                         out.push(Line::from(vec![
                             Span::raw("     "),
-                            Span::styled(
-                                truncate_pad(&m.model, 32),
-                                Style::default().fg(TEXT),
-                            ),
+                            Span::styled(truncate_pad(&m.model, 32), Style::default().fg(TEXT)),
                             Span::styled(
                                 format!(" {:>8} tok", format_tokens(m.total_tokens)),
                                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),

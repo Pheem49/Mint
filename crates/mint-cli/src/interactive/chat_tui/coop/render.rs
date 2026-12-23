@@ -582,8 +582,8 @@ pub(crate) fn render_coop_team_panel(
                 .as_deref()
                 .map(|e| format!(" · {e}"))
                 .unwrap_or_default();
-            let max_model = inner_w
-                .saturating_sub(4 + UnicodeWidthStr::width(effort_suffix.as_str()));
+            let max_model =
+                inner_w.saturating_sub(4 + UnicodeWidthStr::width(effort_suffix.as_str()));
             let model_str = clip_text(&m.model, max_model.max(6));
             let row_bg = if model_hovered {
                 hover_bg()
@@ -625,7 +625,10 @@ pub(crate) fn render_coop_team_panel(
                 ));
             }
             if fill_w > 0 && model_hovered {
-                model_spans.push(Span::styled(" ".repeat(fill_w), Style::default().bg(row_bg)));
+                model_spans.push(Span::styled(
+                    " ".repeat(fill_w),
+                    Style::default().bg(row_bg),
+                ));
             }
             lines.push(Line::from(model_spans));
 
@@ -870,14 +873,14 @@ pub(crate) fn render_coop_footer(
     } else {
         Style::default().fg(crate::terminal_theme::MUTED)
     };
-    let rem_suffix = clip_text(
-        suffix,
-        available.saturating_sub((prefix_w + f4_w) as usize),
-    );
+    let rem_suffix = clip_text(suffix, available.saturating_sub((prefix_w + f4_w) as usize));
     let row1 = Line::from(vec![
         Span::styled(prefix, Style::default().fg(crate::terminal_theme::MUTED)),
         Span::styled(f4_label, f4_style),
-        Span::styled(rem_suffix, Style::default().fg(crate::terminal_theme::MUTED)),
+        Span::styled(
+            rem_suffix,
+            Style::default().fg(crate::terminal_theme::MUTED),
+        ),
     ]);
 
     vec![row0, row1]

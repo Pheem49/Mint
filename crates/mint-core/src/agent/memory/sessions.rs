@@ -394,10 +394,7 @@ impl MemoryStore {
         )?)
     }
 
-    pub fn delete_cli_bridge_sessions_for_chat(
-        &self,
-        chat_id: &str,
-    ) -> Result<usize, MemoryError> {
+    pub fn delete_cli_bridge_sessions_for_chat(&self, chat_id: &str) -> Result<usize, MemoryError> {
         let connection = self.connection()?;
         delete_cli_bridge_sessions_on_conn(&connection, chat_id)
     }

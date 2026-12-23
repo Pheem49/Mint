@@ -95,9 +95,9 @@ pub struct InteractiveSession {
     pub current_dir: PathBuf,
     pub fast_mode: bool,
     pub plan_mode: bool,
-    pub pending_image: Option<String>, // base64 data URI
-    pub history: Vec<String>,          // previously submitted input lines, oldest first
-    pub jobs: BackgroundJobs,          // /bg jobs running (or finished) outside the prompt loop
+    pub pending_image: Option<String>,       // base64 data URI
+    pub history: Vec<String>,                // previously submitted input lines, oldest first
+    pub jobs: BackgroundJobs, // /bg jobs running (or finished) outside the prompt loop
     pub active_coop_room: Option<String>, // active Co-op channel/DM room id when in /co-op mode
     pub active_coop_session: Option<String>, // active Co-op room session id (isolates context per task)
 }
@@ -1302,7 +1302,10 @@ mod tests {
             error: Some(anyhow::anyhow!("interrupted by user (Esc / Ctrl+C)")),
         };
         apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &None);
-        assert_eq!(pending_inputs.into_iter().collect::<Vec<_>>(), vec!["เสร็จยังอะ"]);
+        assert_eq!(
+            pending_inputs.into_iter().collect::<Vec<_>>(),
+            vec!["เสร็จยังอะ"]
+        );
         assert_eq!(pending_draft.as_deref(), Some("partial"));
     }
 
@@ -1317,7 +1320,10 @@ mod tests {
             error: Some(anyhow::anyhow!("interrupted by user (Esc / Ctrl+C)")),
         };
         apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &None);
-        assert!(pending_inputs.is_empty(), "Esc should not auto-send queued items");
+        assert!(
+            pending_inputs.is_empty(),
+            "Esc should not auto-send queued items"
+        );
         assert_eq!(pending_draft.as_deref(), Some("เสร็จยังอะ\ndraft"));
     }
 }

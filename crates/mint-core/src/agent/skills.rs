@@ -727,6 +727,9 @@ mod tests {
     fn strip_frontmatter_handles_crlf_and_plain_body() {
         let crlf = "---\r\nname: demo\r\n---\r\n\r\nBody line";
         assert_eq!(strip_skill_frontmatter(crlf), "Body line");
-        assert_eq!(strip_skill_frontmatter("No frontmatter here."), "No frontmatter here.");
+        assert_eq!(
+            strip_skill_frontmatter("No frontmatter here."),
+            "No frontmatter here."
+        );
     }
 }

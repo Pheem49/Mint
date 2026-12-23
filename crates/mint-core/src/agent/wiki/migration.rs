@@ -81,7 +81,10 @@ pub fn migrate_from_sqlite_if_needed(
                     report.facts_migrated += 1;
                 }
                 "project" => {
-                    if let Some(path) = fact.project_path.as_deref().filter(|p| !p.trim().is_empty())
+                    if let Some(path) = fact
+                        .project_path
+                        .as_deref()
+                        .filter(|p| !p.trim().is_empty())
                     {
                         let slug = project_slug(path);
                         let entry = project_groups

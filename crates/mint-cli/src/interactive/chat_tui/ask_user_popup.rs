@@ -476,7 +476,9 @@ impl AskUserPopupState {
                 let answered = if is_review {
                     false
                 } else {
-                    self.drafts[tab].formatted_answer(&self.questions[tab]).is_some()
+                    self.drafts[tab]
+                        .formatted_answer(&self.questions[tab])
+                        .is_some()
                 };
                 let icon = if is_review {
                     "✓ "
@@ -538,10 +540,9 @@ impl AskUserPopupState {
                             .add_modifier(Modifier::BOLD),
                     ),
                     match answer {
-                        Some(ans) => Span::styled(
-                            ans,
-                            Style::default().fg(crate::terminal_theme::ACCENT),
-                        ),
+                        Some(ans) => {
+                            Span::styled(ans, Style::default().fg(crate::terminal_theme::ACCENT))
+                        }
                         None => Span::styled(
                             "(skipped — click to answer)",
                             Style::default().fg(crate::terminal_theme::MUTED),
@@ -751,7 +752,10 @@ impl AskUserPopupState {
                 && let Some(preview) = draft.formatted_answer(q)
             {
                 lines.push(Line::from(vec![
-                    Span::styled("   Selected: ", Style::default().fg(crate::terminal_theme::MUTED)),
+                    Span::styled(
+                        "   Selected: ",
+                        Style::default().fg(crate::terminal_theme::MUTED),
+                    ),
                     Span::styled(
                         preview,
                         Style::default()

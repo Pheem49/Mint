@@ -357,7 +357,9 @@ pub(super) fn render_index_markdown(entries: &[(String, String, String, String)]
     }
 
     if entries.is_empty() {
-        out.push_str("_No wiki pages yet. Use `/remember <note>` or `/memory ingest` to build your wiki._\n");
+        out.push_str(
+            "_No wiki pages yet. Use `/remember <note>` or `/memory ingest` to build your wiki._\n",
+        );
     }
 
     out
