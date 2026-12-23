@@ -11,3 +11,4 @@ pub mod skill_inventory;
 pub mod skills;
 pub mod subagents;
 pub mod tasks;
+pub mod wiki;

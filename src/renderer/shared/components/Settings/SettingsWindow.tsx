@@ -771,6 +771,8 @@ export default function SettingsWindow() {
               setUserName={setUserName}
               userPreferences={userPreferences}
               setUserPreferences={setUserPreferences}
+              wikiPath={config.wiki_path || ''}
+              setWikiPath={(val) => updateField('wiki_path', val.trim() ? val : null)}
             />
           )}
 

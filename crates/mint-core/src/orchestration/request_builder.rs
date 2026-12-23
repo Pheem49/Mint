@@ -129,9 +129,13 @@ pub(super) fn construct_system_prompt(
     // conversations are retrieved on-demand via the `memory_recall` tool.
     if !config.active_ollama_has_custom_system()
         && !config.is_small_local_model()
-        && let Some(profile) = render_static_profile_context(memory)
     {
-        system_prompt = format!("{}\n\n{}", system_prompt.trim(), profile);
+        if let Some(profile) = render_static_profile_context(memory) {
+            system_prompt = format!("{}\n\n{}", system_prompt.trim(), profile);
+        }
+        if let Some(wiki_index) = render_wiki_index_context(None) {
+            system_prompt = format!("{}\n\n{}", system_prompt.trim(), wiki_index);
+        }
     }
     let (transcript_limit, transcript_max_chars) = transcript_budget_for_config(config);
     if !system_prompt_native
@@ -210,11 +214,19 @@ pub(super) fn enrich_request_with_custom_persona(
     // - For legacy non-native providers where `enriched.messages` is None, also append the current
     //   session's conversation transcript to `system_instruction`.
     let skip_profile_injection = has_custom_modelfile_system || is_small_local_model;
-    if !skip_profile_injection && let Some(profile) = render_static_profile_context(memory) {
-        enriched.system_instruction =
-            format!("{}\n\n{}", enriched.system_instruction.trim(), profile)
-                .trim()
-                .to_owned();
+    if !skip_profile_injection {
+        if let Some(profile) = render_static_profile_context(memory) {
+            enriched.system_instruction =
+                format!("{}\n\n{}", enriched.system_instruction.trim(), profile)
+                    .trim()
+                    .to_owned();
+        }
+        if let Some(wiki_index) = render_wiki_index_context(request.workspace_path.as_deref()) {
+            enriched.system_instruction =
+                format!("{}\n\n{}", enriched.system_instruction.trim(), wiki_index)
+                    .trim()
+                    .to_owned();
+        }
     }
     let (transcript_limit, transcript_max_chars) = transcript_budget_for_config(config);
     if !supports_structured_messages

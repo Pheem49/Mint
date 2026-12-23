@@ -385,8 +385,29 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "memory_recall",
-            "Search long-term remembered facts, user preferences, and past conversations (across this chat and previous sessions) on demand.",
-            schema(json!({ "query": { "type": "string" } }), &["query"]),
+            "Search the long-term LLM Wiki (profile, pages, projects) and past conversations across sessions, or read a specific wiki page by relative path (e.g. `pages/architecture.md`).",
+            schema(
+                json!({
+                    "query": { "type": "string", "description": "Search query across wiki pages, profile, and past conversations" },
+                    "page": { "type": "string", "description": "Optional relative wiki page path to read directly (e.g. pages/topic.md or projects/slug/overview.md)" }
+                }),
+                &[],
+            ),
+        ),
+        tool(
+            "memory_write",
+            "Write or update long-term memory in the Obsidian-ready LLM Wiki. Supports `write_page`, `update_profile`, `append_inbox`, and `delete_page`. Automatically maintains YAML frontmatter, `index.md`, and `log.md`. Subagents are sandboxed to `append_inbox`.",
+            schema(
+                json!({
+                    "action": { "type": "string", "enum": ["write_page", "update_profile", "append_inbox", "delete_page"] },
+                    "path": { "type": "string", "description": "Wiki-relative path for write_page/delete_page (e.g. pages/topic.md or projects/my-app/overview.md)" },
+                    "title": { "type": "string", "description": "Page title (for write_page) or user name (for update_profile)" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "summary": { "type": "string", "description": "One-line catalog summary for index.md" },
+                    "content": { "type": "string", "description": "Markdown body with [[wikilinks]] (or note text for append_inbox, or preferences for update_profile)" }
+                }),
+                &["action"],
+            ),
         ),
         tool(
             "avatar_signal",

@@ -681,7 +681,7 @@ async fn execute_tool_text(
             )
             .await
         }
-        "weather" | "stock" | "calculation" | "memory_recall" => {
+        "weather" | "stock" | "calculation" | "memory_recall" | "memory_write" => {
             super::misc::execute(
                 decision.action.as_str(),
                 input,

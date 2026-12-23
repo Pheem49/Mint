@@ -35,3 +35,4 @@ pub(super) struct RequestCtx<'a> {
 }
 
 pub(super) mod mods;
+pub(super) mod wiki;

@@ -9,7 +9,7 @@ pub(in crate::orchestration) async fn execute(
     action: &str,
     input: &AgentInput,
     root: &Path,
-    _config: &MintConfig,
+    config: &MintConfig,
     chat_id: &str,
     _approve_cb: &mut (dyn FnMut(&AgentApproval) -> Result<ApprovalOutcome, String> + Send),
 ) -> Result<String, OrchestrationError> {
@@ -69,12 +69,150 @@ pub(in crate::orchestration) async fn execute(
             }
         }
         "memory_recall" => {
+            let workspace_str = root.to_string_lossy();
+            let page_target = if !input.page.trim().is_empty() {
+                input.page.trim()
+            } else if !input.path.trim().is_empty() && input.query.trim().is_empty() {
+                input.path.trim()
+            } else {
+                ""
+            };
+            if !page_target.is_empty() {
+                let wiki = crate::WikiStore::open_from_config(config)
+                    .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+                return match wiki.read_page(page_target, Some(workspace_str.as_ref())) {
+                    Ok(page) => Ok(format!(
+                        "[Wiki Page: {}]\n{}",
+                        page.path, page.raw_content
+                    )),
+                    Err(e) => Ok(format!("Wiki page `{page_target}` not found: {e}")),
+                };
+            }
             let query = required(&input.query, "query")?;
             let Ok(memory) = MemoryStore::open_default() else {
                 return Ok(format!("No memory found matching: {query}"));
             };
+            execute_memory_recall_with_store_and_wiki(
+                &memory,
+                crate::WikiStore::open_from_config(config).ok().as_ref(),
+                chat_id,
+                Some(workspace_str.as_ref()),
+                &query,
+            )
+        }
+        "memory_write" => {
             let workspace_str = root.to_string_lossy();
-            execute_memory_recall_with_store(&memory, chat_id, Some(workspace_str.as_ref()), &query)
+            let wiki = crate::WikiStore::open_from_config(config)
+                .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+            let op = if !input.operation.trim().is_empty() {
+                input.operation.trim().to_lowercase()
+            } else {
+                input.avatar_action.trim().to_lowercase()
+            };
+            let agent_id = crate::subagent_name(chat_id);
+            let content = if !input.content.trim().is_empty() {
+                input.content.trim()
+            } else if !input.text.trim().is_empty() {
+                input.text.trim()
+            } else {
+                input.message.trim()
+            };
+
+            // Subagents are sandboxed to `inbox/subagents/<name>/` (quarantine).
+            if let Some(subagent) = agent_id {
+                let note = if !content.is_empty() {
+                    content.to_string()
+                } else if !input.summary.trim().is_empty() {
+                    input.summary.trim().to_string()
+                } else {
+                    return Err(OrchestrationError::Agent(
+                        "memory_write requires non-empty `content`".into(),
+                    ));
+                };
+                let saved = wiki
+                    .append_inbox(chat_id, Some(subagent), Some(workspace_str.as_ref()), &note)
+                    .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+                return Ok(format!(
+                    "Saved quarantined subagent note to `{}` for main-agent review/promotion.",
+                    saved.display()
+                ));
+            }
+
+            match op.as_str() {
+                "write_page" | "write" | "update_page" | "" => {
+                    let rel_path = if !input.path.trim().is_empty() {
+                        input.path.trim().to_string()
+                    } else if !input.page.trim().is_empty() {
+                        input.page.trim().to_string()
+                    } else if !input.title.trim().is_empty() {
+                        crate::WikiStore::global_page_path(input.title.trim())
+                    } else {
+                        return Err(OrchestrationError::Agent(
+                            "memory_write write_page requires `path` or `title`".into(),
+                        ));
+                    };
+                    if content.is_empty() {
+                        return Err(OrchestrationError::Agent(
+                            "memory_write write_page requires `content`".into(),
+                        ));
+                    }
+                    let page = wiki
+                        .write_page(
+                            &rel_path,
+                            input.title.trim(),
+                            &input.tags,
+                            input.summary.trim(),
+                            content,
+                            "write",
+                        )
+                        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+                    Ok(format!(
+                        "Updated wiki page `{}` (index.md and log.md refreshed).",
+                        page.path
+                    ))
+                }
+                "update_profile" | "profile" => {
+                    let current = wiki.read_profile().unwrap_or_default();
+                    let next_name = if !input.title.trim().is_empty() {
+                        input.title.trim()
+                    } else if !input.name.trim().is_empty() {
+                        input.name.trim()
+                    } else {
+                        current.name.as_str()
+                    };
+                    let next_prefs = if !content.is_empty() {
+                        content
+                    } else {
+                        current.preferences.as_str()
+                    };
+                    wiki.write_profile(next_name, next_prefs)
+                        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+                    Ok("Updated `profile.md` in the LLM Wiki.".to_string())
+                }
+                "append_inbox" | "inbox" => {
+                    if content.is_empty() {
+                        return Err(OrchestrationError::Agent(
+                            "memory_write append_inbox requires `content`".into(),
+                        ));
+                    }
+                    wiki.append_inbox(chat_id, None, Some(workspace_str.as_ref()), content)
+                        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+                    Ok("Appended note to wiki `inbox/`.".to_string())
+                }
+                "delete_page" | "delete" => {
+                    let rel_path = if !input.path.trim().is_empty() {
+                        input.path.trim()
+                    } else {
+                        required(&input.page, "path")?
+                    };
+                    wiki.delete_page(rel_path)
+                        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+                    Ok(format!("Deleted wiki page `{rel_path}` and refreshed `index.md`."))
+                }
+                other => Err(OrchestrationError::Agent(format!(
+                    "Unsupported memory_write action: {other}. Expected write_page, update_profile, append_inbox, or delete_page."
+                ))),
+            }
         }
         _ => unreachable!(
             "execute_tool routed an unhandled action into tools::misc::execute: {action}"
@@ -82,8 +220,19 @@ pub(in crate::orchestration) async fn execute(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn execute_memory_recall_with_store(
     memory: &MemoryStore,
+    chat_id: &str,
+    workspace: Option<&str>,
+    query: &str,
+) -> Result<String, OrchestrationError> {
+    execute_memory_recall_with_store_and_wiki(memory, None, chat_id, workspace, query)
+}
+
+pub(crate) fn execute_memory_recall_with_store_and_wiki(
+    memory: &MemoryStore,
+    wiki: Option<&crate::WikiStore>,
     chat_id: &str,
     workspace: Option<&str>,
     query: &str,
@@ -101,6 +250,8 @@ pub(crate) fn execute_memory_recall_with_store(
             | "preferences"
             | "facts"
             | "memory"
+            | "wiki"
+            | "index"
             | "name"
             | "who am i"
             | "โปรไฟล์"
@@ -109,7 +260,7 @@ pub(crate) fn execute_memory_recall_with_store(
     );
     let mut sections: Vec<String> = Vec::new();
 
-    // 0. User Profile (`user_profile` table: name & preferences)
+    // 0. User Profile (`profile.md` or legacy `user_profile`)
     if let Some(profile_block) = render_static_profile_context(memory) {
         let profile_lower = profile_block.to_lowercase();
         let profile_matches = is_general_profile_query
@@ -118,6 +269,29 @@ pub(crate) fn execute_memory_recall_with_store(
                 && query_tokens.iter().any(|tok| profile_lower.contains(tok)));
         if profile_matches {
             sections.push(format!("[User Profile]\n{profile_block}"));
+        }
+    }
+
+    // 1. LLM Wiki Pages (primary long-term memory)
+    if let Some(wiki_store) = wiki {
+        if is_general_profile_query {
+            let idx = wiki_store.read_index_for_prompt(workspace, 2000);
+            if !idx.trim().is_empty() {
+                sections.push(format!("[LLM Wiki Index]\n{idx}"));
+            }
+        }
+        if let Ok(hits) = wiki_store.search(query_trimmed, workspace, 6)
+            && !hits.is_empty()
+        {
+            let formatted = hits
+                .into_iter()
+                .map(|h| {
+                    let scope = if h.is_repo_local { "repo wiki" } else { "wiki" };
+                    format!("- `{}` ({scope}) — **{}**: {}", h.path, h.title, h.snippet)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            sections.push(format!("[LLM Wiki Matches]\n{formatted}"));
         }
     }
 

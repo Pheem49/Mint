@@ -173,6 +173,10 @@ pub(crate) struct AgentInput {
     #[serde(default)]
     pub(super) operation: String,
     #[serde(default)]
+    pub(super) page: String,
+    #[serde(default)]
+    pub(super) tags: Vec<String>,
+    #[serde(default)]
     pub(super) mode: String,
     #[serde(default)]
     pub(super) condition: String,

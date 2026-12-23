@@ -1456,3 +1456,89 @@ use std::sync::atomic::Ordering;
         assert!(args.windows(2).any(|w| w == ["--resume", "agy-conv-99"]));
         assert!(args.windows(2).any(|w| w == ["--mode", "plan"]));
     }
+
+    #[test]
+    fn parses_cli_compaction_events_across_all_four_providers() {
+        let mut tracker = CliToolTracker::default();
+
+        // 1. Claude Code (`anthropic`)
+        let claude_start = extract_cli_stream_events(
+            "anthropic",
+            r#"{"type":"system","subtype":"status","status":"compacting"}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            claude_start.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "started"
+        ));
+        let claude_done = extract_cli_stream_events(
+            "anthropic",
+            r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":145000}}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            claude_done.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, message }]
+                if status == "completed" && message.contains("145000")
+        ));
+
+        // 2. Codex (`openai`)
+        let codex_start = extract_cli_stream_events(
+            "openai",
+            r#"{"type":"item.started","item":{"id":"c1","type":"context_compaction"}}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            codex_start.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "started"
+        ));
+        let codex_done = extract_cli_stream_events(
+            "openai",
+            r#"{"type":"context_compacted"}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            codex_done.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "completed"
+        ));
+
+        // 3. Antigravity / AGY (`gemini`)
+        let agy_start = extract_cli_stream_events(
+            "gemini",
+            r#"{"event":"step_update","step_update":{"step_index":9,"state":"ACTIVE","step_type":"checkpoint"}}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            agy_start.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "started"
+        ));
+        let agy_done = extract_cli_stream_events(
+            "gemini",
+            r#"{"event":"step_update","step_update":{"step_index":9,"state":"DONE","step_type":"checkpoint"}}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            agy_done.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "completed"
+        ));
+
+        // 4. OpenCode (`opencode`)
+        let oc_start = extract_cli_stream_events(
+            "opencode",
+            r#"{"type":"compaction","part":{"type":"compaction","time":{"start":100}}}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            oc_start.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "started"
+        ));
+        let oc_done = extract_cli_stream_events(
+            "opencode",
+            r#"{"type":"session.compacted"}"#,
+            &mut tracker,
+        );
+        assert!(matches!(
+            oc_done.as_slice(),
+            [CliStreamChunk::ContextCompaction { status, .. }] if status == "completed"
+        ));
+    }

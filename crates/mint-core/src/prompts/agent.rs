@@ -72,6 +72,7 @@ pub(crate) fn base_allowed_actions() -> Vec<&'static str> {
         "stock",
         "calculation",
         "memory_recall",
+        "memory_write",
         "mod_help",
         "mod_list",
         "mod_validate",
@@ -207,7 +208,10 @@ fn build_cli_agent_system_prompt(
         mint_actions.push("- generate_video: {\"prompt\":\"...\",\"aspectRatio\":\"16:9\",\"duration\":5}".to_string());
     }
     if is_enabled("memory_recall") {
-        mint_actions.push("- memory_recall: {\"query\":\"past facts/conversations\"}".to_string());
+        mint_actions.push("- memory_recall: {\"query\":\"past facts/conversations\",\"page\":\"optional pages/topic.md\"}".to_string());
+    }
+    if is_enabled("memory_write") {
+        mint_actions.push("- memory_write: {\"action\":\"write_page|update_profile|append_inbox|delete_page\",\"path\":\"pages/topic.md\",\"title\":\"Title\",\"content\":\"Markdown body\"}".to_string());
     }
     if is_enabled("note_write") {
         mint_actions.push("- note_write: {\"path\":\"filename.md\",\"fileContent\":\"...\"}".to_string());
@@ -404,7 +408,10 @@ pub fn build_system_prompt(
         input_formats.push("- calculation: {\"expression\":\"math or percentage expression e.g. 25% of 8500 or 100 * 3.5\"}");
     }
     if allowed_actions.contains(&"memory_recall") {
-        input_formats.push("- memory_recall: {\"query\":\"what did user say about X\"}");
+        input_formats.push("- memory_recall: {\"query\":\"what did user say about X\",\"page\":\"optional pages/topic.md\"}");
+    }
+    if allowed_actions.contains(&"memory_write") {
+        input_formats.push("- memory_write: {\"action\":\"write_page|update_profile|append_inbox|delete_page\",\"path\":\"pages/topic.md\",\"title\":\"Title\",\"content\":\"Markdown body\"}");
     }
     if allowed_actions.contains(&"avatar_signal") {
         input_formats.push("- avatar_signal: {\"emotions\":{\"joy\":\"high\"},\"action\":\"greeting\",\"prop\":\"none\",\"intensity\":\"medium\",\"talking\":true} (all fields optional partial update; emotions: joy/sadness/anger/fear/surprise/disgust/interest -> subtle/low/medium/high; action: idle/typing/nodding/laughing/celebrating/dismissive/searching/nervous/sad/plotting/greeting/talking; prop: none/keyboard/magnifying_glass/coffee_cup/book/phone/scroll; intensity: low/medium/high)");
@@ -817,6 +824,7 @@ mod headless_playbook_tests {
             "stock",
             "calculation",
             "memory_recall",
+            "memory_write",
             "plain Markdown",
             "Alice",
         ] {

@@ -999,6 +999,29 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
+                ("GET", "/api/wiki/overview")
+                | ("GET", "/api/wiki/page")
+                | ("POST", "/api/wiki/page")
+                | ("DELETE", "/api/wiki/page")
+                | ("POST", "/api/wiki/profile")
+                | ("POST", "/api/wiki/ingest")
+                | ("POST", "/api/wiki/lint")
+                | ("POST", "/api/wiki/promote") => {
+                    routes::wiki::execute(
+                        routes::RequestCtx {
+                            method,
+                            route,
+                            query,
+                            body,
+                            request_str: &request_str,
+                            request_bytes: &request_bytes,
+                            header_end,
+                            auth_label: auth_label.clone(),
+                        },
+                        socket,
+                    )
+                    .await;
+                }
                                 ("GET", "/api/profile") => {
                     routes::profile_oauth::execute(
                         routes::RequestCtx {

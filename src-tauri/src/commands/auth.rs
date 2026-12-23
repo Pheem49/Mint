@@ -9,6 +9,19 @@ use std::path::PathBuf;
 
 #[tauri::command]
 pub(crate) fn get_profile_value(key: String) -> Result<Option<String>, String> {
+    if matches!(key.as_str(), "name" | "preferences")
+        && let Ok(wiki) = mint_core::WikiStore::open_default()
+        && let Ok(profile) = wiki.read_profile()
+    {
+        let val = if key == "name" {
+            profile.name
+        } else {
+            profile.preferences
+        };
+        if !val.trim().is_empty() {
+            return Ok(Some(val));
+        }
+    }
     if let Ok(memory) = MemoryStore::open_default() {
         if let Ok(Some(val)) = memory.get_profile(&key) {
             if !val.trim().is_empty() {
@@ -36,6 +49,18 @@ pub(crate) fn get_profile_value(key: String) -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub(crate) fn set_profile_value(key: String, value: String) -> Result<(), String> {
+    if matches!(key.as_str(), "name" | "preferences") {
+        let wiki = mint_core::WikiStore::open_default().map_err(|e| e.to_string())?;
+        let cur = wiki.read_profile().unwrap_or_default();
+        if key == "name" {
+            wiki.write_profile(&value, &cur.preferences)
+                .map_err(|e| e.to_string())?;
+        } else {
+            wiki.write_profile(&cur.name, &value)
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
     MemoryStore::open_default()
         .and_then(|memory| memory.set_profile(&key, &value))
         .map_err(|error| error.to_string())

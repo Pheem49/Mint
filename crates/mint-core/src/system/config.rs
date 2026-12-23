@@ -181,13 +181,17 @@ pub struct MintConfig {
     /// self-evolving-memory behavior it exists for. See
     /// [`crate::orchestration::spawn_auto_memory_update`].
     pub auto_fact_extraction: bool,
-    /// When true and the stored facts overflow their per-turn prompt budget, the
-    /// overflow slot is filled with the facts most similar to the current
-    /// message (on-device embedding) instead of simply the next-newest ones; the
-    /// newest few are always kept regardless. On by default; `/factrecall off`
-    /// disables it (falls back to newest-first). Below the budget it has no
-    /// effect. See [`crate::orchestration::render_memory_facts`].
+    /// Legacy flag kept for backwards config compatibility; fact recall is now
+    /// backed by the Markdown LLM Wiki (`WikiStore`).
     pub semantic_fact_recall: bool,
+    /// Optional custom path to the LLM Wiki directory (e.g., an Obsidian vault).
+    /// When `None` or blank, defaults to `<mint_config_dir>/wiki`.
+    #[serde(default)]
+    pub wiki_path: Option<String>,
+    /// Number of pending `inbox/` notes before auto-compiling them into wiki
+    /// pages during background memory maintenance (default 5).
+    #[serde(default = "default_wiki_inbox_compile_threshold")]
+    pub wiki_inbox_compile_threshold: usize,
     /// User-defined OpenAI-compatible providers.
     pub custom_providers: Vec<CustomProvider>,
     /// Persistent "always allow"/"always deny" rules for agent-loop approvals,
@@ -232,6 +236,12 @@ pub const DEFAULT_AGENT_MAX_STEPS: usize = 40;
 
 fn default_agent_max_steps() -> usize {
     DEFAULT_AGENT_MAX_STEPS
+}
+
+pub const DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD: usize = 5;
+
+fn default_wiki_inbox_compile_threshold() -> usize {
+    DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD
 }
 
 /// Thinking/reasoning configuration for a specific model.
@@ -520,6 +530,8 @@ impl Default for MintConfig {
             memory_recall: true,
             auto_fact_extraction: true,
             semantic_fact_recall: true,
+            wiki_path: None,
+            wiki_inbox_compile_threshold: DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD,
             custom_providers: Vec::new(),
             permission_rules: Vec::new(),
             avatar_relay_url: "https://relay.projectavatar.io".into(),

@@ -966,6 +966,139 @@ export async function setProfileValue(key: string, value: string): Promise<boole
   return invoke<void>('set_profile_value', { key, value }).then(() => true).catch(() => false)
 }
 
+export async function wikiOverview(workspace?: string | null) {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams();
+    if (workspace) params.set('workspace', workspace);
+    const res = await authFetch(`${getLocalApiBase()}/wiki/overview?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to load wiki overview (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_overview', { workspace: workspace || null });
+}
+
+export async function wikiReadPage(path: string, workspace?: string | null) {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams({ path });
+    if (workspace) params.set('workspace', workspace);
+    const res = await authFetch(`${getLocalApiBase()}/wiki/page?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to read wiki page (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_read_page', { path, workspace: workspace || null });
+}
+
+export async function wikiWritePage(payload: {
+  path: string;
+  title?: string;
+  tags?: string[];
+  summary?: string;
+  body?: string;
+  rawContent?: string;
+}) {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`Failed to save wiki page (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_write_page', {
+    path: payload.path,
+    title: payload.title ?? null,
+    tags: payload.tags ?? null,
+    summary: payload.summary ?? null,
+    body: payload.body ?? null,
+    rawContent: payload.rawContent ?? null,
+  });
+}
+
+export async function wikiDeletePage(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams({ path });
+    const res = await authFetch(`${getLocalApiBase()}/wiki/page?${params.toString()}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) throw new Error(`Failed to delete wiki page (${res.status})`);
+    return;
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_delete_page', { path });
+}
+
+export async function wikiSaveProfile(name: string, preferences: string) {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/profile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, preferences }),
+    });
+    if (!res.ok) throw new Error(`Failed to save wiki profile (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_save_profile', { name, preferences });
+}
+
+export async function wikiIngest(workspace?: string | null, sourcePath?: string | null): Promise<string> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspace: workspace || null, sourcePath: sourcePath || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Wiki ingest failed');
+    return data.report || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_ingest', { workspace: workspace || null, sourcePath: sourcePath || null });
+}
+
+export async function wikiLint(workspace?: string | null): Promise<string> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/lint`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspace: workspace || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Wiki lint failed');
+    return data.report || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_lint', { workspace: workspace || null });
+}
+
+export async function wikiPromoteInbox(inboxId: string, workspace?: string | null): Promise<string> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/promote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inboxId, workspace: workspace || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Wiki promote failed');
+    return data.report || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_promote_inbox', { inboxId, workspace: workspace || null });
+}
+
+export async function wikiOpenFolder(): Promise<string> {
+  if (!isTauriRuntime()) {
+    const overview = await wikiOverview();
+    return overview.wikiPath || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_open_folder');
+}
+
 export async function listLearnedSkills(workspacePath?: string): Promise<LearnedSkill[]> {
   if (typeof window === 'undefined' || !isTauriRuntime()) {
     try {
@@ -2619,6 +2752,15 @@ const _apiCheck: MintPlatformApi = {
   renameChatSession,
   getProfileValue,
   setProfileValue,
+  wikiOverview,
+  wikiReadPage,
+  wikiWritePage,
+  wikiDeletePage,
+  wikiSaveProfile,
+  wikiIngest,
+  wikiLint,
+  wikiPromoteInbox,
+  wikiOpenFolder,
   listLearnedSkills,
   addLearnedSkill,
   deleteLearnedSkill,

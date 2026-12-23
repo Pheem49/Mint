@@ -99,6 +99,13 @@ pub enum ChatStreamEvent {
     ExternalStatusNote {
         text: String,
     },
+    /// Context compaction lifecycle emitted by an external CLI subprocess
+    /// (`claude`, `codex`, `agy`, `opencode`) so Mint UIs show the native
+    /// `Compacting context` indicator.
+    ContextCompaction {
+        status: String,
+        message: String,
+    },
 }
 
 /// `available_providers()`'s configured-providers list, reordered so

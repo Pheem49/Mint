@@ -167,6 +167,13 @@ pub(super) async fn stream_chat_with_network_retry(
                     subagent: None,
                 });
             }
+            ChatStreamEvent::ContextCompaction { status, message } => {
+                progress(AgentProgress::ContextCompaction {
+                    subagent: None,
+                    status,
+                    message,
+                });
+            }
             _ => {}
         })
         .await;

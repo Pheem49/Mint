@@ -11,3 +11,4 @@ pub(crate) mod voice;
 pub(crate) mod workspace;
 
 pub(crate) mod mods;
+pub(crate) mod wiki;

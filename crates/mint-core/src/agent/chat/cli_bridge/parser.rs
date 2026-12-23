@@ -151,6 +151,10 @@ pub(crate) enum CliStreamChunk {
     SubagentSpawn(SubagentSpawnEvent),
     ParentSystemMessage,
     AskUserIntercepted(CliInterceptedQuestion),
+    ContextCompaction {
+        status: String,
+        message: String,
+    },
     FatalError(String),
 }
 
@@ -513,6 +517,22 @@ pub(crate) fn extract_cli_stream_events(
                             events.push(CliStreamChunk::ParentSystemMessage);
                             return events;
                         }
+                        Some("checkpoint") | Some("compact") | Some("compaction")
+                        | Some("context_compaction") => {
+                            let state = step.get("state").and_then(Value::as_str).unwrap_or("");
+                            if matches!(state, "ACTIVE" | "RUNNING" | "PENDING") {
+                                events.push(CliStreamChunk::ContextCompaction {
+                                    status: "started".into(),
+                                    message: "AGY CLI is compacting conversation context".into(),
+                                });
+                            } else if matches!(state, "DONE" | "COMPLETED") {
+                                events.push(CliStreamChunk::ContextCompaction {
+                                    status: "completed".into(),
+                                    message: "Context compacted by AGY CLI".into(),
+                                });
+                            }
+                            return events;
+                        }
                         Some("tool") => {
                             let step_idx =
                                 step.get("step_index").and_then(Value::as_u64).unwrap_or(0);
@@ -707,9 +727,44 @@ pub(crate) fn extract_cli_stream_events(
         }
         "anthropic" => {
             // Claude Code CLI (`claude --output-format stream-json --verbose`):
+            // system compaction events:
+            //   {"type":"system","subtype":"status","status":"compacting"}
+            //   {"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":...}}
             // assistant content blocks may include {"type":"tool_use","id":"...","name":"...","input":{...}}
             // user content blocks may include {"type":"tool_result","tool_use_id":"...","content":"...","is_error":false}
             match val.get("type").and_then(Value::as_str) {
+                Some("system") => {
+                    let subtype = val.get("subtype").and_then(Value::as_str).unwrap_or("");
+                    if subtype == "status"
+                        && val.get("status").and_then(Value::as_str) == Some("compacting")
+                    {
+                        events.push(CliStreamChunk::ContextCompaction {
+                            status: "started".into(),
+                            message: "Claude CLI is compacting conversation context".into(),
+                        });
+                        return events;
+                    }
+                    if subtype == "compact_boundary" {
+                        let pre_tokens = val
+                            .pointer("/compact_metadata/pre_tokens")
+                            .and_then(Value::as_u64);
+                        let trigger = val
+                            .pointer("/compact_metadata/trigger")
+                            .and_then(Value::as_str)
+                            .unwrap_or("auto");
+                        let detail = match pre_tokens {
+                            Some(n) => format!(
+                                "Context compacted by Claude CLI ({trigger}, {n} tokens before compaction)"
+                            ),
+                            None => format!("Context compacted by Claude CLI ({trigger})"),
+                        };
+                        events.push(CliStreamChunk::ContextCompaction {
+                            status: "completed".into(),
+                            message: detail,
+                        });
+                        return events;
+                    }
+                }
                 Some("assistant") => {
                     if let Some(blocks) = val
                         .get("message")
@@ -838,8 +893,41 @@ pub(crate) fn extract_cli_stream_events(
             // {"type":"item.completed","item":{"id":"...","type":"command_execution","command":"...","exit_code":0,"aggregated_output":"..."}}
             // {"type":"item.completed","item":{"id":"...","type":"file_change","changes":[{"path":"...","kind":"update"|"add"}]}}
             let ev_type = val.get("type").and_then(Value::as_str);
+            match ev_type {
+                Some("turn.compacting" | "context_compacting" | "compaction.started") => {
+                    events.push(CliStreamChunk::ContextCompaction {
+                        status: "started".into(),
+                        message: "Codex CLI is compacting conversation context".into(),
+                    });
+                    return events;
+                }
+                Some(
+                    "context_compacted" | "turn.compacted" | "compaction.completed" | "compacted",
+                ) => {
+                    events.push(CliStreamChunk::ContextCompaction {
+                        status: "completed".into(),
+                        message: "Context compacted by Codex CLI".into(),
+                    });
+                    return events;
+                }
+                _ => {}
+            }
             if let Some(item) = val.get("item") {
                 let item_type = item.get("type").and_then(Value::as_str);
+                if matches!(item_type, Some("compaction" | "context_compaction")) {
+                    if ev_type == Some("item.started") {
+                        events.push(CliStreamChunk::ContextCompaction {
+                            status: "started".into(),
+                            message: "Codex CLI is compacting conversation context".into(),
+                        });
+                    } else if ev_type == Some("item.completed") {
+                        events.push(CliStreamChunk::ContextCompaction {
+                            status: "completed".into(),
+                            message: "Context compacted by Codex CLI".into(),
+                        });
+                    }
+                    return events;
+                }
                 let item_id = item
                     .get("id")
                     .and_then(Value::as_str)
@@ -964,6 +1052,30 @@ pub(crate) fn extract_cli_stream_events(
             // {"type":"text","part":{"type":"text","text":"..."}}
             // {"type":"step_start"|"step_finish","part":{...}}
             match val.get("type").and_then(Value::as_str) {
+                Some("compaction" | "compaction.started") => {
+                    let is_done = val
+                        .pointer("/part/state/status")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("completed"))
+                        || val.pointer("/part/time/end").is_some();
+                    events.push(CliStreamChunk::ContextCompaction {
+                        status: if is_done { "completed" } else { "started" }.into(),
+                        message: if is_done {
+                            "Context compacted by OpenCode CLI"
+                        } else {
+                            "OpenCode CLI is compacting conversation context"
+                        }
+                        .into(),
+                    });
+                    return events;
+                }
+                Some("session.compacted" | "compaction.completed") => {
+                    events.push(CliStreamChunk::ContextCompaction {
+                        status: "completed".into(),
+                        message: "Context compacted by OpenCode CLI".into(),
+                    });
+                    return events;
+                }
                 Some("reasoning") => {
                     if let Some(part) = val.get("part") {
                         let text = part

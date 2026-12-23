@@ -1981,7 +1981,7 @@ pub(super) async fn handle_legacy_slash_command(
                 let tab = if subcmd == "skills" {
                     super::super::chat_tui::MemoryPopupTab::Skills
                 } else {
-                    super::super::chat_tui::MemoryPopupTab::Facts
+                    super::super::chat_tui::MemoryPopupTab::Wiki
                 };
                 match ui.show_memory_popup(&mut session.config, &session.current_dir, tab) {
                     Ok(true) => return Some(SlashResult::Handled),

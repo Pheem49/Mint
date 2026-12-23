@@ -35,6 +35,7 @@ pub use agent::skill_inventory;
 pub use agent::skills;
 pub use agent::subagents;
 pub use agent::tasks;
+pub use agent::wiki;
 
 pub use media::auto_shorts;
 pub use media::gemini_live;
@@ -106,9 +107,14 @@ pub use code_tools::{
 };
 pub use config::{
     AgentConfig, ConfigError, CustomProvider, CustomProviderHeader, CustomProviderModel,
-    MintConfig, PermissionDecision, PermissionRule, ToolCallingMode, config_path,
-    initialize_config, load_config, mint_config_dir, permission_decision_for, save_config,
-    set_config_value,
+    DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD, MintConfig, PermissionDecision, PermissionRule,
+    ToolCallingMode, config_path, initialize_config, load_config, mint_config_dir,
+    permission_decision_for, save_config, set_config_value,
+};
+pub use wiki::{
+    MigrationReport, WikiError, WikiInboxItem, WikiOverview, WikiPage, WikiPageSummary,
+    WikiProfile, WikiSearchHit, WikiStore, WikiStructuralLint, default_wiki_path,
+    detect_repo_wiki_path, migrate_from_sqlite_if_needed, resolve_wiki_path,
 };
 pub use cron::{
     CronError, CronJob, CronJobDraft, CronStore, localize_schedule, start_cron_scheduler,

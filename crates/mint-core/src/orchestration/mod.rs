@@ -344,6 +344,13 @@ where
                     subagent: None,
                 });
             }
+            ChatStreamEvent::ContextCompaction { status, message } => {
+                on_progress(AgentProgress::ContextCompaction {
+                    subagent: None,
+                    status,
+                    message,
+                });
+            }
             _ => {}
         })
     }
@@ -424,6 +431,9 @@ use context_render::*;
 use decision_parsing::*;
 pub use decision_parsing::{SwarmTaskInput, is_dummy_value};
 pub(crate) use memory_skill::*;
+pub use memory_skill::{
+    compile_wiki_inbox, ingest_wiki_source, promote_wiki_inbox_item, run_wiki_lint,
+};
 pub use tools::execute_mod_requests;
 pub(crate) use tools::execute_tool_from_json;
 use tools::*;

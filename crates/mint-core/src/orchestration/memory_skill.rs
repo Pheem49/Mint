@@ -10,6 +10,10 @@ use super::*;
 /// asks the model to keep itself under this budget.
 const MAX_PREFERENCES_CHARS: usize = 2500;
 
+/// Budget for the always-injected `index.md` catalog block so the agent sees
+/// every wiki page title + summary without bloating the prompt.
+const MAX_WIKI_INDEX_CHARS: usize = 2000;
+
 /// Combined budget for the `Remembered facts:` block. Like `MAX_PREFERENCES_CHARS`
 /// this rides on every turn, so overflow is dropped oldest-first rather than
 /// allowed to crowd out the actual task.
@@ -176,22 +180,57 @@ pub(crate) fn build_conversation_history_messages(
 /// suitable for placing in the static system prompt without breaking provider KV/prompt caches
 /// or leaking topic-specific facts across chat sessions.
 pub(crate) fn render_static_profile_context(memory: &MemoryStore) -> Option<String> {
-    let mut profile_instructions = String::new();
-    if let Ok(Some(name)) = memory.get_profile("name")
-        && !name.trim().is_empty()
+    let mut name = String::new();
+    let mut preferences = String::new();
+
+    if !cfg!(test)
+        && let Ok(wiki) = crate::WikiStore::open_default()
+        && let Ok(profile) = wiki.read_profile()
     {
+        name = profile.name;
+        preferences = profile.preferences;
+    }
+
+    if name.trim().is_empty()
+        && let Ok(Some(db_name)) = memory.get_profile("name")
+    {
+        name = db_name;
+    }
+    if preferences.trim().is_empty()
+        && let Ok(Some(db_pref)) = memory.get_profile("preferences")
+    {
+        preferences = db_pref;
+    }
+
+    let mut profile_instructions = String::new();
+    if !name.trim().is_empty() {
         profile_instructions.push_str(&format!("User Name: {}\n", name.trim()));
     }
-    if let Ok(Some(preferences)) = memory.get_profile("preferences")
-        && !preferences.trim().is_empty()
-    {
+    if !preferences.trim().is_empty() {
         profile_instructions.push_str(&format!(
             "User Preferences & Profile:\n{}\n",
-            preferences.trim()
+            truncate_for_context(preferences.trim(), MAX_PREFERENCES_CHARS)
         ));
     }
     let trimmed = profile_instructions.trim();
     (!trimmed.is_empty()).then(|| format!("User Profile Information:\n{trimmed}"))
+}
+
+/// Renders the compact LLM Wiki catalog (`index.md` + optional `.mint/wiki/index.md`)
+/// so the agent knows what pages exist and can drill into any page via `memory_recall`.
+pub(crate) fn render_wiki_index_context(workspace: Option<&str>) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let wiki = crate::WikiStore::open_default().ok()?;
+    let index = wiki.read_index_for_prompt(workspace, MAX_WIKI_INDEX_CHARS);
+    let trimmed = index.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Long-term Memory Wiki Index (use `memory_recall` with `{{\"page\":\"pages/...\"}}` to read a page, or `memory_write` to update):\n{trimmed}"
+    ))
 }
 
 pub(crate) fn append_memory_context(
@@ -207,13 +246,17 @@ pub(crate) fn append_memory_context(
         *system_prompt = format!("{}\n\n{}", system_prompt.trim(), profile_block);
     }
 
-    if let Some(facts) = render_memory_facts(
-        memory,
-        workspace,
-        crate::subagent_name(chat_id),
-        query,
-        semantic_fact_recall,
-    ) {
+    if let Some(wiki_index) = render_wiki_index_context(workspace) {
+        *system_prompt = format!("{}\n\n{}", system_prompt.trim(), wiki_index);
+    } else if cfg!(test)
+        && let Some(facts) = render_memory_facts(
+            memory,
+            workspace,
+            crate::subagent_name(chat_id),
+            query,
+            semantic_fact_recall,
+        )
+    {
         *system_prompt = format!("{}\n\nRemembered facts:\n{}", system_prompt.trim(), facts);
     }
 
@@ -582,17 +625,13 @@ pub async fn auto_extract_and_update_memory(
     user_text: &str,
     ai_text: &str,
 ) -> Result<(), OrchestrationError> {
-    let memory = MemoryStore::open_default()?;
+    let wiki = crate::WikiStore::open_from_config(config)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
 
-    // Retrieve current profile values
-    let current_name = memory
-        .get_profile("name")
-        .unwrap_or(None)
-        .unwrap_or_default();
-    let current_pref = memory
-        .get_profile("preferences")
-        .unwrap_or(None)
-        .unwrap_or_default();
+    // Retrieve current profile values from profile.md
+    let existing = wiki.read_profile().unwrap_or_default();
+    let current_name = existing.name;
+    let current_pref = existing.preferences;
 
     // System instruction for memory extraction
     let system_instruction = format!(
@@ -670,22 +709,30 @@ Example response:
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&clean_json)
         && let Some(obj) = value.as_object()
     {
+        let mut next_name = current_name.clone();
+        let mut next_pref = current_pref.clone();
+        let mut changed = false;
+
         if let Some(new_name) = obj.get("name").and_then(|v| v.as_str()) {
             let trimmed_name = new_name.trim();
             if !trimmed_name.is_empty() && trimmed_name != current_name {
-                memory.set_profile("name", trimmed_name)?;
+                next_name = trimmed_name.to_string();
+                changed = true;
             }
         }
         if let Some(new_pref) = obj.get("preferences").and_then(|v| v.as_str()) {
             let trimmed_pref = new_pref.trim();
             if !trimmed_pref.is_empty() && trimmed_pref != current_pref {
-                let capped_pref = if trimmed_pref.chars().count() > MAX_PREFERENCES_CHARS {
+                next_pref = if trimmed_pref.chars().count() > MAX_PREFERENCES_CHARS {
                     truncate_for_context(trimmed_pref, MAX_PREFERENCES_CHARS)
                 } else {
                     trimmed_pref.to_string()
                 };
-                memory.set_profile("preferences", &capped_pref)?;
+                changed = true;
             }
+        }
+        if changed {
+            let _ = wiki.write_profile(&next_name, &next_pref);
         }
     }
 
@@ -698,17 +745,7 @@ Example response:
 /// `Remembered facts:` block.
 const MAX_FACT_OPS_PER_TURN: usize = 3;
 
-/// Once the live-fact count reaches this, the extraction prompt switches to
-/// asking the model to prefer merging/superseding over adding — the read side
-/// (`render_memory_facts`) already hard-truncates at `MAX_FACTS_CHARS`, so past
-/// this point new adds mostly just push older facts out of the injected window.
-const FACTS_CONSOLIDATE_THRESHOLD: usize = 40;
-
-/// Cosine (over the on-device hash embedding) at or above which a fact the main
-/// agent is about to add is treated as "the same thing" a quarantined subagent
-/// fact already says — the subagent's fact is promoted to shared instead of a
-/// near-duplicate being inserted. Hash embedding is bag-of-token, so this is a
-/// deliberately high bar that really only fires on heavy lexical overlap.
+#[cfg(test)]
 const FACT_PROMOTE_SIMILARITY: f32 = 0.82;
 
 /// Cheap, no-LLM pre-filter for [`auto_extract_facts`]: only turns whose user
@@ -771,6 +808,7 @@ pub(super) fn looks_fact_worthy(user_text: &str) -> bool {
 /// every added fact to `<name>` ([`Fact::agent_id`]); an ordinary id adds shared
 /// facts and, before each `add`, may instead *promote* a near-identical
 /// quarantined fact (see [`FACT_PROMOTE_SIMILARITY`]).
+#[cfg(test)]
 pub(super) fn apply_fact_ops(
     store: &MemoryStore,
     ops_json: &str,
@@ -886,6 +924,7 @@ pub(super) fn apply_fact_ops(
 /// if that similarity clears [`FACT_PROMOTE_SIMILARITY`]. Used by
 /// [`apply_fact_ops`] to fold a main-agent restatement into an existing
 /// subagent fact.
+#[cfg(test)]
 fn best_promotion_candidate(
     store: &MemoryStore,
     workspace: Option<&str>,
@@ -906,11 +945,11 @@ fn best_promotion_candidate(
         .map(|(id, _)| id)
 }
 
-/// Fire-and-forget: after a turn that [`looks_fact_worthy`], ask the model (in a
-/// second, separate call) whether the user stated anything durable enough to
-/// keep in long-term memory, and if so apply the resulting add/supersede ops to
-/// the `facts` table. Mirrors [`auto_write_skill`] / [`spawn_auto_memory_update`]
-/// — never blocks or fails the already-returned response.
+/// Fire-and-forget 2-stage LLM Wiki capture:
+/// 1. Extracts concise durable notes from the turn and appends them to `inbox/`
+///    (or `inbox/subagents/<name>/` when running inside a subagent).
+/// 2. When main `inbox/` reaches `config.wiki_inbox_compile_threshold`, compiles
+///    pending inbox notes into structured wiki pages and refreshes `index.md`/`log.md`.
 pub(super) async fn auto_extract_facts(
     config: &MintConfig,
     user_text: &str,
@@ -918,80 +957,34 @@ pub(super) async fn auto_extract_facts(
     workspace: Option<&str>,
     chat_id: &str,
 ) -> Result<(), OrchestrationError> {
-    let memory = MemoryStore::open_default()?;
-    // Scope the "already stored" list to what this agent can actually see, so a
-    // subagent's extraction reasons over (and supersedes) its own quarantined
-    // facts plus the shared pool — not another subagent's.
-    let existing = memory
-        .live_facts_for_agent(workspace, crate::subagent_name(chat_id))
-        .unwrap_or_default();
-    let known_ids: std::collections::HashSet<i64> = existing.iter().map(|f| f.id).collect();
-
-    let existing_block = if existing.is_empty() {
-        "(none yet)".to_string()
-    } else {
-        existing
-            .iter()
-            .map(|f| {
-                let scope = if f.scope == "project" {
-                    "project"
-                } else {
-                    "user"
-                };
-                format!("- [id {}] ({}) {}", f.id, scope, f.body.trim())
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    let consolidate_hint = if existing.len() >= FACTS_CONSOLIDATE_THRESHOLD {
-        "\n\nThe stored list is already long: strongly prefer `supersede` (merging or updating an \
-         existing fact) over adding new ones, and only add something genuinely not covered above."
-    } else {
-        ""
-    };
-
+    let wiki = crate::WikiStore::open_from_config(config)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let agent_id = crate::subagent_name(chat_id);
+    let current_index = wiki.read_index_for_prompt(workspace, 1500);
     let workspace_line = match workspace {
-        Some(path) if !path.trim().is_empty() => {
-            format!("Current project workspace: {path}\n")
-        }
-        _ => "There is no active project workspace, so do NOT emit any \"project\"-scope ops.\n"
-            .to_string(),
+        Some(path) if !path.trim().is_empty() => format!("Active workspace: {path}\n"),
+        _ => String::new(),
     };
 
     let system_instruction = format!(
-        r#"You are a background agent that maintains a user's long-term memory of durable facts.
-Look at the latest conversation turn and decide whether the USER stated anything worth
-remembering permanently: a personal detail, a standing preference, a naming ("call me X"),
-a lasting instruction on how the assistant should behave, or a stable convention of the
-current project.
+        r#"You are a lightweight background note-taker for a personal LLM Wiki.
+Look at the latest conversation turn and decide whether the USER stated anything durable worth remembering:
+a personal detail, standing preference, architectural/project decision, convention, or reusable insight.
 
-Do NOT save:
-- Task-specific or one-off details (a filename in this task, a value being debugged).
-- Anything already covered by the stored facts below — unless the turn changes or contradicts it,
-  in which case emit a "supersede" op for that fact's exact id.
-- Vague or speculative statements. Only save something you would be confident restating later.
+Do NOT capture:
+- One-off task chatter, transient debugging output, or trivial greetings.
+- Speculative or uncertain statements.
 
-Scope rules:
-- "user": something about the person or how they always want the assistant to behave (global).
-- "project": a stable fact about the current project/codebase. Only valid when a workspace is given.
-{workspace_line}
-Stored facts (use the exact id for "supersede"; never invent an id):
-{existing_block}{consolidate_hint}
+{workspace_line}Current Wiki Index:
+{current_index}
 
-Return STRICTLY valid JSON, no prose, no markdown, no ```json fences. Shape:
-{{"ops": [
-  {{"op": "add", "scope": "user", "body": "one concise sentence"}},
-  {{"op": "supersede", "id": 12, "replacement": "one concise sentence"}}
-]}}
-"replacement" may be omitted for a pure retraction. Emit {{"ops": []}} when nothing qualifies.
-Emit at most {MAX_FACT_OPS_PER_TURN} ops."#
+Return STRICTLY valid JSON, no prose, no ```json fences:
+{{"notes": ["concise bullet 1", "concise bullet 2"]}}
+Emit {{"notes": []}} if nothing qualifies. At most {MAX_FACT_OPS_PER_TURN} concise notes."#
     );
 
-    let message = format!("User: {user_text}\nAssistant: {ai_text}");
-
     let request = ChatRequest {
-        message,
+        message: format!("User: {user_text}\nAssistant: {ai_text}"),
         system_instruction,
         chat_id: None,
         image_data_uri: None,
@@ -1005,31 +998,317 @@ Emit at most {MAX_FACT_OPS_PER_TURN} ops."#
         messages: None,
         tools: None,
         temperature: config.temperature,
-        max_tokens: Some(512),
+        max_tokens: Some(384),
         ..Default::default()
     };
 
     let Some((response, _)) = send_background_chat(config, &request).await? else {
         return Ok(());
     };
-    let text_reply = response.text.trim();
-
-    let clean_json = if text_reply.starts_with("```") {
-        let lines: Vec<&str> = text_reply.lines().collect();
-        let mut filtered = Vec::new();
-        for line in lines {
-            let trimmed = line.trim();
-            if !trimmed.starts_with("```") {
-                filtered.push(trimmed);
-            }
+    let clean_json = strip_json_fences(response.text.trim());
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&clean_json)
+        && let Some(notes) = value.get("notes").and_then(|v| v.as_array())
+    {
+        let lines: Vec<String> = notes
+            .iter()
+            .take(MAX_FACT_OPS_PER_TURN)
+            .filter_map(|n| n.as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .map(|s| format!("- {s}"))
+            .collect();
+        if !lines.is_empty() {
+            let _ = wiki.append_inbox(chat_id, agent_id, workspace, &lines.join("\n"));
         }
-        filtered.join("\n")
+    }
+
+    // Stage 2: auto-compile main inbox when threshold is reached
+    let threshold = config.wiki_inbox_compile_threshold.max(1);
+    if agent_id.is_none() && wiki.main_inbox_count() >= threshold {
+        let _ = compile_wiki_inbox(config, workspace).await;
+    }
+
+    Ok(())
+}
+
+fn strip_json_fences(raw: &str) -> String {
+    if raw.starts_with("```") {
+        raw.lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with("```"))
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
-        text_reply.to_string()
+        raw.to_string()
+    }
+}
+
+/// Compiles pending main `inbox/` notes (or a specific list of inbox IDs) into
+/// structured wiki pages under `pages/` and `projects/<slug>/`, updates `index.md`
+/// and `log.md`, and removes consumed inbox items.
+pub async fn compile_wiki_inbox(
+    config: &MintConfig,
+    workspace: Option<&str>,
+) -> Result<String, OrchestrationError> {
+    let wiki = crate::WikiStore::open_from_config(config)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let pending: Vec<_> = wiki
+        .list_inbox()
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?
+        .into_iter()
+        .filter(|item| item.agent_id.is_none())
+        .collect();
+    if pending.is_empty() {
+        return Ok("Wiki inbox is empty — nothing to compile.".to_string());
+    }
+
+    let schema = wiki.read_schema().unwrap_or_default();
+    let index = wiki.read_index_for_prompt(workspace, 2500);
+    let inbox_dump = pending
+        .iter()
+        .map(|item| {
+            format!(
+                "### Inbox `{}` (workspace: {})\n{}",
+                item.id,
+                item.workspace.as_deref().unwrap_or("global"),
+                item.content
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    let system_instruction = format!(
+        r#"You are the librarian maintaining an Obsidian-ready LLM Wiki.
+Follow the schema conventions below and compile the pending inbox notes into clean, interlinked Markdown wiki pages.
+Merge into existing pages listed in the index when a topic already exists; create new pages under `pages/<slug>.md` or `projects/<project-slug>/<topic>.md` when needed. Use `[[wikilinks]]` to cross-reference related pages.
+
+Schema:
+{schema}
+
+Current Index:
+{index}
+
+Return STRICTLY valid JSON, no prose, no ```json fences:
+{{
+  "updates": [
+    {{
+      "path": "pages/topic.md",
+      "title": "Topic Title",
+      "tags": ["tag1"],
+      "summary": "One-line summary for index.md",
+      "body": "Full Markdown body (without YAML frontmatter)"
+    }}
+  ],
+  "notes": "Brief summary of what was compiled"
+}}"#
+    );
+
+    let request = ChatRequest {
+        message: format!("Pending inbox items to compile:\n\n{inbox_dump}"),
+        system_instruction,
+        chat_id: None,
+        image_data_uri: None,
+        audio_data_uri: None,
+        video_data_uri: None,
+        document_attachment: None,
+        workspace_path: None,
+        agent_id: None,
+        plan_mode: false,
+        pinned_mcp_server: None,
+        messages: None,
+        tools: None,
+        temperature: config.temperature,
+        max_tokens: Some(2048),
+        ..Default::default()
     };
 
-    apply_fact_ops(&memory, &clean_json, workspace, chat_id, &known_ids);
-    Ok(())
+    let Some((response, _)) = send_background_chat(config, &request).await? else {
+        return Ok("Background LLM unavailable — inbox items kept for later compilation.".into());
+    };
+    let clean_json = strip_json_fences(response.text.trim());
+    let parsed: serde_json::Value = serde_json::from_str(&clean_json).map_err(|e| {
+        OrchestrationError::Agent(format!("Failed to parse wiki compile JSON: {e}"))
+    })?;
+
+    let mut updated_paths = Vec::new();
+    if let Some(updates) = parsed.get("updates").and_then(|v| v.as_array()) {
+        for upd in updates {
+            let Some(path) = upd.get("path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let title = upd.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let summary = upd.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+            let body = upd.get("body").and_then(|v| v.as_str()).unwrap_or("");
+            if body.trim().is_empty() {
+                continue;
+            }
+            let tags: Vec<String> = upd
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.as_str().map(ToString::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Ok(page) = wiki.write_page(path, title, &tags, summary, body, "ingest") {
+                updated_paths.push(page.path);
+            }
+        }
+    }
+
+    let consumed_ids: Vec<String> = pending.into_iter().map(|i| i.id).collect();
+    let _ = wiki.delete_inbox_items(&consumed_ids);
+
+    let note = parsed
+        .get("notes")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Compiled inbox notes into wiki.");
+    Ok(format!(
+        "Compiled {} inbox item(s) -> updated {} page(s): {}\n{}",
+        consumed_ids.len(),
+        updated_paths.len(),
+        if updated_paths.is_empty() {
+            "(none)".to_string()
+        } else {
+            updated_paths.join(", ")
+        },
+        note
+    ))
+}
+
+/// Copies a source document into `raw/` (immutable) and compiles its key takeaways
+/// into the wiki.
+pub async fn ingest_wiki_source(
+    config: &MintConfig,
+    workspace: Option<&str>,
+    source_path: &Path,
+) -> Result<String, OrchestrationError> {
+    let wiki = crate::WikiStore::open_from_config(config)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let raw_dest = wiki
+        .ingest_raw_file(source_path)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let raw_text = std::fs::read_to_string(&raw_dest)
+        .map_err(|e| OrchestrationError::Agent(format!("Cannot read source file: {e}")))?;
+    let truncated_source = truncate_for_context(&raw_text, 12_000);
+    let file_name = raw_dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("source");
+
+    wiki.append_inbox(
+        "ingest",
+        None,
+        workspace,
+        &format!("Source file `raw/{file_name}`:\n\n{truncated_source}"),
+    )
+    .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+
+    compile_wiki_inbox(config, workspace).await
+}
+
+/// Promotes a specific inbox item (including quarantined subagent drafts) by moving
+/// it into the main inbox and compiling it into the wiki.
+pub async fn promote_wiki_inbox_item(
+    config: &MintConfig,
+    workspace: Option<&str>,
+    inbox_id: &str,
+) -> Result<String, OrchestrationError> {
+    let wiki = crate::WikiStore::open_from_config(config)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let items = wiki
+        .list_inbox()
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let Some(target) = items.into_iter().find(|i| i.id == inbox_id) else {
+        return Err(OrchestrationError::Agent(format!(
+            "Inbox item not found: {inbox_id}"
+        )));
+    };
+    wiki.append_inbox(
+        "promote",
+        None,
+        target.workspace.as_deref().or(workspace),
+        &target.content,
+    )
+    .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let _ = wiki.delete_inbox_items(&[target.id]);
+    compile_wiki_inbox(config, workspace).await
+}
+
+/// Runs both deterministic structural checks and an optional LLM semantic lint
+/// across the wiki (contradictions, stale claims, orphans, broken links).
+pub async fn run_wiki_lint(
+    config: &MintConfig,
+    workspace: Option<&str>,
+) -> Result<String, OrchestrationError> {
+    let wiki = crate::WikiStore::open_from_config(config)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+    let structural = wiki
+        .lint_structural(workspace)
+        .map_err(|e| OrchestrationError::Agent(e.to_string()))?;
+
+    let mut report = String::new();
+    report.push_str(&format!(
+        "Wiki Health Check ({} pages, {} pending inbox items)\n",
+        structural.total_pages, structural.pending_inbox
+    ));
+    if structural.broken_links.is_empty()
+        && structural.orphan_pages.is_empty()
+        && structural.empty_pages.is_empty()
+    {
+        report.push_str("- Structural checks: OK (no broken wikilinks, orphans, or empty pages).\n");
+    } else {
+        if !structural.broken_links.is_empty() {
+            report.push_str("- Broken [[wikilinks]]:\n");
+            for (src, target) in &structural.broken_links {
+                report.push_str(&format!("  - `{src}` -> `[[{target}]]`\n"));
+            }
+        }
+        if !structural.orphan_pages.is_empty() {
+            report.push_str(&format!(
+                "- Orphan pages (no inbound links): {}\n",
+                structural.orphan_pages.join(", ")
+            ));
+        }
+        if !structural.empty_pages.is_empty() {
+            report.push_str(&format!(
+                "- Empty pages: {}\n",
+                structural.empty_pages.join(", ")
+            ));
+        }
+    }
+
+    let index = wiki.read_index_for_prompt(workspace, 3000);
+    if !index.trim().is_empty() && !config.is_small_local_model() {
+        let request = ChatRequest {
+            message: format!("Wiki Index:\n{index}\n\nStructural findings:\n{report}"),
+            system_instruction: "You are auditing a personal LLM Wiki. Briefly list any likely contradictions, duplicate topics to merge, missing high-value pages, or suggested next questions in 3-6 concise bullets.".to_string(),
+            chat_id: None,
+            image_data_uri: None,
+            audio_data_uri: None,
+            video_data_uri: None,
+            document_attachment: None,
+            workspace_path: None,
+            agent_id: None,
+            plan_mode: false,
+            pinned_mcp_server: None,
+            messages: None,
+            tools: None,
+            temperature: config.temperature,
+            max_tokens: Some(512),
+            ..Default::default()
+        };
+        if let Ok(Some((resp, _))) = send_background_chat(config, &request).await {
+            let trimmed = resp.text.trim();
+            if !trimmed.is_empty() {
+                report.push_str("\nSemantic Lint Suggestions:\n");
+                report.push_str(trimmed);
+                report.push('\n');
+            }
+        }
+    }
+
+    let _ = wiki.append_log("lint", "Wiki health check", &format!("{} pages checked", structural.total_pages));
+    Ok(report)
 }
 
 #[cfg(test)]

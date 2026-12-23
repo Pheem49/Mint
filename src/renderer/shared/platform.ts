@@ -173,6 +173,15 @@ export interface MintPlatformApi extends CoopTransport, SubagentLiveTransport {
   renameChatSession(chatId: string, newTitle: string): Promise<number>
   getProfileValue(key: string): Promise<string>
   setProfileValue(key: string, value: string): Promise<boolean>
+  wikiOverview(workspace?: string | null): Promise<WikiOverview>
+  wikiReadPage(path: string, workspace?: string | null): Promise<WikiPage>
+  wikiWritePage(payload: { path: string; title?: string; tags?: string[]; summary?: string; body?: string; rawContent?: string }): Promise<WikiPage>
+  wikiDeletePage(path: string): Promise<void>
+  wikiSaveProfile(name: string, preferences: string): Promise<WikiProfile>
+  wikiIngest(workspace?: string | null, sourcePath?: string | null): Promise<string>
+  wikiLint(workspace?: string | null): Promise<string>
+  wikiPromoteInbox(inboxId: string, workspace?: string | null): Promise<string>
+  wikiOpenFolder(): Promise<string>
   listLearnedSkills(workspacePath?: string): Promise<LearnedSkill[]>
   addLearnedSkill(name: string, content: string): Promise<LearnedSkill>
   deleteLearnedSkill(name: string): Promise<number>
@@ -322,6 +331,44 @@ export const conversationPlatform = {
   rollbackGitCheckpoint: operation('rollbackGitCheckpoint'), undoGitCheckpoint: operation('undoGitCheckpoint'),
 }
 
+export interface WikiProfile {
+  name: string
+  preferences: string
+  updatedAt: string
+}
+
+export interface WikiPageSummary {
+  path: string
+  title: string
+  summary: string
+  scope: string
+  tags: string[]
+  updatedAt: string
+  isRepoLocal?: boolean
+}
+
+export interface WikiPage extends WikiPageSummary {
+  rawContent: string
+  body: string
+}
+
+export interface WikiInboxItem {
+  id: string
+  agentId?: string | null
+  workspace?: string | null
+  createdAt: string
+  content: string
+}
+
+export interface WikiOverview {
+  wikiPath: string
+  repoWikiPath?: string | null
+  profile: WikiProfile
+  pages: WikiPageSummary[]
+  inbox: WikiInboxItem[]
+  recentLog: string[]
+}
+
 /** Models, skills, agents, MCP, schedules, linked folders, and slash commands. */
 export const catalogPlatform = {
   fetchProviderModels: operation('fetchProviderModels'), listLearnedSkills: operation('listLearnedSkills'),
@@ -331,6 +378,11 @@ export const catalogPlatform = {
   listSubagents: operation('listSubagents'), saveSubagent: operation('saveSubagent'),
   deleteSubagent: operation('deleteSubagent'), getProfileValue: operation('getProfileValue'),
   setProfileValue: operation('setProfileValue'), listCronJobs: operation('listCronJobs'),
+  wikiOverview: operation('wikiOverview'), wikiReadPage: operation('wikiReadPage'),
+  wikiWritePage: operation('wikiWritePage'), wikiDeletePage: operation('wikiDeletePage'),
+  wikiSaveProfile: operation('wikiSaveProfile'), wikiIngest: operation('wikiIngest'),
+  wikiLint: operation('wikiLint'), wikiPromoteInbox: operation('wikiPromoteInbox'),
+  wikiOpenFolder: operation('wikiOpenFolder'),
   addCronJob: operation('addCronJob'), updateCronJob: operation('updateCronJob'), removeCronJob: operation('removeCronJob'),
   setCronJobEnabled: operation('setCronJobEnabled'), listLinkedFolders: operation('listLinkedFolders'),
   addLinkedFolder: operation('addLinkedFolder'), updateLinkedFolderDescription: operation('updateLinkedFolderDescription'), removeLinkedFolder: operation('removeLinkedFolder'),

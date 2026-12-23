@@ -19,7 +19,19 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             let key = query_param(query, "key").unwrap_or_default();
             let value = tokio::task::spawn_blocking(move || {
                 let mut value = String::new();
-                if let Ok(memory) = MemoryStore::open_default() {
+                if matches!(key.as_str(), "name" | "preferences")
+                    && let Ok(wiki) = crate::WikiStore::open_default()
+                    && let Ok(profile) = wiki.read_profile()
+                {
+                    value = if key == "name" {
+                        profile.name
+                    } else {
+                        profile.preferences
+                    };
+                }
+                if value.trim().is_empty()
+                    && let Ok(memory) = MemoryStore::open_default()
+                {
                     value = memory.get_profile(&key).unwrap_or(None).unwrap_or_default();
                 }
                 if value.trim().is_empty() {
@@ -58,12 +70,25 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
                 value: String,
             }
             if let Ok(req) = serde_json::from_str::<ProfileRequest>(body) {
-                let res = tokio::task::spawn_blocking(move || {
+                let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+                    if matches!(req.key.as_str(), "name" | "preferences") {
+                        let wiki = crate::WikiStore::open_default().map_err(|e| e.to_string())?;
+                        let cur = wiki.read_profile().unwrap_or_default();
+                        if req.key == "name" {
+                            wiki.write_profile(&req.value, &cur.preferences)
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            wiki.write_profile(&cur.name, &req.value)
+                                .map_err(|e| e.to_string())?;
+                        }
+                        return Ok(());
+                    }
                     MemoryStore::open_default()
-                        .map(|memory| memory.set_profile(&req.key, &req.value))
+                        .and_then(|memory| memory.set_profile(&req.key, &req.value))
+                        .map_err(|e| e.to_string())
                 })
                 .await;
-                if let Ok(Ok(Ok(()))) = res {
+                if let Ok(Ok(())) = res {
                     send_json_response(socket, "200 OK", "{\"status\":\"ok\"}").await;
                     return;
                 }

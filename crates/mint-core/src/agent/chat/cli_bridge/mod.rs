@@ -233,6 +233,13 @@ impl CliTurnStreamState {
                     self.intercepted_question = Some(question);
                 }
             }
+            CliStreamChunk::ContextCompaction { status, message } => {
+                self.emitted_any_event = true;
+                if let Some(note) = self.text_buffer.flush_before_tool() {
+                    on_event(ChatStreamEvent::ExternalStatusNote { text: note });
+                }
+                on_event(ChatStreamEvent::ContextCompaction { status, message });
+            }
             CliStreamChunk::FatalError(_) => {}
         }
     }

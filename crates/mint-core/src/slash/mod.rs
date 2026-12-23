@@ -377,8 +377,8 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
 
         "/cd" => cmd_cd(rest),
         "/stats" => cmd_stats(config, &req.workspace()),
-        "/memory" => cmd_memory(rest),
-        "/remember" => cmd_remember(rest, &req.workspace()),
+        "/memory" => cmd_memory(rest, config, &req.workspace()),
+        "/remember" => cmd_remember(rest, config, &req.workspace()),
         "/skill" | "/learn" => SlashResponse::Navigate {
             target: SlashNavTarget::Skills,
             markdown: "📚 Opened Skills — import there or drop files in `.agents/skills/`.".into(),
