@@ -67,13 +67,11 @@ pub fn has_env_key(var_name: &str) -> bool {
 }
 
 pub fn has_configured_provider(config: &MintConfig) -> bool {
-    match config.ai_provider.trim().to_ascii_lowercase().as_str() {
-        "gemini" => !config.api_key.trim().is_empty() || has_env_key("GEMINI_API_KEY"),
-        "openai" => !config.openai_api_key.trim().is_empty() || has_env_key("OPENAI_API_KEY"),
-        "anthropic" => {
-            !config.anthropic_api_key.trim().is_empty() || has_env_key("ANTHROPIC_API_KEY")
+    let provider = config.ai_provider.trim().to_ascii_lowercase();
+    match provider.as_str() {
+        "gemini" | "openai" | "anthropic" | "opencode" => {
+            crate::provider_auth::provider_is_configured(config, provider.as_str())
         }
-        "opencode" => crate::provider_auth::provider_is_configured(config, "opencode"),
         "openrouter" => {
             !config.openrouter_api_key.trim().is_empty() || has_env_key("OPENROUTER_API_KEY")
         }
@@ -265,5 +263,29 @@ mod tests {
 
         cfg.local_api_base_url.clear();
         assert!(!has_configured_provider(&cfg));
+
+        // Dual-auth providers (`gemini`, `openai`, `anthropic`, `opencode`) delegate to
+        // `provider_is_configured` so CLI-bridge auth matches API-key auth consistently.
+        for (provider, auth_setter) in [
+            (
+                "anthropic",
+                (|c: &mut MintConfig| c.anthropic_auth_method = "cli".into())
+                    as fn(&mut MintConfig),
+            ),
+            ("openai", |c: &mut MintConfig| {
+                c.openai_auth_method = "cli".into()
+            }),
+            ("gemini", |c: &mut MintConfig| {
+                c.gemini_auth_method = "cli".into()
+            }),
+        ] {
+            let mut cli_cfg = MintConfig::default();
+            cli_cfg.ai_provider = provider.into();
+            auth_setter(&mut cli_cfg);
+            assert_eq!(
+                has_configured_provider(&cli_cfg),
+                crate::provider_auth::provider_is_configured(&cli_cfg, provider)
+            );
+        }
     }
 }

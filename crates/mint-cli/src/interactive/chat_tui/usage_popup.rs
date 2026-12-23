@@ -242,7 +242,7 @@ impl UsagePopupState {
                     Style::default().fg(MUTED),
                 ),
                 Line::styled(
-                    "   Install `agy` or `codex` CLI for live quota, or press Tab for token & cost analytics.",
+                    "   Install `agy`, `claude`, or `codex` CLI for quota, or press Tab for token & cost analytics.",
                     Style::default().fg(MUTED),
                 ),
             ];
@@ -343,13 +343,22 @@ impl UsagePopupState {
             }
 
             for group in &card.groups {
-                out.push(Line::from(vec![
+                let mut group_spans = vec![
                     Span::raw("   "),
                     Span::styled(
                         group.name.clone(),
                         Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
                     ),
-                ]));
+                ];
+                if card.source == "claude_cli" {
+                    if let Some(desc) = &group.description {
+                        group_spans.push(Span::styled(
+                            format!("  · {desc}"),
+                            Style::default().fg(MUTED),
+                        ));
+                    }
+                }
+                out.push(Line::from(group_spans));
                 for bucket in &group.buckets {
                     let frac = bucket.remaining_fraction.clamp(0.0, 1.0);
                     let pct = (frac * 100.0).round() as u32;

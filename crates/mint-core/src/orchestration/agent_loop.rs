@@ -504,7 +504,7 @@ where
                             );
                         }
                     };
-                    run_control::run(stream_chat_with_network_retry(
+                    crate::chat::forward_cli_permissions(&mut approve, run_control::run(stream_chat_with_network_retry(
                         &active_config,
                         &ChatRequest {
                             message: String::new(),
@@ -535,7 +535,7 @@ where
                         false,
                         allow_final_stream,
                         &mut emit_stream_chunk,
-                    ))
+                    )))
                     .await?
                 }
             } else {
@@ -565,7 +565,7 @@ where
                             );
                         }
                     };
-                    run_control::run(stream_chat_with_network_retry(
+                    crate::chat::forward_cli_permissions(&mut approve, run_control::run(stream_chat_with_network_retry(
                         &active_config,
                         &ChatRequest {
                             message: observation.clone(),
@@ -592,7 +592,7 @@ where
                         true,
                         allow_final_stream,
                         &mut emit_stream_chunk,
-                    ))
+                    )))
                     .await?
                 }
             };
@@ -1695,7 +1695,8 @@ where
                 document_attachment: None,
                 workspace_path: Some(root.to_string_lossy().into_owned()),
                 agent_id: None,
-                plan_mode: false,
+                // CLI providers have native tools; a summary must not run them.
+plan_mode: true,
                 pinned_mcp_server: None,
                 messages: Some(final_native),
                 tools: None,
@@ -1728,7 +1729,8 @@ where
                 document_attachment: None,
                 workspace_path: Some(root.to_string_lossy().into_owned()),
                 agent_id: None,
-                plan_mode: false,
+                // CLI providers have native tools; a summary must not run them.
+plan_mode: true,
                 pinned_mcp_server: None,
                 messages: None,
                 tools: None,

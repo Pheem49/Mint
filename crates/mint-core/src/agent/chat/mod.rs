@@ -19,7 +19,7 @@ mod streaming;
 mod tests;
 
 use anthropic::*;
-pub(crate) use cli_bridge::clear_cli_session_for_chat;
+pub(crate) use cli_bridge::{clear_cli_session_for_chat, forward_cli_permissions};
 use custom::*;
 pub(crate) use gemini::gemini_sanitize_schema;
 use gemini::*;

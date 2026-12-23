@@ -187,7 +187,7 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
   if (!report || report.providers.length === 0) {
     return (
       <div style={{ fontSize: '12px', opacity: 0.65, padding: '8px 2px', lineHeight: 1.5 }}>
-        No CLI subscription quota providers detected yet. Install <code>agy</code> (Antigravity) or <code>codex</code> CLI to view live quota limits.
+        No CLI subscription quota providers detected yet. Install <code>agy</code> (Antigravity), <code>claude</code> (Claude Code), or <code>codex</code> CLI to view quota limits.
       </div>
     )
   }
@@ -196,7 +196,14 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
   const items: Array<
     | { kind: 'error'; key: string; label: string; error: string }
     | { kind: 'stats'; key: string; provider: string; label: string; stats: CliUsageSummary }
-    | { kind: 'group'; key: string; provider: string; name: string; buckets: UsageBucket[] }
+    | {
+        kind: 'group'
+        key: string
+        provider: string
+        name: string
+        subtitle?: string
+        buckets: UsageBucket[]
+      }
   > = []
 
   report.providers.forEach((card, cardIdx) => {
@@ -223,6 +230,7 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
           key: `${card.provider}-${group.name}-${cardIdx}-${groupIdx}`,
           provider: card.provider,
           name: group.name,
+          subtitle: card.source === 'claude_cli' ? group.description ?? undefined : undefined,
           buckets: group.buckets,
         })
       })
@@ -303,17 +311,29 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
             >
               <div
                 style={{
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: '7px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  opacity: 0.72,
+                  justifyContent: 'space-between',
+                  gap: '8px',
                   marginBottom: '4px',
                 }}
               >
-                <ProviderBrandIcon provider={icon.provider} model={icon.model} size={14} />
-                <span>{item.name}</span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    opacity: 0.72,
+                  }}
+                >
+                  <ProviderBrandIcon provider={icon.provider} model={icon.model} size={14} />
+                  <span>{item.name}</span>
+                </div>
+                {item.subtitle && (
+                  <span style={{ fontSize: '10.5px', opacity: 0.5 }}>{item.subtitle}</span>
+                )}
               </div>
               {item.buckets.map((bucket) => (
                 <QuotaBucketRow key={bucket.id || bucket.name} bucket={bucket} />
@@ -381,17 +401,29 @@ export const SubscriptionQuotaList: React.FC<SubscriptionQuotaListProps> = ({
           >
             <div
               style={{
-                display: 'inline-flex',
+                display: 'flex',
                 alignItems: 'center',
-                gap: '7px',
-                fontSize: '12px',
-                fontWeight: 600,
-                opacity: 0.68,
+                justifyContent: 'space-between',
+                gap: '8px',
                 marginBottom: '4px',
               }}
             >
-              <ProviderBrandIcon provider={icon.provider} model={icon.model} size={14} />
-              <span>{item.name}</span>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  opacity: 0.68,
+                }}
+              >
+                <ProviderBrandIcon provider={icon.provider} model={icon.model} size={14} />
+                <span>{item.name}</span>
+              </div>
+              {item.subtitle && (
+                <span style={{ fontSize: '10.5px', opacity: 0.48 }}>{item.subtitle}</span>
+              )}
             </div>
             {item.buckets.map((bucket) => (
               <QuotaBucketRow key={bucket.id || bucket.name} bucket={bucket} />

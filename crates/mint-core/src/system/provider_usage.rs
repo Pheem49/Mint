@@ -21,11 +21,35 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UsageCacheKey {
     gemini_method: String,
+    anthropic_method: String,
     openai_method: String,
     opencode_method: String,
 }
 
 static USAGE_CACHE: LazyLock<Mutex<Option<(Instant, UsageCacheKey, ProviderUsageReport)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClaudeRateLimitWindow {
+    pub utilization: f64,
+    #[serde(default)]
+    pub resets_at: Option<i64>,
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClaudeRateLimitSnapshot {
+    #[serde(default)]
+    pub five_hour: Option<ClaudeRateLimitWindow>,
+    #[serde(default)]
+    pub seven_day: Option<ClaudeRateLimitWindow>,
+    pub captured_at: i64,
+}
+
+static CLAUDE_RATE_LIMIT_CACHE: LazyLock<Mutex<Option<ClaudeRateLimitSnapshot>>> =
     LazyLock::new(|| Mutex::new(None));
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -122,6 +146,9 @@ fn usage_cache_key(config: &MintConfig) -> UsageCacheKey {
         gemini_method: auth_method_for_provider(config, "gemini")
             .as_str()
             .to_string(),
+        anthropic_method: auth_method_for_provider(config, "anthropic")
+            .as_str()
+            .to_string(),
         openai_method: auth_method_for_provider(config, "openai")
             .as_str()
             .to_string(),
@@ -161,10 +188,15 @@ pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> P
     let now = Utc::now();
 
     let has_agy = find_binary_on_path_pub("agy").is_some();
+    let claude_bin = crate::provider_auth::resolve_installed_cli_binary("anthropic")
+        .map(|(_, path)| path.to_string_lossy().to_string());
     let has_codex = find_binary_on_path_pub("codex").is_some();
     let opencode_bin = crate::provider_auth::resolve_installed_cli_binary("opencode")
         .map(|(_, path)| path.to_string_lossy().to_string());
     let gemini_method = cache_key.gemini_method.clone();
+    let anthropic_auth = auth_method_for_provider(config, "anthropic");
+    let anthropic_method = cache_key.anthropic_method.clone();
+    let anthropic_cli_active = anthropic_auth == ProviderAuthMethod::Cli;
     let openai_auth = auth_method_for_provider(config, "openai");
     let openai_method = cache_key.openai_method.clone();
     let openai_cli_active = openai_auth == ProviderAuthMethod::Cli;
@@ -175,6 +207,11 @@ pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> P
             return None;
         }
         Some(fetch_agy_usage_card(&gemini_method, now).await)
+    };
+
+    let claude_fut = async {
+        let bin = claude_bin.as_deref()?;
+        fetch_claude_cli_usage_card(bin, &anthropic_method, anthropic_cli_active, now).await
     };
 
     let codex_fut = async {
@@ -189,8 +226,12 @@ pub async fn fetch_provider_usage(config: &MintConfig, force_refresh: bool) -> P
         Some(fetch_opencode_usage_card(bin, &opencode_method).await)
     };
 
-    let (agy_card, codex_card, opencode_card) = tokio::join!(agy_fut, codex_fut, opencode_fut);
+    let (agy_card, claude_card, codex_card, opencode_card) =
+        tokio::join!(agy_fut, claude_fut, codex_fut, opencode_fut);
     if let Some(card) = agy_card {
+        providers.push(card);
+    }
+    if let Some(card) = claude_card {
         providers.push(card);
     }
     if let Some(card) = codex_card {
@@ -344,6 +385,309 @@ pub(crate) fn parse_agy_usage_json(
         });
     }
     Ok(groups)
+}
+
+fn claude_rate_limit_cache_path() -> Option<std::path::PathBuf> {
+    crate::system::config::mint_config_dir().map(|dir| dir.join("claude-rate-limit-cache.json"))
+}
+
+fn parse_claude_window_obj(val: &Value) -> Option<ClaudeRateLimitWindow> {
+    let utilization = val.get("utilization").and_then(Value::as_f64)?;
+    let resets_at = val
+        .get("resetsAt")
+        .or_else(|| val.get("resets_at"))
+        .and_then(Value::as_i64);
+    let status = val
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some(ClaudeRateLimitWindow {
+        utilization: utilization.clamp(0.0, 1.0),
+        resets_at,
+        status,
+    })
+}
+
+pub(crate) fn parse_claude_rate_limit_event(
+    val: &Value,
+    captured_at: i64,
+) -> Option<ClaudeRateLimitSnapshot> {
+    if val.get("type").and_then(Value::as_str) != Some("rate_limit_event") {
+        return None;
+    }
+    let info = val.get("rate_limit_info")?;
+
+    let mut five_hour = info
+        .pointer("/unifiedWindows/five_hour")
+        .and_then(parse_claude_window_obj);
+    let mut seven_day = info
+        .pointer("/unifiedWindows/seven_day")
+        .and_then(parse_claude_window_obj);
+
+    // Fallback for older or single-window rate_limit_info payloads without `unifiedWindows`.
+    if five_hour.is_none() && seven_day.is_none() {
+        if let Some(win) = parse_claude_window_obj(info) {
+            match info.get("rateLimitType").and_then(Value::as_str) {
+                Some("seven_day") => seven_day = Some(win),
+                _ => five_hour = Some(win),
+            }
+        }
+    }
+
+    if five_hour.is_none() && seven_day.is_none() {
+        return None;
+    }
+
+    Some(ClaudeRateLimitSnapshot {
+        five_hour,
+        seven_day,
+        captured_at,
+    })
+}
+
+/// Captures a `rate_limit_event` emitted by `claude -p --output-format stream-json`,
+/// storing the latest passive quota snapshot in memory and `~/.config/mint/claude-rate-limit-cache.json`.
+pub(crate) fn record_claude_rate_limit_event(val: &Value) {
+    let Some(snapshot) = parse_claude_rate_limit_event(val, now_unix_secs()) else {
+        return;
+    };
+    if let Ok(mut guard) = CLAUDE_RATE_LIMIT_CACHE.lock() {
+        *guard = Some(snapshot.clone());
+    }
+    // Invalidate the 60s usage report cache so `/usage` & Subscription Usage show the fresh numbers immediately.
+    if let Ok(mut guard) = USAGE_CACHE.lock() {
+        *guard = None;
+    }
+    if let Some(path) = claude_rate_limit_cache_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
+            let _ = std::fs::write(&path, json);
+        }
+    }
+}
+
+fn load_claude_rate_limit_snapshot() -> Option<ClaudeRateLimitSnapshot> {
+    if let Ok(guard) = CLAUDE_RATE_LIMIT_CACHE.lock() {
+        if let Some(cached) = guard.as_ref() {
+            return Some(cached.clone());
+        }
+    }
+    let path = claude_rate_limit_cache_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: ClaudeRateLimitSnapshot = serde_json::from_str(&raw).ok()?;
+    if let Ok(mut guard) = CLAUDE_RATE_LIMIT_CACHE.lock() {
+        *guard = Some(parsed.clone());
+    }
+    Some(parsed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClaudeAuthStatusInfo {
+    pub logged_in: bool,
+    pub subscription_type: Option<String>,
+}
+
+pub(crate) fn parse_claude_auth_status_json(raw: &str) -> Option<ClaudeAuthStatusInfo> {
+    let val: Value = serde_json::from_str(raw.trim()).ok()?;
+    let logged_in = val
+        .get("loggedIn")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let subscription_type = val
+        .get("subscriptionType")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+        .map(str::to_string);
+    Some(ClaudeAuthStatusInfo {
+        logged_in,
+        subscription_type,
+    })
+}
+
+fn format_age_secs(secs: i64) -> String {
+    if secs < 60 {
+        return "just now".to_string();
+    }
+    let mins = secs / 60;
+    if mins < 60 {
+        return format!("{mins}m ago");
+    }
+    let hours = mins / 60;
+    if hours < 24 {
+        return format!("{hours}h ago");
+    }
+    let days = hours / 24;
+    format!("{days}d ago")
+}
+
+fn build_claude_bucket(
+    id: &str,
+    name: &str,
+    window: &str,
+    win: &ClaudeRateLimitWindow,
+    now: DateTime<Utc>,
+) -> UsageBucket {
+    let now_ts = now.timestamp();
+    let (remaining_fraction, reset_time, reset_in_label) = match win.resets_at {
+        Some(ts) if ts > 86_400 => {
+            let delta = ts - now_ts;
+            let iso = DateTime::from_timestamp(ts, 0).map(|dt| dt.to_rfc3339());
+            if delta <= 0 {
+                // The quota window has already rolled over since the last captured turn.
+                (1.0, iso, Some("Window reset".to_string()))
+            } else {
+                (
+                    (1.0 - win.utilization).clamp(0.0, 1.0),
+                    iso,
+                    Some(format_countdown_secs(delta)),
+                )
+            }
+        }
+        _ => ((1.0 - win.utilization).clamp(0.0, 1.0), None, None),
+    };
+
+    UsageBucket {
+        id: id.into(),
+        name: name.into(),
+        window: window.into(),
+        remaining_fraction,
+        reset_time,
+        reset_in_label,
+        detail: None,
+    }
+}
+
+pub(crate) fn build_claude_usage_groups(
+    snapshot: &ClaudeRateLimitSnapshot,
+    subscription_type: Option<&str>,
+    now: DateTime<Utc>,
+) -> Vec<UsageGroup> {
+    let mut buckets = Vec::new();
+    if let Some(weekly) = snapshot.seven_day.as_ref() {
+        buckets.push(build_claude_bucket(
+            "claude-weekly",
+            "Weekly Limit Remaining",
+            "weekly",
+            weekly,
+            now,
+        ));
+    }
+    if let Some(five_h) = snapshot.five_hour.as_ref() {
+        buckets.push(build_claude_bucket(
+            "claude-5h",
+            "Five Hour Limit Remaining",
+            "5h",
+            five_h,
+            now,
+        ));
+    }
+    if buckets.is_empty() {
+        return Vec::new();
+    }
+
+    let group_name = match subscription_type.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sub) => {
+            let mut chars = sub.chars();
+            let titled = match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => sub.to_string(),
+            };
+            format!("Claude Code CLI ({titled})")
+        }
+        None => "Claude Code CLI".to_string(),
+    };
+
+    let age = (now.timestamp() - snapshot.captured_at).max(0);
+    let description = Some(format!("Last Claude CLI turn · {}", format_age_secs(age)));
+
+    vec![UsageGroup {
+        name: group_name,
+        description,
+        buckets,
+    }]
+}
+
+async fn fetch_claude_cli_usage_card(
+    binary: &str,
+    auth_method: &str,
+    show_unauthenticated_hint: bool,
+    now: DateTime<Utc>,
+) -> Option<ProviderQuotaCard> {
+    let auth_info =
+        match run_cli_output_with_timeout(binary, &["auth", "status"], CLI_PROBE_TIMEOUT).await {
+            Ok(o) if o.status.success() => {
+                let stdout = String::from_utf8_lossy(&o.stdout);
+                parse_claude_auth_status_json(&stdout)
+            }
+            _ => None,
+        };
+
+    if let Some(ref info) = auth_info {
+        if !info.logged_in {
+            if show_unauthenticated_hint {
+                return Some(ProviderQuotaCard {
+                    provider: "anthropic".into(),
+                    label: "Claude Code CLI".into(),
+                    auth_method: auth_method.to_string(),
+                    source: "claude_cli".into(),
+                    groups: Vec::new(),
+                    stats: None,
+                    error: Some("Sign in via `claude login` to view Claude Code CLI quota.".into()),
+                });
+            }
+            return None;
+        }
+    }
+
+    let subscription_type = auth_info
+        .as_ref()
+        .and_then(|i| i.subscription_type.as_deref());
+
+    let label = match subscription_type {
+        Some(sub) => {
+            let mut chars = sub.chars();
+            let titled = match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => sub.to_string(),
+            };
+            format!("Claude Code CLI ({titled})")
+        }
+        None => "Claude Code CLI".to_string(),
+    };
+
+    if let Some(snapshot) = load_claude_rate_limit_snapshot() {
+        let groups = build_claude_usage_groups(&snapshot, subscription_type, now);
+        if !groups.is_empty() {
+            return Some(ProviderQuotaCard {
+                provider: "anthropic".into(),
+                label,
+                auth_method: auth_method.to_string(),
+                source: "claude_cli".into(),
+                groups,
+                stats: None,
+                error: None,
+            });
+        }
+    }
+
+    if show_unauthenticated_hint || auth_info.as_ref().is_some_and(|i| i.logged_in) {
+        Some(ProviderQuotaCard {
+            provider: "anthropic".into(),
+            label,
+            auth_method: auth_method.to_string(),
+            source: "claude_cli".into(),
+            groups: Vec::new(),
+            stats: None,
+            error: Some("Send a message with Claude CLI to load quota windows.".into()),
+        })
+    } else {
+        None
+    }
 }
 
 async fn fetch_codex_cli_usage_card(
@@ -1174,5 +1518,70 @@ mod tests {
             parsed.top_models[1].model,
             "opencode/deepseek-v4.1-flash-free"
         );
+    }
+
+    #[test]
+    fn parses_claude_rate_limit_event_and_builds_usage_groups() {
+        let now = DateTime::parse_from_rfc3339("2026-12-23T09:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let event = serde_json::json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "allowed",
+                "resetsAt": now.timestamp() + 3_600,
+                "rateLimitType": "five_hour",
+                "unifiedWindows": {
+                    "five_hour": {
+                        "utilization": 0.03,
+                        "resetsAt": now.timestamp() + 3_600,
+                        "status": "allowed"
+                    },
+                    "seven_day": {
+                        "utilization": 0.25,
+                        "resetsAt": now.timestamp() + 2 * 86_400 + 3 * 3_600,
+                        "status": "allowed"
+                    }
+                }
+            }
+        });
+        let snap = parse_claude_rate_limit_event(&event, now.timestamp() - 120).unwrap();
+        let groups = build_claude_usage_groups(&snap, Some("team"), now);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Claude Code CLI (Team)");
+        assert_eq!(
+            groups[0].description.as_deref(),
+            Some("Last Claude CLI turn · 2m ago")
+        );
+        assert_eq!(groups[0].buckets.len(), 2);
+        assert_eq!(groups[0].buckets[0].name, "Weekly Limit Remaining");
+        assert!((groups[0].buckets[0].remaining_fraction - 0.75).abs() < 1e-6);
+        assert_eq!(
+            groups[0].buckets[0].reset_in_label.as_deref(),
+            Some("Resets in 2d 3h")
+        );
+        assert_eq!(groups[0].buckets[1].name, "Five Hour Limit Remaining");
+        assert!((groups[0].buckets[1].remaining_fraction - 0.97).abs() < 1e-6);
+        assert_eq!(
+            groups[0].buckets[1].reset_in_label.as_deref(),
+            Some("Resets in 1h 0m")
+        );
+
+        // Expired window resets back to 100% remaining instead of showing stale utilization
+        let later = now + chrono::Duration::hours(2);
+        let groups_after_reset = build_claude_usage_groups(&snap, Some("team"), later);
+        assert!((groups_after_reset[0].buckets[1].remaining_fraction - 1.0).abs() < 1e-6);
+        assert_eq!(
+            groups_after_reset[0].buckets[1].reset_in_label.as_deref(),
+            Some("Window reset")
+        );
+
+        // Auth status JSON parsing
+        let auth = parse_claude_auth_status_json(
+            r#"{"loggedIn":true,"subscriptionType":"team","planTier":"other"}"#,
+        )
+        .unwrap();
+        assert!(auth.logged_in);
+        assert_eq!(auth.subscription_type.as_deref(), Some("team"));
     }
 }

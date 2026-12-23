@@ -4,7 +4,9 @@
 //! without requiring separate metered API keys, streaming stdout JSON/NDJSON events
 //! back through Mint's standard [`ChatStreamEvent`] + [`ProviderReply`] seam.
 
+mod codex_app_server;
 mod parser;
+mod permission;
 mod persistent_agy;
 mod prompt;
 mod session;
@@ -13,9 +15,10 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -24,7 +27,11 @@ use super::cli_subagents::ExternalSubagentWatcher;
 use crate::memory::CliBridgeSessionKey as CliSessionKey;
 use crate::{ChatError, ChatRequest, ChatStreamEvent, MintConfig};
 
+use codex_app_server::{CodexTurn, CodexTurnSettings};
 use parser::{CliStreamChunk, CliUsageTokens, extract_cli_stream_events, format_cli_failure_error};
+use permission::{
+    PermissionSender, answer_claude_control_request, claude_user_message, current_permission_sender,
+};
 use persistent_agy::{
     PersistentAgyTurnGuard, build_persistent_agy_args, evict_persistent_agy_session,
     get_or_spawn_persistent_agy_session, is_agy_turn_terminal_event,
@@ -39,6 +46,7 @@ use session::{
 };
 use tools::{CliInterceptedQuestion, CliToolTracker};
 
+pub(crate) use permission::forward_cli_permissions;
 pub(crate) use session::clear_cli_session_for_chat;
 pub(crate) use tools::normalize_cli_tool;
 
@@ -595,6 +603,9 @@ where
     reply
 }
 
+/// Prefix of the error returned when `codex app-server` cannot start a turn.
+const CODEX_APP_SERVER_UNAVAILABLE: &str = "Codex app-server unavailable: ";
+
 #[allow(clippy::too_many_arguments)]
 async fn run_cli_subprocess_once<F>(
     provider: &str,
@@ -609,7 +620,53 @@ async fn run_cli_subprocess_once<F>(
 where
     F: FnMut(ChatStreamEvent),
 {
-    let (binary, model, args) = build_cli_command_with_images(
+    let mut permissions = current_permission_sender();
+    let mut force_read_only = false;
+    loop {
+        let result = run_cli_subprocess_attempt(
+            provider,
+            config,
+            request,
+            prompt,
+            temp_image_paths,
+            resume_session_id,
+            session_key,
+            permissions.clone(),
+            force_read_only,
+            on_event,
+        )
+        .await;
+        match result {
+            // Nothing ran yet: fall back to `codex exec`, which cannot prompt.
+            Err(ChatError::Api(message))
+                if permissions.is_some() && message.starts_with(CODEX_APP_SERVER_UNAVAILABLE) =>
+            {
+                crate::log_background_warning(message);
+                permissions = None;
+                force_read_only = true;
+            }
+            result => return result,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_cli_subprocess_attempt<F>(
+    provider: &str,
+    config: &MintConfig,
+    request: &ChatRequest,
+    prompt: &str,
+    temp_image_paths: &[PathBuf],
+    resume_session_id: Option<&str>,
+    session_key: Option<&CliSessionKey>,
+    permissions: Option<PermissionSender>,
+    force_read_only: bool,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let (binary, model, mut args) = build_cli_command_with_images(
         provider,
         config,
         request,
@@ -628,6 +685,57 @@ where
         .clone()
         .filter(|s| !s.trim().is_empty());
     let provider_owned = provider.to_string();
+    if force_read_only && binary == "codex" {
+        // `-c` works for both `exec` and `exec resume`; `-` stays last.
+        let at = args.len().saturating_sub(1);
+        args.splice(
+            at..at,
+            ["-c", "sandbox_mode=\"read-only\""].map(String::from),
+        );
+    }
+    // With an approver in scope, `claude` and `codex` ask instead of denying.
+    let codex_permissions = permissions.clone().filter(|_| binary == "codex");
+    let permissions = permissions.filter(|_| binary == "claude");
+    if permissions.is_some() {
+        // Override an `auto`/`bypassPermissions` default from Claude settings.
+        if !args.iter().any(|arg| arg == "--permission-mode") {
+            args.extend(["--permission-mode", "default"].map(String::from));
+        }
+        args.extend(
+            [
+                "--input-format",
+                "stream-json",
+                "--permission-prompt-tool",
+                "stdio",
+            ]
+            .map(String::from),
+        );
+    }
+    let stdin_prompt = stdin_prompt.map(|prompt| match permissions {
+        Some(_) => claude_user_message(&prompt),
+        None => prompt,
+    });
+    let read_only = request.plan_mode
+        || crate::swarm::current_permissions().is_some_and(|p| !p.is_write_capable());
+    let turn_images = temp_image_paths.to_vec();
+    let codex_settings = codex_permissions.is_some().then(|| {
+        args = vec!["app-server".to_string()];
+        let (thinking, effort) = crate::agent::chat::effective_thinking(config, request, &model);
+        CodexTurnSettings {
+            model: model.clone(),
+            effort: thinking.then(|| match effort.as_str() {
+                "low" | "medium" | "high" => effort.clone(),
+                "extra_high" | "xhigh" | "max" => "xhigh".to_string(),
+                _ => "medium".to_string(),
+            }),
+            workspace: workspace.clone(),
+            resume_thread_id: resume_session_id.map(str::to_string),
+            prompt: prompt.to_string(),
+            read_only,
+        }
+    });
+    let stdin_prompt = stdin_prompt.filter(|_| codex_settings.is_none());
+    let needs_stdin = stdin_prompt.is_some() || codex_settings.is_some();
     let session_key_owned = session_key.cloned();
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
@@ -638,7 +746,7 @@ where
         cmd.args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if stdin_prompt.is_some() {
+        if needs_stdin {
             cmd.stdin(Stdio::piped());
         }
         if let Some(ws) = &workspace {
@@ -649,13 +757,31 @@ where
             .spawn()
             .map_err(|e| format_cli_spawn_error(&binary_for_task, &provider_owned, &e))?;
 
+        // The control protocol needs stdin open for replies until the turn's
+        // `result` event; otherwise it closes once the prompt is written.
+        let control_stdin = Arc::new(Mutex::new(None));
+        // `app-server` gets the prompt inside `turn/start` instead.
+        let mut codex = match (codex_permissions, codex_settings) {
+            (Some(sender), Some(settings)) => child
+                .stdin
+                .take()
+                .map(|stdin| CodexTurn::start(stdin, sender, settings)),
+            _ => None,
+        };
         if let Some(prompt_text) = stdin_prompt
             && let Some(mut stdin) = child.stdin.take()
         {
+            let keep_open = permissions.is_some().then(|| control_stdin.clone());
             std::thread::spawn(move || {
-                use std::io::Write as _;
+                // Lock before writing so a reply cannot overtake the prompt.
+                let mut slot = keep_open
+                    .as_ref()
+                    .map(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()));
                 let _ = stdin.write_all(prompt_text.as_bytes());
                 let _ = stdin.flush();
+                if let Some(slot) = slot.as_mut() {
+                    **slot = Some(stdin);
+                }
             });
         }
 
@@ -685,48 +811,105 @@ where
         let mut tool_tracker =
             CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
         let mut intercepted_question = false;
-        'stdout_lines: for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let trimmed = line.trim();
-            let parsed_json = serde_json::from_str::<Value>(trimmed).ok();
-            if let Some(ref val) = parsed_json {
-                usage_tokens.update_from_json(val);
-                if let Some(ref key) = session_key_owned
-                    && let Some(sid) = extract_cli_session_id(&provider_owned, val)
-                {
-                    remember_cli_session_id(key, &sid);
+        // Each `app-server` message stands for zero or more `exec` events.
+        let mut codex_done = false;
+        'stdout_lines: for raw_line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let lines = match codex.as_mut() {
+                Some(turn) => turn.handle(&raw_line),
+                None => vec![raw_line],
+            };
+            for line in lines {
+                let trimmed = line.trim();
+                let parsed_json = serde_json::from_str::<Value>(trimmed).ok();
+                if let Some(ref val) = parsed_json {
+                    usage_tokens.update_from_json(val);
+                    if let Some(ref sender) = permissions {
+                        if let Some(reply) =
+                            answer_claude_control_request(val, sender, read_only, &turn_images)
+                        {
+                            let mut slot = control_stdin.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(stdin) = slot.as_mut() {
+                                let _ = stdin.write_all(reply.as_bytes());
+                                let _ = stdin.flush();
+                            }
+                            continue;
+                        }
+                        if val.get("type").and_then(Value::as_str) == Some("result") {
+                            control_stdin
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take();
+                        }
+                    }
+                    if provider_owned == "anthropic" {
+                        crate::system::provider_usage::record_claude_rate_limit_event(val);
+                    }
+                    if let Some(ref key) = session_key_owned
+                        && let Some(sid) = extract_cli_session_id(&provider_owned, val)
+                    {
+                        remember_cli_session_id(key, &sid);
+                    }
+                } else if !trimmed.is_empty() {
+                    last_plain_stdout = Some(trimmed.to_string());
                 }
-            } else if !trimmed.is_empty() {
-                last_plain_stdout = Some(trimmed.to_string());
-            }
-            for chunk in extract_cli_stream_events(&provider_owned, &line, &mut tool_tracker) {
-                match &chunk {
-                    CliStreamChunk::AskUserIntercepted(_) => {
-                        let _ = tx.send(chunk);
-                        intercepted_question = true;
-                        let _ = child.kill();
-                        break 'stdout_lines;
+                for chunk in extract_cli_stream_events(&provider_owned, &line, &mut tool_tracker) {
+                    match &chunk {
+                        CliStreamChunk::AskUserIntercepted(_) => {
+                            let _ = tx.send(chunk);
+                            intercepted_question = true;
+                            let _ = child.kill();
+                            break 'stdout_lines;
+                        }
+                        CliStreamChunk::FatalError(err) => {
+                            fatal_error = Some(err.clone());
+                            emitted_structured_text_since_error = false;
+                        }
+                        CliStreamChunk::TextDelta(_) if parsed_json.is_some() => {
+                            emitted_structured_text_since_error = true;
+                        }
+                        _ => {}
                     }
-                    CliStreamChunk::FatalError(err) => {
-                        fatal_error = Some(err.clone());
-                        emitted_structured_text_since_error = false;
-                    }
-                    CliStreamChunk::TextDelta(_) if parsed_json.is_some() => {
-                        emitted_structured_text_since_error = true;
-                    }
-                    _ => {}
+                    let _ = tx.send(chunk);
                 }
-                let _ = tx.send(chunk);
             }
+            if let Some(turn) = codex.as_ref() {
+                if let Some(error) = turn.handshake_error.as_deref() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    // A failed resume is retried as a fresh turn by the caller.
+                    return Err(if turn.resuming() {
+                        format!("Codex could not resume the thread: {error}")
+                    } else {
+                        format!("{CODEX_APP_SERVER_UNAVAILABLE}{error}")
+                    });
+                }
+                // The server outlives the turn, so stop it ourselves.
+                if turn.done {
+                    codex_done = true;
+                    let _ = child.kill();
+                    break;
+                }
+            }
+        }
+        if let Some(turn) = codex.as_ref()
+            && !turn.started()
+            && !turn.resuming()
+        {
+            let _ = child.wait();
+            return Err(format!(
+                "{CODEX_APP_SERVER_UNAVAILABLE}it exited before starting the turn"
+            ));
         }
         let status = child
             .wait()
             .map_err(|e| format!("Failed waiting for CLI '{binary_for_task}': {e}"))?;
-        for chunk in tool_tracker.flush_unfinished(status.success() || intercepted_question) {
+        let exited_cleanly = codex_done || status.success();
+        for chunk in tool_tracker.flush_unfinished(exited_cleanly || intercepted_question) {
             let _ = tx.send(chunk);
         }
         let stderr_text = stderr_handle.join().unwrap_or_default();
 
-        if !intercepted_question && !status.success() {
+        if !intercepted_question && !exited_cleanly {
             return Err(format_cli_failure_error(
                 &binary_for_task,
                 status.code(),

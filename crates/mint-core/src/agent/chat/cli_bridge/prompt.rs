@@ -249,6 +249,21 @@ pub(super) fn build_cli_command_with_images(
                 args.push("--sandbox".to_string());
                 args.push("read-only".to_string());
             }
+            let (thinking_enabled, effort) =
+                crate::agent::chat::effective_thinking(config, request, &model);
+            if thinking_enabled {
+                let codex_effort = match effort.as_str() {
+                    "low" => "low",
+                    "medium" => "medium",
+                    "high" => "high",
+                    "extra_high" | "xhigh" | "max" => "xhigh",
+                    _ => "medium",
+                };
+                args.push("-c".to_string());
+                args.push(format!("model_reasoning_effort=\"{codex_effort}\""));
+                args.push("-c".to_string());
+                args.push("model_reasoning_summary=\"detailed\"".to_string());
+            }
             if !model.trim().is_empty() {
                 args.push("-m".to_string());
                 args.push(model.clone());
@@ -322,6 +337,29 @@ pub(super) fn build_cli_command_with_images(
             if read_only {
                 args.push("--permission-mode".to_string());
                 args.push("plan".to_string());
+            }
+            let (thinking_enabled, effort) =
+                crate::agent::chat::effective_thinking(config, request, &model);
+            if thinking_enabled {
+                let claude_effort = match effort.as_str() {
+                    "low" => "low",
+                    "medium" => "medium",
+                    "high" => "high",
+                    "extra_high" | "xhigh" | "max" => "max",
+                    _ => "medium",
+                };
+                args.push("--effort".to_string());
+                args.push(claude_effort.to_string());
+                // Claude Code 2.1.x omits thinking text (`thinking: ""`) in `-p`
+                // stream-json unless `showThinkingSummaries` is enabled, and may
+                // skip thinking unless `alwaysThinkingEnabled` is set.
+                args.push("--settings".to_string());
+                args.push(
+                    r#"{"alwaysThinkingEnabled":true,"showThinkingSummaries":true}"#.to_string(),
+                );
+            } else {
+                args.push("--settings".to_string());
+                args.push(r#"{"alwaysThinkingEnabled":false}"#.to_string());
             }
             if !model.trim().is_empty() {
                 args.push("--model".to_string());

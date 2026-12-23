@@ -1580,3 +1580,116 @@ fn parses_cli_compaction_events_across_all_four_providers() {
         [CliStreamChunk::ContextCompaction { status, .. }] if status == "completed"
     ));
 }
+
+#[test]
+fn builds_claude_cli_command_with_thinking_effort_and_summaries_settings() {
+    let mut cfg = MintConfig::default();
+    cfg.ai_provider = "anthropic".into();
+    cfg.anthropic_model = "claude-sonnet-5-5".into();
+
+    let mut req_med = ChatRequest::default();
+    req_med.message = "Explain K-Means".into();
+    req_med.thinking_enabled = Some(true);
+    req_med.thinking_effort = Some("medium".into());
+    let (bin, model, args_med) =
+        build_cli_command("anthropic", &cfg, &req_med, "Explain K-Means").unwrap();
+    assert_eq!(bin, "claude");
+    assert_eq!(model, "claude-sonnet-5-5");
+    assert!(args_med.windows(2).any(|w| w == ["--effort", "medium"]));
+    assert!(args_med.windows(2).any(|w| {
+        w == [
+            "--settings",
+            r#"{"alwaysThinkingEnabled":true,"showThinkingSummaries":true}"#,
+        ]
+    }));
+
+    let mut req_xhigh = ChatRequest::default();
+    req_xhigh.message = "Prove it".into();
+    req_xhigh.thinking_enabled = Some(true);
+    req_xhigh.thinking_effort = Some("extra_high".into());
+    let (_, _, args_xhigh) = build_cli_command("anthropic", &cfg, &req_xhigh, "Prove it").unwrap();
+    assert!(args_xhigh.windows(2).any(|w| w == ["--effort", "max"]));
+
+    let mut req_off = ChatRequest::default();
+    req_off.message = "Quick answer".into();
+    req_off.thinking_enabled = Some(false);
+    let (_, _, args_off) = build_cli_command("anthropic", &cfg, &req_off, "Quick answer").unwrap();
+    assert!(!args_off.iter().any(|a| a == "--effort"));
+    assert!(
+        args_off
+            .windows(2)
+            .any(|w| w == ["--settings", r#"{"alwaysThinkingEnabled":false}"#])
+    );
+}
+
+#[test]
+fn parses_claude_cli_output_tokens_details_thinking_tokens() {
+    let mut usage = CliUsageTokens::default();
+    usage.update_from_json(&json!({
+        "type": "result",
+        "subtype": "success",
+        "usage": {
+            "input_tokens": 12,
+            "cache_read_input_tokens": 1000,
+            "cache_creation_input_tokens": 200,
+            "output_tokens": 350,
+            "output_tokens_details": {
+                "thinking_tokens": 148
+            }
+        }
+    }));
+    assert_eq!(usage.input_tokens, Some(1212));
+    assert_eq!(usage.cached_tokens, Some(1000));
+    assert_eq!(usage.output_tokens, Some(350));
+    assert_eq!(usage.thinking_tokens, Some(148));
+}
+
+#[test]
+fn builds_codex_cli_command_with_reasoning_effort_and_parses_reasoning_output_tokens() {
+    let mut cfg = MintConfig::default();
+    cfg.ai_provider = "openai".into();
+    cfg.openai_model = "gpt-5.4".into();
+
+    let mut req_high = ChatRequest::default();
+    req_high.message = "Solve".into();
+    req_high.thinking_enabled = Some(true);
+    req_high.thinking_effort = Some("high".into());
+    let (bin, model, args_high) = build_cli_command("openai", &cfg, &req_high, "Solve").unwrap();
+    assert_eq!(bin, "codex");
+    assert_eq!(model, "gpt-5.4");
+    assert!(
+        args_high
+            .windows(2)
+            .any(|w| w == ["-c", r#"model_reasoning_effort="high""#])
+    );
+    assert!(
+        args_high
+            .windows(2)
+            .any(|w| w == ["-c", r#"model_reasoning_summary="detailed""#])
+    );
+
+    let mut req_off = ChatRequest::default();
+    req_off.message = "Quick".into();
+    req_off.thinking_enabled = Some(false);
+    let (_, _, args_off) = build_cli_command("openai", &cfg, &req_off, "Quick").unwrap();
+    assert!(
+        !args_off
+            .iter()
+            .any(|a| a.contains("model_reasoning_effort"))
+    );
+
+    let mut usage = CliUsageTokens::default();
+    usage.update_from_json(&json!({
+        "type": "turn.completed",
+        "usage": {
+            "input_tokens": 12613,
+            "cached_input_tokens": 5504,
+            "output_tokens": 144,
+            "reasoning_output_tokens": 84
+        }
+    }));
+    assert_eq!(usage.input_tokens, Some(12613));
+    assert_eq!(usage.cached_tokens, Some(5504));
+    assert_eq!(usage.output_tokens, Some(144));
+    assert_eq!(usage.thinking_tokens, Some(84));
+}

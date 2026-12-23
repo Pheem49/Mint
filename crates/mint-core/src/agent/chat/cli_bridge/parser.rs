@@ -1345,12 +1345,17 @@ impl CliUsageTokens {
             .or_else(|| u.get("thoughts_token_count").and_then(Value::as_u64))
             .or_else(|| u.get("thoughtsTokenCount").and_then(Value::as_u64))
             .or_else(|| u.get("reasoning_tokens").and_then(Value::as_u64))
+            .or_else(|| u.get("reasoning_output_tokens").and_then(Value::as_u64))
             .or_else(|| {
                 u.pointer("/completion_tokens_details/reasoning_tokens")
                     .and_then(Value::as_u64)
             })
             .or_else(|| {
                 u.pointer("/output_tokens_details/reasoning_tokens")
+                    .and_then(Value::as_u64)
+            })
+            .or_else(|| {
+                u.pointer("/output_tokens_details/thinking_tokens")
                     .and_then(Value::as_u64)
             });
         if let Some(t) = thinking {
