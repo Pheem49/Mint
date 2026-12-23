@@ -119,14 +119,18 @@ pub(super) fn random_thinking_verb() -> &'static str {
     THINKING_VERBS[nanos as usize % THINKING_VERBS.len()]
 }
 
-pub(super) fn format_elapsed(duration: Duration) -> String {
-    let total_seconds = duration.as_secs();
-    let minutes = total_seconds / 60;
-    let seconds = total_seconds % 60;
-    if minutes == 0 {
-        format!("{seconds}s")
-    } else {
+pub(crate) fn format_elapsed(duration: Duration) -> String {
+    let total = duration.as_secs();
+    let (days, hours) = (total / 86_400, total / 3_600 % 24);
+    let (minutes, seconds) = (total / 60 % 60, total % 60);
+    if days > 0 {
+        format!("{days}d {hours:02}h {minutes:02}m {seconds:02}s")
+    } else if hours > 0 {
+        format!("{hours}h {minutes:02}m {seconds:02}s")
+    } else if minutes > 0 {
         format!("{minutes}m {seconds:02}s")
+    } else {
+        format!("{seconds}s")
     }
 }
 

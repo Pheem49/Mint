@@ -741,7 +741,7 @@ impl ChatViewState {
                     .find(|a| a.label == *agent_label)
                 {
                     let secs = (*elapsed_ms / 1000).max(1);
-                    agent.current_action = Some(format!("Thinking · {secs}s"));
+                    agent.current_action = Some(format!("Thinking · {}", elapsed_text(secs)));
                 }
                 return None;
             }
@@ -756,7 +756,7 @@ impl ChatViewState {
                     .find(|a| a.label == *agent_label)
                 {
                     let secs = (elapsed_ms.unwrap_or(0) / 1000).max(1);
-                    agent.current_action = Some(format!("Thought · {secs}s"));
+                    agent.current_action = Some(format!("Thought · {}", elapsed_text(secs)));
                 }
                 return None;
             }
@@ -2878,4 +2878,8 @@ pub(crate) fn clean_user_prompt(raw: &str) -> String {
     } else {
         raw.to_string()
     }
+}
+
+fn elapsed_text(secs: u64) -> String {
+    crate::agent::format_elapsed(std::time::Duration::from_secs(secs))
 }

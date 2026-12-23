@@ -12,6 +12,7 @@ import {
   summarizeDirectoryListing,
   isAskUserActivity,
   extractAskUserQuestions,
+  formatDurationText,
 } from '../../utils/agentActivity'
 import { materialFileIcon, materialFolderIcon, getExtension } from '../../utils/fileIcons'
 import { renderFormattedMessage } from '../../utils/markdown'
@@ -608,7 +609,7 @@ export function AgentActivityTable({ activityView, progress, chatId, workspacePa
             if (item.kind === 'extendedThinking') {
               const itemKey = item.id || `ext-thought-${idx}`
               const isThoughtExpanded = expandedIndices[itemKey] ?? Boolean(item.streaming)
-              const thoughtSecs = item.elapsedMs ? `${Math.max(1, Math.round(item.elapsedMs / 1000))}s` : ''
+              const thoughtSecs = item.elapsedMs ? formatDurationText(Math.max(1, Math.round(item.elapsedMs / 1000))) : ''
               const thoughtTitle = item.streaming
                 ? 'Thinking…'
                 : thoughtSecs

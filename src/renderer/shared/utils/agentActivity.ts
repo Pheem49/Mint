@@ -392,11 +392,16 @@ export function describeTool(action: string, input: Record<string, unknown>): Ag
 export function formatDurationText(durationSecs?: number): string {
   if (durationSecs === undefined || durationSecs === null || durationSecs <= 0) return ''
   const secs = Math.round(durationSecs)
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  const remSecs = secs % 60
-  if (remSecs === 0) return `${mins}m`
-  return `${mins}m ${remSecs}s`
+  const units: [string, number][] = [
+    ['d', Math.floor(secs / 86400)],
+    ['h', Math.floor(secs / 3600) % 24],
+    ['m', Math.floor(secs / 60) % 60],
+    ['s', secs % 60],
+  ]
+  return units
+    .filter(([, value]) => value > 0)
+    .map(([unit, value]) => `${value}${unit}`)
+    .join(' ')
 }
 
 export function isMarkdownContent(action?: string, target?: string, output?: string): boolean {
@@ -923,7 +928,7 @@ export function deriveSubagentSummaries(progress: AgentProgress[]): SubagentSumm
     } else if (event.type === 'ThinkingDelta' && event.data.subagent) {
       const entry = getOrCreate(event.data.subagent)
       const secs = Math.max(1, Math.round((event.data.elapsed_ms || 0) / 1000))
-      entry.currentActivityLabel = `Thinking for ${secs}s`
+      entry.currentActivityLabel = `Thinking for ${formatDurationText(secs)}`
     } else if (event.type === 'ToolStart') {
       const action = event.data.action
       if (action === 'dispatch_agents') {

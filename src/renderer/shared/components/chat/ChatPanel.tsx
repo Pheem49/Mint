@@ -62,6 +62,7 @@ import { WORKSPACE_PATH_MIME, WORKSPACE_FILE_MIME, WORKSPACE_IMAGE_MIME, isImage
 import QueuedMessagesBanner from './QueuedMessagesBanner'
 import '../../css/thinking-status.css'
 import '../../css/slash-choice.css'
+import { formatDurationText } from '../../utils/agentActivity'
 
 import { catalogPlatform, conversationPlatform, runtimePlatform, subagentPlatform } from '../../platform'
 import {
@@ -92,7 +93,7 @@ export function ThinkingElapsedMeta() {
   }, [])
   return (
     <span className="thinking-status-meta">
-      {` · ${elapsedSeconds}s · Esc to cancel`}
+      {` · ${formatDurationText(elapsedSeconds) || '0s'} · Esc to cancel`}
     </span>
   )
 }

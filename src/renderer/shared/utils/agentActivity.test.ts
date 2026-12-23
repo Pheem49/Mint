@@ -302,6 +302,8 @@ describe('modern semantic activity timeline metadata', () => {
     expect(formatDurationText(14)).toBe('14s')
     expect(formatDurationText(120)).toBe('2m')
     expect(formatDurationText(75)).toBe('1m 15s')
+    expect(formatDurationText(3725)).toBe('1h 2m 5s')
+    expect(formatDurationText(93784)).toBe('1d 2h 3m 4s')
   })
 
   it('assigns semantic verbs and clean titles to grouped activities', () => {
