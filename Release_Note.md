@@ -5,6 +5,8 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Blank Lines in Pasted Prompts (`chat_tui/transcript.rs`)**:
+  - A long multi-line message now shows as one continuous block in the **Full-Screen TUI**; before, each blank line took two rows and left a dark gap that split the message apart.
 - **Lower Idle CPU (`{src,src-web}/css/app-shell.css`)**:
   - The loading dots now stop once the startup screen is hidden; before, they kept animating out of sight and kept **Desktop UI and Web UI** busy while idle.
 - **Cancelling Stops the CLI Process (`agent/chat/cli_bridge/{mod,process_guard}.rs`)**:

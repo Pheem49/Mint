@@ -38,6 +38,15 @@ mod dialog_tests {
     }
 
     #[test]
+    fn blank_lines_in_user_prompt_stay_one_painted_row() {
+        for content in ["", "    ", "text", "    indented"] {
+            let rows = highlighted_user_content(Line::raw(content), 40);
+            let layout = TranscriptLayout::new(ratatui::text::Text::from(rows), 40);
+            assert_eq!(layout.height, 1, "content {content:?}");
+        }
+    }
+
+    #[test]
     fn resume_restores_tool_results_thoughts_and_run_summary_without_duplicates() {
         let command = "python3 - <<'EOF'\nprint('complete command')\nEOF";
         let activity = serde_json::json!([

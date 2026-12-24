@@ -683,6 +683,11 @@ pub(super) fn highlighted_user_content(line: Line<'static>, width: u16) -> Vec<L
     let background = Style::default()
         .fg(crate::terminal_theme::TEXT)
         .bg(crate::terminal_theme::USER_MESSAGE_BACKGROUND);
+    // Ratatui wraps an all-space row into two, leaving an unpainted gap at every
+    // blank line. NBSP is not a wrap point, so emit the blank row directly.
+    if line.spans.iter().all(|span| span.content.trim().is_empty()) {
+        return vec![Line::styled("\u{00A0}".repeat(width as usize), background)];
+    }
     let paragraph = Paragraph::new(line)
         .style(background)
         .wrap(Wrap { trim: false });
