@@ -160,6 +160,11 @@ h1 {
   animation: startupDotPulse 1.15s ease-in-out infinite;
 }
 
+/* A hidden overlay stays mounted; stop its dots so WebKit can stop painting. */
+.startup-loading.is-hidden .startup-loading-dots span {
+  animation: none;
+}
+
 .startup-loading-dots span:nth-child(2) {
   animation-delay: 0.16s;
 }

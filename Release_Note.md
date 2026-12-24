@@ -5,6 +5,8 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Lower Idle CPU (`{src,src-web}/css/app-shell.css`)**:
+  - The loading dots now stop once the startup screen is hidden; before, they kept animating out of sight and kept **Desktop UI and Web UI** busy while idle.
 - **Cancelling Stops the CLI Process (`agent/chat/cli_bridge/{mod,process_guard}.rs`)**:
   - Stop / Esc / Ctrl+C now kills the running Claude, Codex, OpenCode or one-shot `agy` process and the commands it started, in **CLI / Full-Screen TUI, Desktop UI, and Web UI**; before, it kept working in the background.
 - **Codex App-Server Startup Timeout (`agent/chat/cli_bridge/{mod,process_guard}.rs`)**:
