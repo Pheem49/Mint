@@ -318,7 +318,8 @@ pub(crate) fn compose_input_box(
     // Plan mode is read-only until the user approves a plan, so the status
     // bar swaps [Agent] for [Plan] to keep that state visible at a glance.
     let mode_label = if plan_mode { "[Plan]" } else { "[Agent]" };
-    let agent_str = format!(" {DIM}{mode_label}{RESET} {MINT}{}{RESET}", model);
+    let yellow = crate::terminal_theme::ANSI_WARNING;
+    let agent_str = format!(" {yellow}{mode_label}{RESET} {MINT}{}{RESET}", model);
     // Background shell jobs (run_shell(background: true)) still running —
     // shown so they're never invisible between the start and finish notice.
     let bg_running = mint_core::bg_shell::running_count_for(current_dir);
@@ -332,12 +333,20 @@ pub(crate) fn compose_input_box(
     };
     // A `\0`-prefixed path_str is a status override (e.g. history browsing),
     // rendered as-is instead of the usual "path: ..." label.
-    let path_rest = match path_str.strip_prefix('\0') {
-        Some(status) => status.to_string(),
-        None => format!("path: {}", path_str),
-    };
     let agent_visible_len = format!(" {mode_label} ").len() + model.chars().count();
-    let path_visible_len = jobs_prefix.chars().count() + path_rest.chars().count();
+    let path_max = width.saturating_sub(agent_visible_len + jobs_prefix.chars().count() + 2);
+    let (path_rest, path_visible_len) = match path_str.strip_prefix('\0') {
+        Some(status) => (format!("{DIM}{status}{RESET}"), status.chars().count()),
+        None => {
+            let segments = crate::interactive::footer_workspace_segments(path_str, path_max);
+            let len = segments.iter().map(|(text, _)| text.chars().count()).sum();
+            (
+                crate::interactive::footer_workspace_ansi(path_str, path_max),
+                len,
+            )
+        }
+    };
+    let path_visible_len: usize = jobs_prefix.chars().count() + path_visible_len;
 
     let status_pad_len = width
         .saturating_sub(1)
@@ -354,13 +363,13 @@ pub(crate) fn compose_input_box(
 
     if bg_running > 0 && agent_visible_len + path_visible_len >= width {
         lines.push(format!(
-            "{BLUE}{bg_running} terminal{} · /shells{RESET} {DIM}{mode_label}{RESET}",
+            "{BLUE}{bg_running} terminal{} · /shells{RESET} {yellow}{mode_label}{RESET}",
             if bg_running == 1 { "" } else { "s" }
         ));
     } else {
         lines.push(format!(
-            "{}{}{}{}{}{}",
-            agent_str, status_padding, colored_jobs_prefix, DIM, path_rest, RESET
+            "{}{}{}{}",
+            agent_str, status_padding, colored_jobs_prefix, path_rest
         ));
     }
 

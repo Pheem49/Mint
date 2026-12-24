@@ -5,6 +5,9 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Colored Status Bar (`chat_tui/{render,coop/render}.rs`, `interactive/{format,input_box}.rs`, `agent/live_status.rs`)**:
+  - In the **Full-Screen TUI and classic CLI**, the bottom bar now shows the mode label (`[Agent]` / `[Plan]`) and branch in yellow and the folder in blue.
+  - In narrow windows the folder is shortened from the front, so the branch stays readable.
 - **Blank Lines in Pasted Prompts (`chat_tui/transcript.rs`)**:
   - A long multi-line message now shows as one continuous block in the **Full-Screen TUI**; before, each blank line took two rows and left a dark gap that split the message apart.
 - **Lower Idle CPU (`{src,src-web}/css/app-shell.css`)**:

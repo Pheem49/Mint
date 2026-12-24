@@ -772,8 +772,6 @@ pub(crate) fn render_coop_footer(
     targets: &mut Vec<CoopClickTarget>,
 ) -> Vec<Line<'static>> {
     let available = area.width as usize;
-    let path_text = format!("path: {}", ctx.workspace_label);
-    let right_len = UnicodeWidthStr::width(path_text.as_str());
 
     let row0 = if let Some(notice) = state.active_notice() {
         Line::styled(
@@ -816,17 +814,13 @@ pub(crate) fn render_coop_footer(
         let tag_len = UnicodeWidthStr::width(coop_tag);
         // Keep path readable; clip summary first, then path if terminal is super narrow.
         let path_budget = available.saturating_sub(tag_len + 12);
-        let clipped_path = if right_len > path_budget {
-            clip_text(&path_text, path_budget)
-        } else {
-            path_text
-        };
-        let eff_right_len = UnicodeWidthStr::width(clipped_path.as_str());
+        let path_spans = super::super::render::workspace_spans(&ctx.workspace_label, path_budget);
+        let eff_right_len: usize = path_spans.iter().map(Span::width).sum();
         let max_summary = available.saturating_sub(tag_len + eff_right_len + 2);
         let clipped_summary = clip_text(&coop_summary, max_summary);
         let used = tag_len + UnicodeWidthStr::width(clipped_summary.as_str());
         let gap = available.saturating_sub(used + eff_right_len);
-        Line::from(vec![
+        let mut spans = vec![
             Span::styled(
                 coop_tag,
                 Style::default()
@@ -838,11 +832,9 @@ pub(crate) fn render_coop_footer(
                 Style::default().fg(crate::terminal_theme::TEXT),
             ),
             Span::raw(" ".repeat(gap)),
-            Span::styled(
-                clipped_path,
-                Style::default().fg(crate::terminal_theme::MUTED),
-            ),
-        ])
+        ];
+        spans.extend(path_spans);
+        Line::from(spans)
     };
 
     if area.height < 2 {

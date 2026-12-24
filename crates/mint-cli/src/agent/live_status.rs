@@ -740,7 +740,9 @@ pub(super) fn compose_queue_box(
 
     let mode_label = if plan_mode { "[Plan]" } else { "[Agent]" };
     lines.push(format!(
-        " {DIM}{mode_label}{RESET} {MINT}{model}{RESET}    {DIM}path: {path_str}{RESET}"
+        " {yellow}{mode_label}{RESET} {MINT}{model}{RESET}    {path}",
+        yellow = crate::terminal_theme::ANSI_WARNING,
+        path = crate::interactive::footer_workspace_ansi(path_str, usize::MAX),
     ));
 
     let top_offset = if thinking_display.is_some() { 2 } else { 1 };

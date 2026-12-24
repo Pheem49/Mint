@@ -1794,8 +1794,6 @@ impl ChatViewState {
             let footer_lines = if let Some(ref ctx) = self.active_coop_context {
                 super::coop::render_coop_footer(rows[7], self, ctx, &mut visible_coop_targets)
             } else {
-                let path_text = format!("path: {}", self.workspace);
-                let right_len = path_text.chars().count();
                 let available = rows[7].width as usize;
                 let footer = if let Some(notice) = self.active_notice() {
                     Line::styled(
@@ -1820,11 +1818,14 @@ impl ChatViewState {
                         + self.model.chars().count()
                         + thinking_text.chars().count()
                         + 1;
-                    let gap = available.saturating_sub(left_len + right_len);
-                    Line::from(vec![
+                    let path_spans =
+                        workspace_spans(&self.workspace, available.saturating_sub(left_len + 1));
+                    let right_len: usize = path_spans.iter().map(Span::width).sum();
+                    let gap = available.saturating_sub(left_len + right_len).max(1);
+                    let mut spans = vec![
                         Span::styled(
                             mode_label,
-                            Style::default().fg(crate::terminal_theme::MUTED),
+                            Style::default().fg(crate::terminal_theme::WARNING),
                         ),
                         Span::styled(
                             &self.model,
@@ -1838,8 +1839,9 @@ impl ChatViewState {
                             Style::default().fg(crate::terminal_theme::ACCENT),
                         ),
                         Span::raw(" ".repeat(gap)),
-                        Span::styled(path_text, Style::default().fg(crate::terminal_theme::MUTED)),
-                    ])
+                    ];
+                    spans.extend(path_spans);
+                    Line::from(spans)
                 };
                 if rows[7].height >= 2 {
                     vec![
@@ -2097,4 +2099,19 @@ fn render_queue_tray(
     }
 
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+pub(super) fn workspace_spans(workspace: &str, max_width: usize) -> Vec<Span<'static>> {
+    use crate::interactive::FooterTone;
+    crate::interactive::footer_workspace_segments(workspace, max_width)
+        .into_iter()
+        .map(|(text, tone)| {
+            let color = match tone {
+                FooterTone::Label => crate::terminal_theme::MUTED,
+                FooterTone::Path => crate::terminal_theme::BLUE,
+                FooterTone::Branch => crate::terminal_theme::WARNING,
+            };
+            Span::styled(text, Style::default().fg(color))
+        })
+        .collect()
 }
