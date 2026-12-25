@@ -360,7 +360,7 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
         "/image-provider" => {
             if rest.is_empty() {
                 return message(
-                    "🎨 **Image providers:** nanobanana, dalle, stability, ideogram, replicate.\nUsage: `/image-provider <name>`",
+                    "🎨 **Image providers:** auto, nanobanana, dalle, stability, ideogram, replicate, bfl, agy.\nUsage: `/image-provider <name>`",
                 );
             }
             config.image_gen_provider = rest.to_string();

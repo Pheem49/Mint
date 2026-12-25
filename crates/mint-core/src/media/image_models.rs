@@ -52,6 +52,8 @@ pub fn image_provider_display_name(provider: &str) -> String {
         "ideogram" => "Ideogram".into(),
         "replicate" => "Replicate".into(),
         "bfl" | "flux" => "Black Forest Labs (FLUX)".into(),
+        "agy" => "Antigravity (agy)".into(),
+        "auto" => "Auto".into(),
         other => other.to_string(),
     }
 }

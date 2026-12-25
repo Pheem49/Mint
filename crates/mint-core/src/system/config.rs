@@ -121,7 +121,7 @@ pub struct MintConfig {
     /// Per-model thinking configuration overrides, keyed by model id.
     #[serde(default)]
     pub model_thinking_configs: std::collections::HashMap<String, ModelThinkingConfig>,
-    /// Active image-generation provider: "nanobanana" | "dalle" | "stability" | "ideogram" | "replicate"
+    /// Active image-generation provider: "auto" | "nanobanana" | "dalle" | "stability" | "ideogram" | "replicate" | "bfl" | "agy"
     pub image_gen_provider: String,
     pub dalle_model: String,
     pub stability_api_key: String,
@@ -491,7 +491,7 @@ impl Default for MintConfig {
             ollama_model: "llama3:latest".into(),
             ollama_num_ctx: 32_768,
             nanobanana_model: "gemini-3.1-flash-image".into(),
-            image_gen_provider: "nanobanana".into(),
+            image_gen_provider: "auto".into(),
             dalle_model: "gpt-image-1".into(),
             stability_api_key: String::new(),
             stability_model: "ultra".into(),
@@ -1391,6 +1391,10 @@ fn load_config_from(path: &Path) -> Result<MintConfig, ConfigError> {
             _ => "dark".to_owned(),
         };
     }
+    // Runs until the marker (one of the defaults below) is saved.
+    if !config.extra.contains_key(IMAGE_AUTO_MARKER) {
+        crate::image_gen::migrate_image_provider_to_auto(&mut config);
+    }
     for (key, value) in runtime_extra_defaults() {
         config.extra.entry(key).or_insert(value);
     }
@@ -1474,8 +1478,11 @@ fn default_sandbox_command() -> &'static str {
     }
 }
 
+const IMAGE_AUTO_MARKER: &str = "imageGenAutoDefault";
+
 fn runtime_extra_defaults() -> BTreeMap<String, Value> {
     serde_json::from_value(serde_json::json!({
+        "imageGenAutoDefault": true,
         "browserExecutable": "",
         "browserViewportWidth": 1440,
         "browserViewportHeight": 900,

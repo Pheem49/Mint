@@ -668,33 +668,8 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
 
         ("GET", "/api/image-gen/providers") => {
             let config = load_config().unwrap_or_default();
-            let mut available: Vec<String> = Vec::new();
-            if !config.api_key.trim().is_empty() {
-                available.push("nanobanana".into());
-            }
-            if !config.openai_api_key.trim().is_empty() {
-                available.push("dalle".into());
-            }
-            if !config.stability_api_key.trim().is_empty() {
-                available.push("stability".into());
-            }
-            if !config.ideogram_api_key.trim().is_empty() {
-                available.push("ideogram".into());
-            }
-            if !config.replicate_api_key.trim().is_empty() {
-                available.push("replicate".into());
-            }
-            if !config.bfl_api_key.trim().is_empty() {
-                available.push("bfl".into());
-            }
-            let active = if available.contains(&config.image_gen_provider) {
-                config.image_gen_provider.clone()
-            } else {
-                available
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "nanobanana".into())
-            };
+            let available = crate::image_gen::available_image_providers(&config);
+            let active = crate::image_gen::preselected_image_provider(&config, &available);
             let response = json!({ "active": active, "available": available });
             send_json_response(socket, "200 OK", &response.to_string()).await;
         }

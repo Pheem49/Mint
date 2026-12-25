@@ -5,10 +5,18 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Auto Image Provider, Now the Default (`media/image_gen.rs`, `system/config.rs`, `GeneralTab.tsx`, `slash_commands/handlers.rs`)**:
+  - With **Auto**, images asked for in chat are drawn by `agy` while you chat on an `agy` model, and otherwise by the first provider with an API key, or `agy` if none has one. Pick it in **Desktop UI and Web UI** Settings or with `/image-provider auto` in **CLI / Full-Screen TUI**.
+  - Existing setups on the old NanoBanana default, or on a provider with no key, move to Auto; other saved choices stay.
+- **Generate Images with `agy`, No API Key (`cli_bridge/agy_image.rs`, `media/{image_gen,image_models}.rs`, `ImageStudioPanel.tsx`, `GeneralTab.tsx`, `commands/media.rs`)**:
+  - `agy` is now an image provider in **CLI / Full-Screen TUI** (`/image-provider agy`), **Desktop UI and Web UI** (Image Studio and Settings). It uses your signed-in Antigravity account and appears when `agy` is installed.
+  - It makes one image per request, in about 30 seconds, and cannot edit a source image. Google's image model is sometimes at capacity; the error says so, and trying again later usually works.
 - **Image Studio Provider List on the Web (`api_server.rs`)**:
   - In **Web UI** the Provider list now shows every provider that is ready, not only NanoBanana. The API was answering 404 for the list, so the page fell back to its default.
 - **Editing an Earlier Message on the Web (`api_server.rs`, `api_server/routes/sessions.rs`)**:
   - In **Web UI**, editing and resending a message now removes the old message and everything after it from saved history; before, they came back on reload.
+- **Image and Video Errors Say Why (`media/{api_error,image_gen,video_gen}.rs`)**:
+  - When a provider rejects a request, **CLI / Full-Screen TUI, Desktop UI, and Web UI** now show the reason it sent (for example which quota was exceeded) along with the status code, instead of only the status and request URL.
 - **Colored Status Bar (`chat_tui/{render,coop/render}.rs`, `interactive/{format,input_box}.rs`, `agent/live_status.rs`)**:
   - In the **Full-Screen TUI and classic CLI**, the bottom bar now shows the mode label (`[Agent]` / `[Plan]`) and branch in yellow and the folder in blue.
   - In narrow windows the folder is shortened from the front, so the branch stays readable.

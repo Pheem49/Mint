@@ -245,6 +245,7 @@ pub fn run() {
             commands::integrations::read_mcp_artifact,
             commands::settings::fetch_provider_models,
             commands::media::fetch_image_provider_models,
+            commands::media::get_image_gen_providers,
             commands::media::fetch_video_provider_models,
             commands::media::fetch_gemini_live_models,
             commands::workspace::get_workspace_snapshot,

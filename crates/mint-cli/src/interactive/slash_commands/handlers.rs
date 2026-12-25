@@ -1018,32 +1018,12 @@ pub(super) async fn handle_legacy_slash_command(
         }
 
         "/image-provider" => {
-            let mut available = Vec::new();
-            if !session.config.api_key.trim().is_empty() {
-                available.push("nanobanana");
-            }
-            if !session.config.openai_api_key.trim().is_empty() {
-                available.push("dalle");
-            }
-            if !session.config.stability_api_key.trim().is_empty() {
-                available.push("stability");
-            }
-            if !session.config.ideogram_api_key.trim().is_empty() {
-                available.push("ideogram");
-            }
-            if !session.config.replicate_api_key.trim().is_empty() {
-                available.push("replicate");
-            }
-            if !session.config.bfl_api_key.trim().is_empty() {
-                available.push("bfl");
-            }
-            if available.is_empty() {
-                available.push("nanobanana");
-            }
+            let mut available = mint_core::image_gen::available_image_providers(&session.config);
+            available.insert(0, "auto".to_string());
 
             let selected_provider = if rest.is_empty() {
                 let mut options: Vec<ChoiceItem> =
-                    available.iter().map(|s| ChoiceItem::new(*s, *s)).collect();
+                    available.iter().map(|s| ChoiceItem::new(s, s)).collect();
                 if let Some(pos) = options
                     .iter()
                     .position(|o| o.value == session.config.image_gen_provider)
@@ -1063,7 +1043,7 @@ pub(super) async fn handle_legacy_slash_command(
                         None
                     }
                 }
-            } else if available.contains(&rest) {
+            } else if available.iter().any(|p| p == rest) {
                 Some(rest.to_owned())
             } else {
                 ui.push_notice(format!("Provider '{rest}' is not configured or invalid."));
@@ -1144,11 +1124,13 @@ pub(super) async fn handle_legacy_slash_command(
                                 &session.config,
                                 &provider,
                             );
-                        ui.push_notice(format!(
-                            "Switched default image provider to: {} • {}",
-                            mint_core::media::image_models::image_provider_display_name(&provider),
-                            active
-                        ));
+                        let mut label =
+                            mint_core::media::image_models::image_provider_display_name(&provider);
+                        // `auto` and `agy` have no model of their own to show.
+                        if !active.is_empty() {
+                            label = format!("{label} • {active}");
+                        }
+                        ui.push_notice(format!("Switched default image provider to: {label}"));
                     }
                     Err(error) => ui.push_notice(format!("Config error: {error}")),
                 }

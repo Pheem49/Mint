@@ -81,13 +81,17 @@ const IMAGE_PROVIDERS: Array<{
   cardTitle: string
   keyField?: keyof typeof DEFAULT_CONFIG
   sharedKey?: string
+  /** Shown instead of the key hint when the provider needs no key. */
+  note?: string
 }> = [
+  { id: 'auto', label: 'Auto', cardTitle: 'Auto', note: 'Follows your chat model: agy chats draw with agy; other chats use a provider that has an API key, or agy if none does.' },
   { id: 'gemini', label: 'NanoBanana', cardTitle: 'Google NanoBanana (Gemini Images)', sharedKey: 'Gemini' },
   { id: 'dalle', label: 'DALL·E', cardTitle: 'OpenAI DALL·E', sharedKey: 'OpenAI' },
   { id: 'stability', label: 'Stability AI', cardTitle: 'Stability AI (Stable Diffusion)', keyField: 'stabilityApiKey' },
   { id: 'ideogram', label: 'Ideogram', cardTitle: 'Ideogram', keyField: 'ideogramApiKey' },
   { id: 'replicate', label: 'Replicate', cardTitle: 'Replicate (FLUX / SDXL / custom)', keyField: 'replicateApiKey' },
   { id: 'bfl', label: 'Black Forest Labs', cardTitle: 'Black Forest Labs (FLUX API)', keyField: 'bflApiKey' },
+  { id: 'agy', label: 'agy', cardTitle: 'Antigravity CLI (agy)', note: 'Uses your signed-in agy account — no API key. One image at a time, about 30 seconds.' },
 ]
 
 const imageProviderIcon = (
@@ -105,12 +109,14 @@ const SEARCH_PROVIDER_LABELS: Record<string, string> = {
 }
 
 const IMAGE_PROVIDER_LABELS: Record<string, string> = {
+  auto: 'Auto',
   gemini: 'NanoBanana',
   dalle: 'DALL·E',
   stability: 'Stability',
   ideogram: 'Ideogram',
   replicate: 'Replicate',
   bfl: 'FLUX',
+  agy: 'agy',
 }
 
 const VIDEO_PROVIDER_LABELS: Record<string, string> = {
@@ -1606,7 +1612,7 @@ export default function GeneralTab({
                         />
                       </div>
                     ) : (
-                      <p className="hint">Uses your {prov.sharedKey} API key — no extra key needed.</p>
+                      <p className="hint">{prov.note ?? `Uses your ${prov.sharedKey} API key — no extra key needed.`}</p>
                     )}
                   </div>
                 </div>

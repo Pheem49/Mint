@@ -29,6 +29,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   stability:  '◈ Stability AI',
   ideogram:   '◉ Ideogram',
   replicate:  '⬢ Replicate',
+  agy:        '✧ Antigravity (agy)',
 }
 
 function providerLabel(key: string) {
@@ -69,7 +70,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
   const loadHistory = useCallback(async () => {
     try {
       const pics = await listSavedPictures()
-      const imageGenSources = ['nanobanana', 'dalle', 'stability', 'ideogram', 'replicate', 'image_gen']
+      const imageGenSources = ['nanobanana', 'dalle', 'stability', 'ideogram', 'replicate', 'agy', 'image_gen']
       const filtered = pics.filter((pic) =>
         pic.source && imageGenSources.includes(pic.source.toLowerCase()),
       )
@@ -101,6 +102,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
       setProviders(data)
       setSelectedProvider(data.active)
       setSelectedModel(defaultModelForProvider(data.active))
+      if (data.active === 'agy') setNumImages(1)
     }).catch(() => { /* keep defaults */ })
     loadHistory()
     return () => { cancelled = true }
@@ -145,6 +147,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
     setSelectedProvider(provider)
     setSelectedModel(defaultModelForProvider(provider))
     setCustomModel('')
+    if (provider === 'agy') setNumImages(1)
   }
 
   const effectiveModel = selectedModel === 'custom' ? customModel.trim() : selectedModel
@@ -303,7 +306,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
                 {selectedModel && selectedModel !== 'custom' && !modelOptions.some(m => m.value === selectedModel) && (
                   <option key={selectedModel} value={selectedModel}>{selectedModel}</option>
                 )}
-              <option value="custom">Custom model ID…</option>
+                {selectedProvider !== 'agy' && <option value="custom">Custom model ID…</option>}
               </SelectField>
             </div>
           </div>
@@ -478,10 +481,12 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
               {(selectedProvider === 'dalle' && (effectiveModel === 'dall-e-3' || effectiveModel === 'gpt-image-1')) && (
                 <span className="img-studio-label-hint"> (DALL·E 3 / GPT-Image-1: max 1)</span>
               )}
+              {selectedProvider === 'agy' && <span className="img-studio-label-hint"> (agy: max 1)</span>}
             </span>
             <div className="img-studio-count-group" role="radiogroup" aria-label="Image count">
               {[1, 2, 3, 4].map((n) => {
                 const isDisabled = generating ||
+                  (selectedProvider === 'agy' && n > 1) ||
                   (selectedProvider === 'dalle' && (effectiveModel === 'dall-e-3' || effectiveModel === 'gpt-image-1') && n > 1)
                 return (
                   <button

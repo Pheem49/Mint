@@ -2,6 +2,7 @@
 //! Gemini Live voice session — everything that produces or transforms
 //! media rather than text.
 
+pub mod api_error;
 pub mod auto_shorts;
 pub mod gemini_live;
 pub mod image_gen;

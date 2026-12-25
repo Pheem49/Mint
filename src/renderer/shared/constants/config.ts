@@ -110,7 +110,7 @@ export const DEFAULT_CONFIG = {
   searxngBaseUrl: '',
   
   // Image Generation Settings
-  imageGenProvider: 'gemini' as 'gemini' | 'dalle' | 'stability' | 'ideogram' | 'replicate' | 'bfl',
+  imageGenProvider: 'auto' as 'auto' | 'gemini' | 'dalle' | 'stability' | 'ideogram' | 'replicate' | 'bfl' | 'agy',
   stabilityApiKey: '',
   ideogramApiKey: '',
   replicateApiKey: '',

@@ -4,6 +4,7 @@
 //! without requiring separate metered API keys, streaming stdout JSON/NDJSON events
 //! back through Mint's standard [`ChatStreamEvent`] + [`ProviderReply`] seam.
 
+mod agy_image;
 mod codex_app_server;
 mod parser;
 mod permission;
@@ -15,6 +16,8 @@ mod tools;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) use agy_image::generate_agy_image;
 
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::PathBuf;

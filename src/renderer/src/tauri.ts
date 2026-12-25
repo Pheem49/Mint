@@ -1536,21 +1536,10 @@ export async function getImageGenProviders(): Promise<ImageGenProviders> {
     } catch (_) { /* ignore */ }
     return { active: 'nanobanana', available: ['nanobanana'] }
   }
-  // Desktop / Tauri: read config to know which keys are set
+  // Desktop / Tauri: mint-core knows the saved keys and whether agy is installed
   try {
     const { invoke } = await import('@tauri-apps/api/core')
-    const config = await invoke<Record<string, string>>('get_config')
-    const available: string[] = []
-    if (config.api_key)            available.push('nanobanana')
-    if (config.openai_api_key)     available.push('dalle')
-    if (config.stability_api_key)  available.push('stability')
-    if (config.ideogram_api_key)   available.push('ideogram')
-    if (config.replicate_api_key)  available.push('replicate')
-    if (available.length === 0)    available.push('nanobanana')
-    const active = available.includes(config.image_gen_provider)
-      ? config.image_gen_provider
-      : available[0]
-    return { active, available }
+    return await invoke<ImageGenProviders>('get_image_gen_providers')
   } catch (_) {
     return { active: 'nanobanana', available: ['nanobanana'] }
   }

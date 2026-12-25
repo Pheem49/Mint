@@ -37,6 +37,7 @@ pub use agent::subagents;
 pub use agent::tasks;
 pub use agent::wiki;
 
+pub use media::api_error;
 pub use media::auto_shorts;
 pub use media::gemini_live;
 pub use media::image_gen;
