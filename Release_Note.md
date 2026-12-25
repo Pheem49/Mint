@@ -5,6 +5,8 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Dependency Security Fixes (`package-lock.json`)**:
+  - Updates Vite to 8.4.6, closing a remote code execution flaw in a dev server exposed to the network, as `npm run dev:web` does. Also updates `es-toolkit` and `semver`.
 - **Open a Generated Image (`ImageGenCard.tsx`, `ImageDialog.tsx`, `ImageStudioPanel.tsx`, `ChatPanel.tsx`)**:
   - In **Desktop UI and Web UI**, clicking an image in chat opens it in the Tools panel, and clicking one in Image Studio opens it full size. The chat card no longer crops a single image.
   - **Copy path** on a generated image gives the file's location on disk.
