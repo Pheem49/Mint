@@ -237,6 +237,20 @@ pub(super) fn enrich_request_with_custom_persona(
         .to_owned();
     }
 
+    // `agy` keeps one conversation per chat in Chat mode too, so a follow-up
+    // sends only the new message; repeating the prompt and history piles them up.
+    if config.ai_provider == "gemini"
+        && !supports_structured_messages
+        && enriched.messages.is_none()
+        && enriched.cli_resume_prompt.is_none()
+        && !request.message.trim().is_empty()
+    {
+        enriched.cli_resume_prompt = Some(format!(
+            "New user message in this conversation:\n{}\n\nReply directly in plain Markdown.",
+            request.message.trim()
+        ));
+    }
+
     // Do not inject `[Active Environment Context]` when `system_instruction` is intentionally
     // empty for an Ollama model with a custom Modelfile SYSTEM layer, because any non-empty
     // system message sent to Ollama's `/api/chat` overwrites the Modelfile's SYSTEM block.

@@ -144,6 +144,47 @@ pub(super) fn lookup_cli_session_id(key: &CliSessionKey) -> Option<String> {
     lookup_cli_session_id_with_store(key, store.as_ref())
 }
 
+/// How much of the conversation a resumed session is caught up with.
+const MISSED_TURNS_LIMIT: usize = 6;
+const MISSED_TURN_MAX_CHARS: usize = 1500;
+
+/// Prefixes `resume_prompt` with what was said since the session last answered,
+/// for turns that went to another model or session.
+pub(super) fn with_missed_turns(key: &CliSessionKey, resume_prompt: &str) -> String {
+    let turns = default_session_store()
+        .and_then(|store| {
+            store
+                .turns_missed_by_cli_bridge_session(key, MISSED_TURNS_LIMIT)
+                .ok()
+        })
+        .unwrap_or_default();
+    if turns.is_empty() {
+        return resume_prompt.to_string();
+    }
+    let clip = |text: &str| crate::orchestration::truncate_for_context(text, MISSED_TURN_MAX_CHARS);
+    let transcript = turns
+        .iter()
+        .map(|(user, reply)| format!("User: {}\nAssistant: {}", clip(user), clip(reply)))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!(
+        "Earlier in this conversation, after your last reply, another model answered \
+         these turns. Treat them as part of the conversation:\n{transcript}\n\n{resume_prompt}"
+    )
+}
+
+/// Called after a successful turn: the session now knows the conversation so far.
+pub(super) fn mark_cli_session_synced(key: &CliSessionKey) {
+    if let Some(store) = default_session_store()
+        && let Err(error) = store.mark_cli_bridge_session_synced(key)
+    {
+        crate::log_background_warning(format!(
+            "Could not update the CLI bridge session for chat '{}': {error}",
+            key.chat_id
+        ));
+    }
+}
+
 pub(super) fn clear_cli_session_key_with_store(key: &CliSessionKey, store: Option<&MemoryStore>) {
     evict_persistent_agy_session(key);
     if let Ok(mut guard) = CLI_BRIDGE_SESSIONS.lock() {

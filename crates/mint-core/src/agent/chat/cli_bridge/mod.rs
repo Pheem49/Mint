@@ -48,7 +48,7 @@ use prompt::{
 };
 use session::{
     clear_cli_session_key, cli_session_cache_key, extract_cli_session_id, lookup_cli_session_id,
-    remember_cli_session_id,
+    mark_cli_session_synced, remember_cli_session_id, with_missed_turns,
 };
 use tools::{CliInterceptedQuestion, CliToolTracker};
 
@@ -364,25 +364,49 @@ where
     F: FnMut(ChatStreamEvent),
 {
     let session_key = cli_session_cache_key(provider, config, request);
+    let result = run_cli_turn(provider, config, request, session_key.as_ref(), on_event).await;
+    if result.is_ok()
+        && let Some(key) = session_key.as_ref()
+    {
+        mark_cli_session_synced(key);
+    }
+    result
+}
+
+async fn run_cli_turn<F>(
+    provider: &str,
+    config: &MintConfig,
+    request: &ChatRequest,
+    session_key: Option<&CliSessionKey>,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let resume_prompt = request
+        .cli_resume_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|prompt| match session_key {
+            Some(key) => with_missed_turns(key, prompt),
+            None => prompt.to_string(),
+        });
 
     if provider == "gemini"
-        && let Some(key) = session_key.as_ref()
+        && let Some(key) = session_key
         && key.binary == "agy"
     {
         let cached_session_id = lookup_cli_session_id(key);
-        let resume_prompt = request
-            .cli_resume_prompt
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let (prompt, temp_images, resume_sid_for_spawn) =
-            if let (Some(sid), Some(rp)) = (cached_session_id.as_deref(), resume_prompt) {
-                let (p, imgs) = format_resumed_cli_prompt_with_images(rp, request);
-                (p, imgs, Some(sid))
-            } else {
-                let (p, imgs) = format_cli_prompt(request);
-                (p, imgs, cached_session_id.as_deref())
-            };
+        let (prompt, temp_images, resume_sid_for_spawn) = if let (Some(sid), Some(rp)) =
+            (cached_session_id.as_deref(), resume_prompt.as_deref())
+        {
+            let (p, imgs) = format_resumed_cli_prompt_with_images(rp, request);
+            (p, imgs, Some(sid))
+        } else {
+            let (p, imgs) = format_cli_prompt(request);
+            (p, imgs, cached_session_id.as_deref())
+        };
         let mut emitted_any_event = false;
         let persistent_res = run_persistent_agy_turn(
             key,
@@ -407,15 +431,10 @@ where
         }
     }
 
-    let resume_candidate = request
-        .cli_resume_prompt
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|resume_prompt| {
-            let key = session_key.as_ref()?;
-            lookup_cli_session_id(key).map(|sid| (key.clone(), sid, resume_prompt.to_string()))
-        });
+    let resume_candidate = resume_prompt.and_then(|resume_prompt| {
+        let key = session_key?;
+        lookup_cli_session_id(key).map(|sid| (key.clone(), sid, resume_prompt))
+    });
 
     if let Some((key, session_id, resume_prompt)) = resume_candidate {
         let (resumed_prompt, temp_images) =
@@ -450,7 +469,7 @@ where
         &prompt,
         temp_images.paths(),
         None,
-        session_key.as_ref(),
+        session_key,
         on_event,
     )
     .await;

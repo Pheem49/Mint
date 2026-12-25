@@ -5,6 +5,9 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **CLI Bridge Conversation History (`cli_bridge/mod.rs`, `session.rs`, `sessions.rs`, `request_builder.rs`)**:
+  - In **CLI, Desktop UI and Web UI**, a resumed CLI session is now told what other models answered since its last reply, so switching models and back no longer leaves a gap.
+  - `agy` in Chat mode sends only the new message into its conversation instead of repeating the instructions and recent history every turn. Start a new chat to apply changed persona settings to it.
 - **Auto Image Provider, Now the Default (`media/image_gen.rs`, `system/config.rs`, `GeneralTab.tsx`, `slash_commands/handlers.rs`)**:
   - With **Auto**, images asked for in chat are drawn by `agy` while you chat on an `agy` model, and otherwise by the first provider with an API key, or `agy` if none has one. Pick it in **Desktop UI and Web UI** Settings or with `/image-provider auto` in **CLI / Full-Screen TUI**.
   - Existing setups on the old NanoBanana default, or on a provider with no key, move to Auto; other saved choices stay.

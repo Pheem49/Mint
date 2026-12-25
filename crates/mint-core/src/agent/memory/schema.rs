@@ -359,6 +359,13 @@ pub(super) fn initialize(
     // they existed.
     ensure_column(connection, "facts", "agent_id", "TEXT DEFAULT NULL")?;
     ensure_column(connection, "facts", "embedding", "BLOB")?;
+    // The last turn a CLI session has seen, so a resume can carry the later ones.
+    ensure_column(
+        connection,
+        "cli_bridge_sessions",
+        "synced_interaction_id",
+        "INTEGER DEFAULT NULL",
+    )?;
     // The dedup uniqueness now keys on `agent_id` too, so a subagent's
     // quarantined fact and an identical shared one can coexist. Drop/recreate
     // rather than `IF NOT EXISTS` since the column set changed; it is a pure
