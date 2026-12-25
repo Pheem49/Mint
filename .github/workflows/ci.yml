@@ -39,7 +39,9 @@ jobs:
             poppler-utils unzip patchelf
 
       - name: Install dependencies
-        run: npm ci
+        # Skips the postinstall release build of the CLI, which would compile
+        # it a second time before "Build release binaries" below.
+        run: npm ci --ignore-scripts
 
       - name: Typecheck UI
         run: npm run typecheck
