@@ -108,6 +108,9 @@ export interface RunTelemetrySummary {
   task: string
   outcome: 'SUCCESS' | 'FAILED' | 'ROLLED_BACK' | string
   totalTokens: number
+  inputTokens?: number
+  cachedTokens?: number
+  generatedTokens?: number
   toolCallsCount: number
   filesChanged: string[]
   filesCreated?: string[]

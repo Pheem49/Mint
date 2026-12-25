@@ -687,6 +687,14 @@ pub struct RunTelemetrySummary {
     pub task: String,
     pub outcome: String, // "SUCCESS" | "FAILED" | "ROLLED_BACK"
     pub total_tokens: usize,
+    /// The `↑` and `↓` of the turn footer, as in `AgentResult`. Saved runs from
+    /// before these existed read as 0.
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    #[serde(default)]
+    pub generated_tokens: u64,
     pub tool_calls_count: usize,
     pub files_changed: Vec<String>,
     #[serde(default)]
@@ -733,6 +741,10 @@ pub struct AgentResult {
     /// turn footer's token counter.
     #[serde(default)]
     pub input_tokens: u64,
+    /// The part of `input_tokens` the provider read from its prompt cache;
+    /// 0 when it reports none.
+    #[serde(default)]
+    pub cached_tokens: u64,
     /// Sum of completion tokens generated across every step this turn — the
     /// `↓` half of the turn footer's token counter.
     #[serde(default)]

@@ -1688,19 +1688,16 @@ pub async fn run_code_agent_with_options(
 
     let (tw, _) = markdown::terminal_size_or_default();
     let width = (tw as usize).saturating_sub(6).max(40);
-    let tokens_suffix = if res.input_tokens > 0 || res.generated_tokens > 0 {
-        format!(
-            " • ↑ {} · {RESET}↓ {}{DIM}",
-            format_token_count_bare(res.input_tokens),
-            format_token_count_bare(res.generated_tokens)
-        )
-    } else {
-        String::new()
+    let elapsed = format_elapsed(started_at.elapsed());
+    let label_for = |cached: u64| {
+        let tokens_suffix = format_worked_tokens(res.input_tokens, cached, res.generated_tokens);
+        format!("─ Worked for {elapsed}{tokens_suffix} • {badge_plain}")
     };
-    let label = format!(
-        "─ Worked for {}{tokens_suffix} • {badge_plain}",
-        format_elapsed(started_at.elapsed())
-    );
+    // Drop the cache detail rather than wrap the line in a narrow terminal.
+    let mut label = label_for(res.cached_tokens);
+    if strip_ansi_escapes(&label).chars().count() >= width {
+        label = label_for(0);
+    }
     let label_width = strip_ansi_escapes(&label).chars().count();
     let fill_len = width.saturating_sub(label_width + 1);
     let worked_line = format!("{DIM}{label} {}{RESET}", "─".repeat(fill_len));
@@ -1810,6 +1807,37 @@ mod save_plan_file_tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), plan);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// The `↑ input (cache n) · ↓ output` part of the turn footer. `cached` is
+/// already counted inside `input`.
+fn format_worked_tokens(input: u64, cached: u64, generated: u64) -> String {
+    if input == 0 && generated == 0 {
+        return String::new();
+    }
+    let cache = if cached > 0 {
+        format!(" (cache {})", format_token_count_bare(cached))
+    } else {
+        String::new()
+    };
+    format!(
+        " • ↑ {}{cache} · {RESET}↓ {}{DIM}",
+        format_token_count_bare(input),
+        format_token_count_bare(generated)
+    )
+}
+
+#[cfg(test)]
+mod worked_tokens_tests {
+    use super::*;
+
+    #[test]
+    fn shows_cache_only_when_reported() {
+        let line = strip_ansi_escapes(&format_worked_tokens(287_200, 251_000, 5_300));
+        assert_eq!(line, " • ↑ 287.2k (cache 251.0k) · ↓ 5.3k");
+        let line = strip_ansi_escapes(&format_worked_tokens(287_200, 0, 5_300));
+        assert_eq!(line, " • ↑ 287.2k · ↓ 5.3k");
     }
 }
 
