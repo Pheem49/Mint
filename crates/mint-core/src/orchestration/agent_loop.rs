@@ -328,6 +328,7 @@ where
         // would otherwise be counted once per step), `turn_generated_tokens`
         // sums every step's completion since each step's output is new work.
         let mut last_input_tokens: u64 = 0;
+        let mut last_cached_tokens: u64 = 0;
         let mut turn_generated_tokens: u64 = 0;
         let mut executed_tools: Vec<ToolExecutionRecord> = Vec::new();
         let mut mod_truncation_retries = 0;
@@ -605,6 +606,7 @@ where
             turn_generated_tokens += response.output_tokens.unwrap_or(0) as u64;
             if let Some(input) = response.input_tokens {
                 last_input_tokens = input as u64;
+                last_cached_tokens = response.cached_tokens.unwrap_or(0) as u64;
             }
             if fallback.is_some() {
                 // Track the original provider that failed over (held in `response.fallback_provider`),
@@ -987,6 +989,9 @@ where
                             task: task.to_string(),
                             outcome: completion_status.to_ascii_uppercase(),
                             total_tokens: turn_total_tokens as usize,
+                            input_tokens: last_input_tokens,
+                            cached_tokens: last_cached_tokens,
+                            generated_tokens: turn_generated_tokens,
                             tool_calls_count: executed_tools.len(),
                             files_changed: files_created
                                 .iter()
@@ -1021,6 +1026,7 @@ where
                             fallback_reason: final_fallback_reason,
                             total_tokens: turn_total_tokens,
                             input_tokens: last_input_tokens,
+                            cached_tokens: last_cached_tokens,
                             generated_tokens: turn_generated_tokens,
                         });
                     }
@@ -1204,6 +1210,9 @@ where
                                         task: task.to_string(),
                                         outcome: "VERIFIED".to_string(),
                                         total_tokens: turn_total_tokens as usize,
+                                        input_tokens: last_input_tokens,
+                                        cached_tokens: last_cached_tokens,
+                                        generated_tokens: turn_generated_tokens,
                                         tool_calls_count: executed_tools.len(),
                                         files_changed: files_created
                                             .iter()
@@ -1234,6 +1243,7 @@ where
                                         fallback_reason: final_fallback_reason,
                                         total_tokens: turn_total_tokens,
                                         input_tokens: last_input_tokens,
+                                        cached_tokens: last_cached_tokens,
                                         generated_tokens: turn_generated_tokens,
                                     });
                                 }
@@ -1774,6 +1784,9 @@ plan_mode: true,
             task: task.to_string(),
             outcome: "COMPLETED".to_string(),
             total_tokens: turn_total_tokens as usize,
+            input_tokens: last_input_tokens,
+            cached_tokens: last_cached_tokens,
+            generated_tokens: turn_generated_tokens,
             tool_calls_count: executed_tools.len(),
             files_changed: files_created
                 .iter()
@@ -1807,6 +1820,7 @@ plan_mode: true,
             fallback_reason: final_fallback_reason,
             total_tokens: turn_total_tokens,
             input_tokens: last_input_tokens,
+            cached_tokens: last_cached_tokens,
             generated_tokens: turn_generated_tokens,
         });
         })).await;

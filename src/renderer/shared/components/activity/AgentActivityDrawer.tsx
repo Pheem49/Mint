@@ -38,6 +38,12 @@ export interface AgentActivityDrawerProps {
   key?: any
 }
 
+function formatTokenCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  return String(n)
+}
+
 export const AgentActivityDrawer = memo(function AgentActivityDrawer({
   progress,
   activityView: providedActivityView,
@@ -203,9 +209,20 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
     activityView.durationText ||
     (latestRunSummary?.durationSecs ? `${Math.round(latestRunSummary.durationSecs)}s` : '')
 
-  const workedHeadline = durationText
+  const inputTokens = latestRunSummary?.inputTokens ?? 0
+  const generatedTokens = latestRunSummary?.generatedTokens ?? 0
+  const tokensText = inputTokens || generatedTokens
+    ? ` · ↑ ${formatTokenCount(inputTokens)} · ↓ ${formatTokenCount(generatedTokens)}`
+    : ''
+
+  const workedHeadline = (durationText
     ? `Worked for ${durationText}`
-    : (isHistorical || latestRunSummary) ? 'Worked' : 'Working'
+    : (isHistorical || latestRunSummary) ? 'Worked' : 'Working') + tokensText
+
+  // With no tools or plan there is nothing to name, and the fallback label
+  // ("Working") would read as stuck once the turn is over.
+  const showActionSummary =
+    !(isHistorical || latestRunSummary) || !!latestPlan || activityView.items.length > 0
 
   if (isHistorical) {
     return (
@@ -224,7 +241,9 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
               aria-hidden="true"
             />
           </div>
-          <span className="modern-activity-natural-summary">{naturalActionSummary}</span>
+          {showActionSummary && (
+            <span className="modern-activity-natural-summary">{naturalActionSummary}</span>
+          )}
         </button>
         {isOpen && (
           <div className="agent-activity-card modern-activity-card agent-activity-card-history">
@@ -256,14 +275,16 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
             </span>
           </div>
         </div>
-        <div className="modern-activity-subheader" style={{ cursor: 'pointer' }} onClick={handleToggle}>
-          <span>{naturalActionSummary}</span>
-          <ChevronRight
-            size={12}
-            className={`modern-activity-subchevron${isOpen ? ' is-open' : ''}`}
-            aria-hidden="true"
-          />
-        </div>
+        {showActionSummary && (
+          <div className="modern-activity-subheader" style={{ cursor: 'pointer' }} onClick={handleToggle}>
+            <span>{naturalActionSummary}</span>
+            <ChevronRight
+              size={12}
+              className={`modern-activity-subchevron${isOpen ? ' is-open' : ''}`}
+              aria-hidden="true"
+            />
+          </div>
+        )}
         {isOpen && <div className="modern-activity-content">{renderContent()}</div>}
       </div>
     </div>

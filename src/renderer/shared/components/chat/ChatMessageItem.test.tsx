@@ -259,3 +259,17 @@ describe('user-attached image thumbnails on Desktop and Web', () => {
     expect(html).not.toContain('turn-failure-notice')
   })
 })
+
+it('shows token counts beside the run time, including after persistence', () => {
+  const progress: any[] = [{ type: 'RunCompleted', data: { summary: { outcome: 'VERIFIED', durationSecs: 38, inputTokens: 287200, generatedTokens: 5300, toolTimeline: [], filesChanged: [], totalTokens: 292500 } } }]
+  const saved = compactAgentProgressForPersistence(progress)
+  const html = renderToStaticMarkup(<ChatMessageItem {...base} interaction={{ ...base.interaction, agentActivity: saved }} />)
+  expect(html).toContain('· ↑ 287.2k · ↓ 5.3k')
+})
+
+it('does not label a finished turn without tools as Working', () => {
+  const progress: any[] = [{ type: 'RunCompleted', data: { summary: { outcome: 'COMPLETED', durationSecs: 4, toolTimeline: [], filesChanged: [], totalTokens: 100 } } }]
+  const html = renderToStaticMarkup(<ChatMessageItem {...base} interaction={{ ...base.interaction, agentActivity: progress }} />)
+  expect(html).toContain('Worked for')
+  expect(html).not.toContain('modern-activity-natural-summary')
+})
