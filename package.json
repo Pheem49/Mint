@@ -7,7 +7,7 @@
     "preview:web": "vite preview --config vite.config.web.ts",
     "web": "cargo run -p mint-cli -- web",
     "typecheck": "tsc --noEmit",
-    "build:web": "vite build --config vite.config.web.ts && cp out/web/index-web.html out/web/index.html",
+    "build:web": "vite build --config vite.config.web.ts && node -e \"require('fs').copyFileSync('out/web/index-web.html','out/web/index.html')\"",
     "dev:desktop": "npm run dev:desktop:ui",
     "build:desktop:ui": "vite build",
     "build:desktop": "node src/bin/desktop.js build",

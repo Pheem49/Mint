@@ -36,16 +36,16 @@ install_prebuilt() {
   [ "$SOURCE_INSTALL" = "1" ] && return 1
   have curl || return 1
 
-  local asset="" tmp_dir="" tmp_bin="" tmp_checksum="" expected="" actual="" install_dir=""
+  local platform="" asset="" candidate="" tmp_dir="" tmp_file="" tmp_bin="" expected="" actual="" install_dir=""
   case "$OS" in
     Linux)
       [ "$(uname -m)" = "x86_64" ] || return 1
-      asset="mint-cli_linux_x86_64"
+      platform="mint-cli_linux_x86_64"
       ;;
     Darwin)
       case "$(uname -m)" in
-        arm64) asset="mint-cli_macos_arm64" ;;
-        x86_64) asset="mint-cli_macos_x86_64" ;;
+        arm64) platform="mint-cli_macos_arm64" ;;
+        x86_64) platform="mint-cli_macos_x86_64" ;;
         *) return 1 ;;
       esac
       ;;
@@ -53,21 +53,27 @@ install_prebuilt() {
   esac
 
   tmp_dir="$(mktemp -d)"
-  tmp_bin="${tmp_dir}/${asset}"
-  tmp_checksum="${tmp_bin}.sha256"
-  echo "--- Checking for prebuilt Mint CLI (${asset}) ---"
-  if ! curl -fsSL "${RELEASE_BASE}/${asset}" -o "$tmp_bin" || \
-     ! curl -fsSL "${RELEASE_BASE}/${asset}.sha256" -o "$tmp_checksum"; then
+  echo "--- Checking for prebuilt Mint CLI (${platform}) ---"
+  # Releases up to v1.19.0 published the bare binary instead of a .tar.gz.
+  for candidate in "${platform}.tar.gz" "$platform"; do
+    if curl -fsSL "${RELEASE_BASE}/${candidate}.sha256" -o "${tmp_dir}/${candidate}.sha256" 2>/dev/null && \
+       curl -fsSL "${RELEASE_BASE}/${candidate}" -o "${tmp_dir}/${candidate}"; then
+      asset="$candidate"
+      break
+    fi
+  done
+  if [ -z "$asset" ]; then
     rm -rf "$tmp_dir"
     echo "No matching prebuilt release found; falling back to source installation."
     return 1
   fi
 
-  expected="$(awk '{print $1}' "$tmp_checksum")"
+  tmp_file="${tmp_dir}/${asset}"
+  expected="$(awk '{print $1}' "${tmp_file}.sha256")"
   if have sha256sum; then
-    actual="$(sha256sum "$tmp_bin" | awk '{print $1}')"
+    actual="$(sha256sum "$tmp_file" | awk '{print $1}')"
   elif have shasum; then
-    actual="$(shasum -a 256 "$tmp_bin" | awk '{print $1}')"
+    actual="$(shasum -a 256 "$tmp_file" | awk '{print $1}')"
   else
     rm -rf "$tmp_dir"
     echo "Error: no SHA-256 tool found (sha256sum or shasum)."
@@ -77,6 +83,16 @@ install_prebuilt() {
     rm -rf "$tmp_dir"
     echo "Error: checksum verification failed for ${asset}."
     return 2
+  fi
+
+  tmp_bin="$tmp_file"
+  if [ "$asset" != "$platform" ]; then
+    tmp_bin="${tmp_dir}/mint"
+    if ! tar -xzf "$tmp_file" -C "$tmp_dir" mint || [ ! -f "$tmp_bin" ]; then
+      rm -rf "$tmp_dir"
+      echo "Error: could not extract ${asset}."
+      return 2
+    fi
   fi
 
   install_dir="${HOME}/.local/bin"

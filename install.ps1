@@ -41,34 +41,47 @@ function Refresh-Path {
 function Install-Prebuilt {
     if ($SourceInstall) { return $false }
 
-    $asset = $null
     if ($env:PROCESSOR_ARCHITECTURE -eq "AMD64" -or $env:PROCESSOR_ARCHITEW6432 -eq "AMD64") {
-        $asset = "mint-cli_windows_x64.exe"
+        $platform = "mint-cli_windows_x64"
     } else {
         return $false
     }
 
-    Write-Host "--- Checking for prebuilt Mint CLI ($asset) ---" -ForegroundColor Cyan
+    Write-Host "--- Checking for prebuilt Mint CLI ($platform) ---" -ForegroundColor Cyan
     $tmpDir = Join-Path $env:TEMP ("mint-install-" + [guid]::NewGuid().ToString())
     New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
-    $tmpBin = Join-Path $tmpDir $asset
-    $tmpChecksum = Join-Path $tmpDir "$asset.sha256"
 
-    try {
-        Invoke-WebRequest -Uri "$ReleaseBase/$asset" -OutFile $tmpBin -UseBasicParsing
-        Invoke-WebRequest -Uri "$ReleaseBase/$asset.sha256" -OutFile $tmpChecksum -UseBasicParsing
-    } catch {
+    # Releases up to v1.19.0 published the bare .exe instead of a .zip.
+    $asset = $null
+    foreach ($candidate in @("$platform.zip", "$platform.exe")) {
+        try {
+            Invoke-WebRequest -Uri "$ReleaseBase/$candidate.sha256" -OutFile (Join-Path $tmpDir "$candidate.sha256") -UseBasicParsing
+            Invoke-WebRequest -Uri "$ReleaseBase/$candidate" -OutFile (Join-Path $tmpDir $candidate) -UseBasicParsing
+            $asset = $candidate
+            break
+        } catch {
+            continue
+        }
+    }
+    if (-not $asset) {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "No matching prebuilt release found; falling back to source installation." -ForegroundColor Yellow
         return $false
     }
 
-    $expected = (Get-Content -LiteralPath $tmpChecksum -Raw).Trim().Split()[0]
-    $actual = (Get-FileHash -LiteralPath $tmpBin -Algorithm SHA256).Hash.ToLowerInvariant()
+    $tmpFile = Join-Path $tmpDir $asset
+    $expected = (Get-Content -LiteralPath "$tmpFile.sha256" -Raw).Trim().Split()[0]
+    $actual = (Get-FileHash -LiteralPath $tmpFile -Algorithm SHA256).Hash.ToLowerInvariant()
     if ([string]::IsNullOrWhiteSpace($expected) -or $expected.ToLowerInvariant() -ne $actual) {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         Write-Error "Checksum verification failed for $asset."
         return $false
+    }
+
+    $tmpBin = $tmpFile
+    if ($asset -like "*.zip") {
+        Expand-Archive -LiteralPath $tmpFile -DestinationPath $tmpDir -Force
+        $tmpBin = Join-Path $tmpDir "mint.exe"
     }
 
     $installDir = Join-Path $env:LOCALAPPDATA "Mint\bin"

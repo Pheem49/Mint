@@ -152,8 +152,8 @@ source build.
 # Desktop app
 xattr -dr com.apple.quarantine /Applications/Mint.app
 
-# Standalone CLI binary — use the file you actually downloaded
-xattr -d com.apple.quarantine ./mint-cli_macos_arm64 && chmod +x ./mint-cli_macos_arm64
+# Standalone CLI binary
+tar -xzf mint-cli_macos_arm64.tar.gz && xattr -d com.apple.quarantine ./mint
 ```
 
 For the app you can instead right-click `Mint.app` → **Open** → **Open** in the dialog (once).
