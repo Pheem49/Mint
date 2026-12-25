@@ -140,12 +140,13 @@ async fn handle_stream(mut socket: TcpStream, chat_id: String) {
                    Content-Type: application/x-ndjson\r\n\
                    Cache-Control: no-cache\r\n\
                    Connection: close\r\n\r\n";
+    // Subscribe first, so a client that has the headers misses no later event.
+    let mut rx = SUBAGENT_MANAGER.subscribe();
     if socket.write_all(headers.as_bytes()).await.is_err() {
         return;
     }
     let _ = socket.flush().await;
 
-    let mut rx = SUBAGENT_MANAGER.subscribe();
     let mut keepalive = tokio::time::interval(std::time::Duration::from_secs(20));
     keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 

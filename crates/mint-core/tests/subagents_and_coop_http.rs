@@ -157,9 +157,17 @@ async fn live_subagent_http_stream_steering_and_individual_stop() {
 
     // Read 4 live NDJSON events from the stream (2 Started + 1 ThinkingDelta + 1 ToolStart)
     let mut streamed_events = Vec::new();
-    for _ in 0..4 {
+    while streamed_events.len() < 4 {
         let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "stream closed early"
+        );
+        // Blank lines are keepalives, and the first one is sent right away.
+        if line.trim().is_empty() {
+            continue;
+        }
         let ev: Value = serde_json::from_str(line.trim()).expect("valid NDJSON event");
         streamed_events.push(ev);
     }
