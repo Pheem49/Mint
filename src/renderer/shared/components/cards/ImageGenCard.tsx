@@ -1,5 +1,8 @@
-import React, { useState } from 'react'
+import React, { useContext, useState } from 'react'
 import { Sparkles } from 'lucide-react'
+import ImageDialog from '../ui/ImageDialog'
+import { mediaPlatform } from '../../platform'
+import { OpenArtifactContext } from './openArtifactContext'
 
 export interface ImageGenHit {
   url: string
@@ -30,7 +33,23 @@ function resolveUrl(url: string): string {
 
 function GeneratedImageTile({ url, single }: { url: string; single: boolean }) {
   const [broken, setBroken] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const openArtifact = useContext(OpenArtifactContext)
   const src = resolveUrl(url)
+  const name = url.startsWith('data:') ? 'generated-image.png' : url.split('?')[0].split('/').pop() || 'generated-image.png'
+
+  // The Tools panel where there is one, a dialog everywhere else.
+  const open = async () => {
+    if (!openArtifact) {
+      setExpanded(true)
+      return
+    }
+    // The card only knows the picture's URL; Library knows where the file is.
+    const saved = await mediaPlatform.listSavedPictures()
+      .then(pictures => pictures.find(picture => picture.filename === name))
+      .catch(() => undefined)
+    openArtifact({ path: saved?.filePath || saved?.path || name, url: src, type: 'image' })
+  }
 
   if (broken || !src) {
     return null
@@ -48,19 +67,29 @@ function GeneratedImageTile({ url, single }: { url: string; single: boolean }) {
         border: '1px solid var(--border)',
       }}
     >
-      <img
-        src={src}
-        alt="Generated"
-        loading="lazy"
-        onError={() => setBroken(true)}
-        style={{
-          width: '100%',
-          height: single ? 'auto' : '100%',
-          maxHeight: single ? '420px' : undefined,
-          objectFit: 'cover',
-          display: 'block',
-        }}
-      />
+      <button
+        type="button"
+        aria-label={`View full image ${name}`}
+        title={openArtifact ? 'Open full image in Tools' : 'View full image'}
+        onClick={open}
+        style={{ display: 'block', width: '100%', height: '100%', padding: 0, border: 0, background: 'none', cursor: 'zoom-in' }}
+      >
+        <img
+          src={src}
+          alt="Generated"
+          loading="lazy"
+          onError={() => setBroken(true)}
+          style={{
+            width: '100%',
+            height: single ? 'auto' : '100%',
+            maxHeight: single ? '420px' : undefined,
+            // A single image shows whole; grid tiles stay square.
+            objectFit: single ? 'contain' : 'cover',
+            display: 'block',
+          }}
+        />
+      </button>
+      {expanded && <ImageDialog src={src} name={name} onClose={() => setExpanded(false)} />}
     </div>
   )
 }

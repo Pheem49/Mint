@@ -15,6 +15,15 @@ pub(crate) async fn fetch_image_provider_models(
     Ok(mint_core::model_catalog::image_models(&config, &provider, &api_key).await)
 }
 
+/// Returns the image providers that are ready to use and the one to preselect.
+#[tauri::command]
+pub(crate) fn get_image_gen_providers() -> Result<serde_json::Value, String> {
+    let config = load_config().map_err(|e| e.to_string())?;
+    let available = mint_core::image_gen::available_image_providers(&config);
+    let active = mint_core::image_gen::preselected_image_provider(&config, &available);
+    Ok(serde_json::json!({ "active": active, "available": available }))
+}
+
 /// Returns discovered video models followed by missing presets.
 #[tauri::command]
 pub(crate) async fn fetch_video_provider_models(

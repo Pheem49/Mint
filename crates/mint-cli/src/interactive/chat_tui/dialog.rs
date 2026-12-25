@@ -97,6 +97,9 @@ pub(crate) struct DialogState {
     pub auth_popup: Option<AuthPopupState>,
     pub models_popup: Option<ModelsPopupState>,
     pub memory_popup: Option<MemoryPopupState>,
+    pub skill_popup: Option<SkillPopupState>,
+    pub plan_popup: Option<PlanPopupState>,
+    pub ask_user_popup: Option<AskUserPopupState>,
     pub update_prompt: bool,
     pub is_tool_details: bool,
     pub reply: mpsc::Sender<DialogAnswer>,
@@ -107,6 +110,7 @@ pub(crate) enum DialogAnswer {
     Choice(usize),
     Choices(Vec<usize>),
     Text(String),
+    ModelSelection(ModelsPopupSelection),
     Cancel,
 }
 
@@ -167,6 +171,9 @@ impl DialogState {
             auth_popup: None,
             models_popup: None,
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -196,6 +203,9 @@ impl DialogState {
             auth_popup: None,
             models_popup: None,
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -236,6 +246,9 @@ impl DialogState {
             auth_popup: None,
             models_popup: None,
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -264,6 +277,9 @@ impl DialogState {
             auth_popup: None,
             models_popup: None,
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -295,6 +311,9 @@ impl DialogState {
             auth_popup: None,
             models_popup: None,
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -323,6 +342,9 @@ impl DialogState {
             auth_popup: Some(AuthPopupState::new(config)),
             models_popup: None,
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -352,6 +374,49 @@ impl DialogState {
             auth_popup: None,
             models_popup: Some(ModelsPopupState::new(config, initial_provider)),
             memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_models_picker(
+        config: mint_core::MintConfig,
+        title: impl Into<String>,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        let title_str = title.into();
+        Self {
+            title: title_str.clone(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: Some(ModelsPopupState::new_for_picker(
+                config,
+                title_str,
+                initial_provider,
+                current_model,
+            )),
+            memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -382,6 +447,110 @@ impl DialogState {
             auth_popup: None,
             models_popup: None,
             memory_popup: Some(MemoryPopupState::new(config, workspace_dir, tab)),
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_skill_popup(
+        skill: mint_core::LearnedSkill,
+        location_label: String,
+        task: Option<String>,
+        workspace_dir: Option<&std::path::Path>,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        let title = format!("Skill · {}", skill.name);
+        Self {
+            title,
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
+            skill_popup: Some(SkillPopupState::new(
+                skill,
+                location_label,
+                task,
+                workspace_dir,
+            )),
+            plan_popup: None,
+            ask_user_popup: None,
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_ask_user_popup(
+        questions: Vec<mint_core::AskUserQuestion>,
+        reply: mpsc::Sender<DialogAnswer>,
+    ) -> Self {
+        Self {
+            title: String::new(),
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
+            skill_popup: None,
+            plan_popup: None,
+            ask_user_popup: Some(AskUserPopupState::new(questions)),
+            update_prompt: false,
+            is_tool_details: false,
+            reply,
+        }
+    }
+
+    pub fn new_plan_popup(plan: &str, reply: mpsc::Sender<DialogAnswer>) -> Self {
+        let popup = PlanPopupState::new(plan);
+        let title = format!("Plan · {}", popup.title);
+        Self {
+            title,
+            body: String::new(),
+            options: Vec::new(),
+            filter: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            body_scroll: 0,
+            body_max_scroll: std::cell::Cell::new(0),
+            body_page_size: std::cell::Cell::new(0),
+            checked: None,
+            input: None,
+            resume_picker: None,
+            theme_picker: None,
+            usage_popup: None,
+            auth_popup: None,
+            models_popup: None,
+            memory_popup: None,
+            skill_popup: None,
+            plan_popup: Some(popup),
+            ask_user_popup: None,
             update_prompt: false,
             is_tool_details: false,
             reply,
@@ -440,6 +609,18 @@ impl DialogState {
         }
     }
 
+    pub fn confirm_filtered_index(&mut self, filtered_idx: usize) -> Option<DialogAnswer> {
+        let filtered = self.filtered_indices();
+        let &original_idx = filtered.get(filtered_idx)?;
+        self.selected = filtered_idx;
+        if self.checked.is_some() {
+            self.toggle_checked();
+            None
+        } else {
+            Some(DialogAnswer::Choice(original_idx))
+        }
+    }
+
     pub fn handle_key(&mut self, key: event::KeyEvent) -> Option<DialogAnswer> {
         use event::{KeyCode, KeyModifiers};
 
@@ -454,6 +635,15 @@ impl DialogState {
         }
         if let Some(memory) = self.memory_popup.as_mut() {
             return memory.handle_key(key);
+        }
+        if let Some(skill) = self.skill_popup.as_mut() {
+            return skill.handle_key(key);
+        }
+        if let Some(plan) = self.plan_popup.as_mut() {
+            return plan.handle_key(key);
+        }
+        if let Some(ask_user) = self.ask_user_popup.as_mut() {
+            return ask_user.handle_key(key);
         }
 
         if self.body_max_scroll.get() > 0 {

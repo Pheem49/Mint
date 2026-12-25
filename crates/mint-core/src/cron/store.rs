@@ -195,6 +195,44 @@ impl CronStore {
         self.mutate(id, |job| job.enabled = enabled)
     }
 
+    /// Updates an existing scheduled task in-place while preserving its `id`,
+    /// `enabled` flag, run history (`last_run_at`/`last_status`/`last_summary`),
+    /// and conversation thread (`cron::<id>`).
+    pub fn update(
+        &self,
+        id: &str,
+        name: String,
+        schedule: String,
+        task: String,
+        workspace: PathBuf,
+    ) -> Result<Option<CronJob>, CronError> {
+        let next_run = next_run_after(&schedule, Utc::now())
+            .map_err(|reason| CronError::InvalidSchedule(schedule.clone(), reason))?;
+        let mut jobs = self.list()?;
+        let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
+            return Ok(None);
+        };
+        job.name = name;
+        job.schedule = schedule;
+        job.task = task;
+        job.workspace = workspace;
+        job.next_run = next_run.to_rfc3339();
+        let updated = job.clone();
+        self.write(&jobs)?;
+
+        if !cfg!(test)
+            && let Ok(memory) = crate::memory::MemoryStore::open_default()
+        {
+            let _ = memory.ensure_named_chat_session(
+                &super::scheduler::chat_id_for_job(&updated.id),
+                &updated.name,
+                "conversation",
+            );
+        }
+
+        Ok(Some(updated))
+    }
+
     /// Marks `id` as running *now* by stamping `running_since`, so a second
     /// Mint process's scheduler leaves this occurrence alone while the claim
     /// is fresh (see [`crate::cron::scheduler`]). Paired with

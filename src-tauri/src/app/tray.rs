@@ -14,7 +14,11 @@ pub(crate) fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
-                let _ = app.get_webview_window("main").map(|window| window.show());
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
             }
             "settings" => {
                 emit_to_main(app, "open-settings", ());
@@ -36,11 +40,13 @@ pub(crate) fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             ) {
                 let app = tray.app_handle();
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = if window.is_visible().unwrap_or(false) {
-                        window.hide()
+                    if window.is_visible().unwrap_or(false) {
+                        let _ = window.hide();
                     } else {
-                        window.show()
-                    };
+                        let _ = window.show();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    }
                 }
             }
         });

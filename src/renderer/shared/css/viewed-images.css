@@ -5,7 +5,7 @@
 .viewed-image-button img { display: block; width: 100%; height: 260px; object-fit: contain; }
 .viewed-image figcaption { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
 .viewed-image-error { margin: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md, 10px); color: var(--text-muted); font-size: 13px; }
-.viewed-image-dialog { box-sizing: border-box; width: fit-content; max-width: 96vw; max-height: 94dvh; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-2xl, 22px); background: var(--bg-overlay); color: var(--text-main); }
+.viewed-image-dialog { box-sizing: border-box; margin: auto; width: fit-content; max-width: 96vw; max-height: 94dvh; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-2xl, 22px); background: var(--bg-overlay); color: var(--text-main); }
 .viewed-image-dialog::backdrop { background: rgba(0, 0, 0, .75); }
 .viewed-image-dialog header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; }
 .viewed-image-dialog header span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -88,7 +88,6 @@
   font-weight: 500;
   color: #fff;
   background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
   padding: 2px 7px;
   border-radius: var(--radius-xs, 6px);
   border: 1px solid rgba(255, 255, 255, 0.15);

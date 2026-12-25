@@ -121,6 +121,16 @@ pub trait CommandUi {
         // None = unsupported (fall back to legacy / core slash handler)
         Ok(None)
     }
+    fn pick_model_popup(
+        &mut self,
+        _config: &mut mint_core::MintConfig,
+        _title: &str,
+        _initial_provider: Option<&str>,
+        _current_model: Option<&str>,
+    ) -> Result<Option<Option<super::chat_tui::ModelsPopupSelection>>> {
+        // None = unsupported (Classic CLI falls back to provider + model prompts)
+        Ok(None)
+    }
     fn show_memory_popup(
         &mut self,
         _config: &mut mint_core::MintConfig,
@@ -129,9 +139,38 @@ pub trait CommandUi {
     ) -> Result<bool> {
         Ok(false)
     }
+    fn prompt_skill_activation(
+        &mut self,
+        skill: &mint_core::LearnedSkill,
+        location_label: &str,
+        task: Option<&str>,
+        workspace_dir: Option<&std::path::Path>,
+    ) -> Result<bool> {
+        let stripped = mint_core::skills::strip_skill_frontmatter(&skill.content);
+        let summary = super::chat_tui::resolve_skill_summary(skill, stripped);
+        let path = super::chat_tui::format_skill_display_path(&skill.source_path, workspace_dir);
+        let mut preview = format!("Skill: {} [{location_label}]", skill.name);
+        if !path.is_empty() {
+            preview.push_str(&format!(" ({path})"));
+        }
+        if !summary.is_empty() {
+            preview.push_str(&format!("\n{summary}"));
+        }
+        if let Some(t) = task.map(str::trim).filter(|t| !t.is_empty()) {
+            preview.push_str(&format!("\nTask: {t}"));
+        }
+        self.push_notice(preview);
+        self.prompt_confirm(&format!("Activate skill '{}'?", skill.name), true)
+    }
     fn report_error(&mut self, error: &anyhow::Error);
     fn clear_transcript(&mut self) {}
     fn reload_transcript(&mut self, _chat_id: &str, _workspace: &std::path::Path) {}
+    fn set_coop_banner(&mut self, _banner: Option<String>) {}
+    fn set_coop_context(&mut self, _ctx: Option<super::chat_tui::CoopViewContext>) {}
+    fn set_coop_mentions(&mut self, _mentions: Vec<(String, String)>) {}
+    fn push_coop_message(&mut self, header: &str, _color_hex: &str, content: &str) {
+        self.push_command_output_str(&format!("[{header}]\n{content}"));
+    }
 }
 
 pub trait CommandUiExt {
@@ -197,6 +236,22 @@ impl CommandUi for FullScreenCommandUi<'_> {
             .show_models_popup(self.handle, config, initial_provider)?;
         Ok(Some(applied))
     }
+    fn pick_model_popup(
+        &mut self,
+        config: &mut mint_core::MintConfig,
+        title: &str,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+    ) -> Result<Option<Option<super::chat_tui::ModelsPopupSelection>>> {
+        let picked = self.terminal.pick_model_popup(
+            self.handle,
+            config,
+            title,
+            initial_provider,
+            current_model,
+        )?;
+        Ok(Some(picked))
+    }
     fn show_memory_popup(
         &mut self,
         config: &mut mint_core::MintConfig,
@@ -206,6 +261,21 @@ impl CommandUi for FullScreenCommandUi<'_> {
         self.terminal
             .show_memory_popup(self.handle, config, workspace_dir, tab)?;
         Ok(true)
+    }
+    fn prompt_skill_activation(
+        &mut self,
+        skill: &mint_core::LearnedSkill,
+        location_label: &str,
+        task: Option<&str>,
+        workspace_dir: Option<&std::path::Path>,
+    ) -> Result<bool> {
+        self.terminal.show_skill_popup(
+            self.handle,
+            skill.clone(),
+            location_label.to_string(),
+            task.map(str::to_owned),
+            workspace_dir,
+        )
     }
 
     fn set_theme(&mut self, theme: crate::terminal_theme::TuiTheme) {
@@ -298,12 +368,11 @@ impl CommandUi for FullScreenCommandUi<'_> {
         self.terminal.prompt_text(self.handle, title, body, initial)
     }
 
-    fn prompt_confirm(&mut self, question: &str, default: bool) -> Result<bool> {
+    fn prompt_confirm(&mut self, question: &str, _default: bool) -> Result<bool> {
         let options = vec![ChoiceItem::new("Yes", "yes"), ChoiceItem::new("No", "no")];
-        let default_idx = if default { 0 } else { 1 };
         match self.prompt_choice(question, "", &options)? {
             Some(idx) => Ok(idx == 0),
-            None => Ok(default_idx == 0),
+            None => Ok(false),
         }
     }
 
@@ -332,6 +401,23 @@ impl CommandUi for FullScreenCommandUi<'_> {
         if let Ok(mut state) = self.state.lock() {
             state.reload_transcript(chat_id, workspace);
         }
+    }
+
+    fn set_coop_banner(&mut self, banner: Option<String>) {
+        self.handle.set_coop_banner(banner);
+    }
+
+    fn set_coop_context(&mut self, ctx: Option<super::chat_tui::CoopViewContext>) {
+        self.handle.set_coop_context(ctx);
+    }
+
+    fn set_coop_mentions(&mut self, mentions: Vec<(String, String)>) {
+        self.handle.set_coop_mentions(mentions);
+    }
+
+    fn push_coop_message(&mut self, header: &str, color_hex: &str, content: &str) {
+        self.handle
+            .push_coop_message(header.to_string(), color_hex, content.to_string());
     }
 }
 

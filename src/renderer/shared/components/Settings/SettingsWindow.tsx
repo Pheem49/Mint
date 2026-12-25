@@ -5,7 +5,6 @@ import '../../css/settings/general.css'
 import '../../css/settings/profile.css'
 import '../../css/settings/automation.css'
 import '../../css/settings/theme.css'
-import '../../css/settings/plugins.css'
 import '../../css/settings/agents.css'
 import '../../css/settings/shortcuts.css'
 import { getLocalApiBase } from '../../platform'
@@ -21,11 +20,11 @@ import MemoryTab from './MemoryTab'
 import AudioTab from './AudioTab'
 import AutomationTab from './AutomationTab'
 import ThemeTab from './ThemeTab'
-import PluginsTab from './PluginsTab'
 import AgentsTab from './AgentsTab'
 import {
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
   ANTHROPIC_MODELS,
@@ -52,7 +51,6 @@ type TabType =
   | 'sect-audio'
   | 'sect-automation'
   | 'sect-theme'
-  | 'sect-plugins'
   | 'sect-shortcuts'
   | 'sect-memory'
   | 'sect-agents'
@@ -60,7 +58,7 @@ type TabType =
 interface SettingsNavItem {
   id: TabType
   label: string
-  group: 'Account' | 'Workspace' | 'Appearance' | 'Advanced'
+  group: 'Account' | 'Workspace' | 'Appearance'
   icon: React.ReactNode
 }
 
@@ -140,18 +138,6 @@ const SETTINGS_NAV: SettingsNavItem[] = [
     ),
   },
   {
-    id: 'sect-plugins',
-    label: 'Plugins',
-    group: 'Advanced',
-    icon: (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-        <polyline points="2 17 12 22 22 17"></polyline>
-        <polyline points="2 12 12 17 22 12"></polyline>
-      </svg>
-    ),
-  },
-  {
     id: 'sect-agents',
     label: 'Multi-Agent (Beta)',
     group: 'Workspace',
@@ -166,16 +152,16 @@ const SETTINGS_NAV: SettingsNavItem[] = [
   },
 ]
 
-const SETTINGS_NAV_GROUPS: Array<'Account' | 'Workspace' | 'Appearance' | 'Advanced'> = [
+const SETTINGS_NAV_GROUPS: Array<'Account' | 'Workspace' | 'Appearance'> = [
   'Account',
   'Workspace',
   'Appearance',
-  'Advanced',
 ]
 
 export {
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
   ANTHROPIC_MODELS,
@@ -188,6 +174,7 @@ export default function SettingsWindow() {
   const [activeTab, setActiveTab] = useState<TabType>('sect-general')
   const [navSearch, setNavSearch] = useState('')
   const [config, setConfig] = useState(DEFAULT_CONFIG)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [settingsNotice, setSettingsNotice] = useState<{ tone: 'info' | 'error' | 'success'; text: string } | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string
@@ -243,6 +230,7 @@ export default function SettingsWindow() {
 
   const [customGemini, setCustomGemini] = useState('')
   const [customOpenAI, setCustomOpenAI] = useState('')
+  const [customOpenCode, setCustomOpenCode] = useState('')
   const [customOpenRouter, setCustomOpenRouter] = useState('')
   const [customDeepSeek, setCustomDeepSeek] = useState('')
   const [customAnthropic, setCustomAnthropic] = useState('')
@@ -251,12 +239,13 @@ export default function SettingsWindow() {
   const [customOllama, setCustomOllama] = useState('')
   const [dynamicOllamaModels, setDynamicOllamaModels] = useState<string[]>(OLLAMA_MODELS)
 
-  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod)
-  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod)
-  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod)
-  const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey)
-  const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey)
-  const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl)
+  const { models: dynamicGeminiModels } = useProviderModels('gemini', config.apiKey, undefined, config.geminiAuthMethod, { enabled: settingsLoaded })
+  const { models: dynamicAnthropicModels } = useProviderModels('anthropic', config.anthropicApiKey, undefined, config.anthropicAuthMethod, { enabled: settingsLoaded })
+  const { models: dynamicOpenAIModels } = useProviderModels('openai', config.openaiApiKey, undefined, config.openaiAuthMethod, { enabled: settingsLoaded })
+  const { models: dynamicOpenCodeModels } = useProviderModels('opencode', config.opencodeApiKey, undefined, config.opencodeAuthMethod || 'cli', { enabled: settingsLoaded })
+  const { models: dynamicOpenRouterModels } = useProviderModels('openrouter', config.openrouterApiKey, undefined, undefined, { enabled: settingsLoaded })
+  const { models: dynamicDeepSeekModels } = useProviderModels('deepseek', config.deepseekApiKey, undefined, undefined, { enabled: settingsLoaded })
+  const { models: dynamicLocalModels } = useProviderModels('local_openai', '', config.localApiBaseUrl, undefined, { enabled: settingsLoaded })
 
   const { options: nanoBananaImageOpts } = useImageProviderModels('nanobanana', config.apiKey)
   const { options: dalleImageOpts } = useImageProviderModels('dalle', config.openaiApiKey)
@@ -316,6 +305,9 @@ export default function SettingsWindow() {
           if (merged.openaiModel && !OPENAI_MODELS.includes(merged.openaiModel)) {
             setCustomOpenAI(merged.openaiModel)
           }
+          if (merged.opencodeModel && !OPENCODE_MODELS.includes(merged.opencodeModel)) {
+            setCustomOpenCode(merged.opencodeModel)
+          }
           if (merged.openrouterModel && !OPENROUTER_MODELS.includes(merged.openrouterModel)) {
             setCustomOpenRouter(merged.openrouterModel)
           }
@@ -344,6 +336,8 @@ export default function SettingsWindow() {
         if (prefVal) setUserPreferences(prefVal)
       } catch (e) {
         console.error('Failed to load settings:', e)
+      } finally {
+        setSettingsLoaded(true)
       }
     }
     loadSettings()
@@ -379,6 +373,9 @@ export default function SettingsWindow() {
     }
     if (config.openaiModel === 'custom') {
       finalConfig.openaiModel = customOpenAI || 'gpt-4o'
+    }
+    if (config.opencodeModel === 'custom') {
+      finalConfig.opencodeModel = customOpenCode.trim()
     }
     if (config.openrouterModel === 'custom') {
       finalConfig.openrouterModel = customOpenRouter || 'openai/gpt-4o-mini'
@@ -424,6 +421,8 @@ export default function SettingsWindow() {
           return cfg.geminiModel
         case 'openai':
           return cfg.openaiModel
+        case 'opencode':
+          return cfg.opencodeModel
         case 'openrouter':
           return cfg.openrouterModel
         case 'deepseek':
@@ -524,23 +523,6 @@ export default function SettingsWindow() {
     }
   }
 
-  const handleConnectPlugin = async (plugin: string) => {
-    if (!isDesktopApp && plugin === 'discord') {
-      notifySettings('Discord Rich Presence requires the desktop app.', 'error')
-      return
-    }
-    if (plugin === 'discord') {
-      try {
-        await window.api.executeProactiveAction({ type: 'plugin', pluginName: 'discord', target: '' })
-        notifySettings('Discord Rich Presence updated.', 'success')
-      } catch (reason) {
-        notifySettings(String(reason), 'error')
-      }
-      return
-    }
-    notifySettings(`Configure ${plugin} credentials, then invoke the plugin from Mint chat.`, 'info')
-  }
-
   const handleCheckUpdates = async () => {
     if (!isDesktopApp) {
       setUpdateMessage('Desktop updates are only available in the Tauri app.')
@@ -631,11 +613,17 @@ export default function SettingsWindow() {
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
             <input
-              type="text"
+              type="search"
+              name="mint-settings-nav-filter"
               placeholder="Search"
               value={navSearch}
               onChange={(e) => setNavSearch(e.target.value)}
               aria-label="Search settings"
+              autoComplete="off"
+              spellCheck={false}
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
             />
             {navSearch && (
               <button
@@ -728,6 +716,8 @@ export default function SettingsWindow() {
               setCustomGemini={setCustomGemini}
               customOpenAI={customOpenAI}
               setCustomOpenAI={setCustomOpenAI}
+              customOpenCode={customOpenCode}
+              setCustomOpenCode={setCustomOpenCode}
               customOpenRouter={customOpenRouter}
               setCustomOpenRouter={setCustomOpenRouter}
               customDeepSeek={customDeepSeek}
@@ -744,6 +734,7 @@ export default function SettingsWindow() {
               dynamicGeminiModels={dynamicGeminiModels}
               dynamicAnthropicModels={dynamicAnthropicModels}
               dynamicOpenAIModels={dynamicOpenAIModels}
+              dynamicOpenCodeModels={dynamicOpenCodeModels}
               dynamicOpenRouterModels={dynamicOpenRouterModels}
               dynamicDeepSeekModels={dynamicDeepSeekModels}
               dynamicLocalModels={dynamicLocalModels}
@@ -780,6 +771,8 @@ export default function SettingsWindow() {
               setUserName={setUserName}
               userPreferences={userPreferences}
               setUserPreferences={setUserPreferences}
+              wikiPath={config.wikiPath || ''}
+              setWikiPath={(val) => updateField('wikiPath', val.trim() ? val : null)}
             />
           )}
 
@@ -806,17 +799,6 @@ export default function SettingsWindow() {
             />
           )}
 
-          {activeTab === 'sect-plugins' && (
-            <PluginsTab
-              config={config}
-              updateField={updateField}
-              updateFields={updateFields}
-              handleConnectPlugin={handleConnectPlugin}
-              onNotify={notifySettings}
-              onConfirm={requestConfirm}
-            />
-          )}
-
           {activeTab === 'sect-agents' && (
             <AgentsTab
               config={config}
@@ -826,6 +808,7 @@ export default function SettingsWindow() {
                 gemini: dynamicGeminiModels,
                 anthropic: dynamicAnthropicModels,
                 openai: dynamicOpenAIModels,
+                opencode: dynamicOpenCodeModels,
                 openrouter: dynamicOpenRouterModels,
                 deepseek: dynamicDeepSeekModels,
                 local_openai: dynamicLocalModels,

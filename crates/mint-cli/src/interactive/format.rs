@@ -15,10 +15,17 @@ pub fn format_provider_display_name(provider: &str, config: &mint_core::MintConf
                 _ => "Anthropic Claude (API Key)".to_owned(),
             },
             "openai" => match config.openai_auth_method.as_str() {
-                "oauth" => "OpenAI (ChatGPT OAuth)".to_owned(),
                 "cli" => "OpenAI (Codex CLI)".to_owned(),
                 _ => "OpenAI (API Key)".to_owned(),
             },
+            "opencode" => {
+                match mint_core::provider_auth::auth_method_for_provider(config, "opencode") {
+                    mint_core::provider_auth::ProviderAuthMethod::ApiKey => {
+                        "OpenCode (API Key)".to_owned()
+                    }
+                    _ => "OpenCode (OpenCode CLI)".to_owned(),
+                }
+            }
             "openrouter" => "OpenRouter".to_owned(),
             "deepseek" => "DeepSeek".to_owned(),
             "huggingface" => "Hugging Face".to_owned(),
@@ -63,6 +70,73 @@ pub fn format_workspace_with_branch(path: &Path) -> String {
         None => workspace,
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FooterTone {
+    Label,
+    Path,
+    Branch,
+}
+
+/// Splits a `format_workspace_with_branch` label into the colored pieces of the
+/// status bar's `path: … • branch: …`. When wider than `max_width`, the front
+/// of the directory is shortened first so the branch stays readable.
+pub(crate) fn footer_workspace_segments(
+    workspace: &str,
+    max_width: usize,
+) -> Vec<(String, FooterTone)> {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+    let (dir, branch) = match workspace.split_once(" • branch: ") {
+        Some((dir, branch)) => (dir, Some(branch)),
+        None => (workspace, None),
+    };
+    let fixed = "path: ".len()
+        + branch.map_or(0, |branch| {
+            UnicodeWidthStr::width(" • branch: ") + UnicodeWidthStr::width(branch)
+        });
+    let budget = max_width.saturating_sub(fixed);
+    let dir = if UnicodeWidthStr::width(dir) <= budget {
+        dir.to_owned()
+    } else {
+        let mut used = 1;
+        let mut tail: Vec<char> = dir
+            .chars()
+            .rev()
+            .take_while(|c| {
+                used += c.width().unwrap_or(0);
+                used <= budget
+            })
+            .collect();
+        tail.reverse();
+        format!("…{}", tail.into_iter().collect::<String>())
+    };
+
+    let mut segments = vec![
+        ("path: ".to_owned(), FooterTone::Label),
+        (dir, FooterTone::Path),
+    ];
+    if let Some(branch) = branch {
+        segments.push((" • branch: ".to_owned(), FooterTone::Label));
+        segments.push((branch.to_owned(), FooterTone::Branch));
+    }
+    segments
+}
+
+/// `footer_workspace_segments` as an ANSI string, for the classic CLI footers.
+pub(crate) fn footer_workspace_ansi(workspace: &str, max_width: usize) -> String {
+    footer_workspace_segments(workspace, max_width)
+        .into_iter()
+        .map(|(text, tone)| {
+            let color = match tone {
+                FooterTone::Label => crate::terminal_theme::ANSI_MUTED,
+                FooterTone::Path => crate::terminal_theme::ANSI_BLUE,
+                FooterTone::Branch => crate::terminal_theme::ANSI_WARNING,
+            };
+            format!("{color}{text}\x1b[0m")
+        })
+        .collect()
+}
+
 /// Placeholder prefixes that get colored when they appear in the input box —
 /// currently `[Pasted text #N]`/`[Pasted text #N +K lines]` (inserted by
 /// large-paste detection) and `[Image #N]` (inserted by Ctrl+V image paste).
@@ -192,6 +266,16 @@ pub fn active_model<'a>(provider: &str, config: &'a mint_core::MintConfig) -> &'
     match provider {
         "anthropic" => &config.anthropic_model,
         "openai" => &config.openai_model,
+        "opencode" => {
+            if config.opencode_model.trim().is_empty()
+                && mint_core::provider_auth::auth_method_for_provider(config, "opencode")
+                    == mint_core::provider_auth::ProviderAuthMethod::ApiKey
+            {
+                "big-pickle"
+            } else {
+                &config.opencode_model
+            }
+        }
         "openrouter" => &config.openrouter_model,
         "deepseek" => &config.deepseek_model,
         "huggingface" => &config.hf_model,
@@ -222,6 +306,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn footer_workspace_shortens_directory_before_branch() {
+        let label = "~/vscode/Project/kanban-board • branch: Apisit-Promma";
+        let join = |width| {
+            footer_workspace_segments(label, width)
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect::<String>()
+        };
+        assert_eq!(join(200), format!("path: {label}"));
+        assert_eq!(join(43), "path: …kanban-board • branch: Apisit-Promma");
+    }
+
+    #[test]
     fn format_placeholders_colors_pasted_text() {
         let out = format_placeholders("hi [Pasted text #1 +5 lines] end");
         assert!(out.contains(BLUE));
@@ -242,5 +339,25 @@ mod tests {
             format_placeholders("just typing normally"),
             "just typing normally"
         );
+    }
+
+    #[test]
+    fn opencode_display_name_and_active_model_respect_auth_method() {
+        let mut cfg = mint_core::MintConfig::default();
+        assert_eq!(
+            format_provider_display_name("opencode", &cfg),
+            "OpenCode (OpenCode CLI)"
+        );
+        assert_eq!(active_model("opencode", &cfg), "");
+
+        cfg.opencode_auth_method = "api_key".into();
+        assert_eq!(
+            format_provider_display_name("opencode", &cfg),
+            "OpenCode (API Key)"
+        );
+        assert_eq!(active_model("opencode", &cfg), "big-pickle");
+
+        cfg.opencode_model = "claude-sonnet-4-5".into();
+        assert_eq!(active_model("opencode", &cfg), "claude-sonnet-4-5");
     }
 }

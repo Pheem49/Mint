@@ -1158,7 +1158,7 @@ fn fallback_provider_order_is_unchanged_without_gemini_configured() {
     };
     assert_eq!(
         fallback_provider_order(&config),
-        config.available_providers()
+        vec!["deepseek", "huggingface", "ollama"]
     );
 }
 
@@ -1871,4 +1871,56 @@ fn ollama_payload_omits_empty_system_message_and_respects_modelfile_metadata_and
     assert_eq!(payload_max["options"]["num_predict"], json!(256));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn background_utility_provider_order_skips_cli_and_prefers_api_keys_then_local() {
+    let mut cfg = MintConfig::default();
+    cfg.ai_provider = "gemini".into();
+    cfg.gemini_auth_method = "cli".into();
+    cfg.anthropic_auth_method = "cli".into();
+    cfg.openai_auth_method = "cli".into();
+    cfg.opencode_auth_method = "cli".into();
+
+    // No local host and no API keys -> empty candidate list (skip cleanly, never call CLI).
+    assert!(background_utility_provider_order(&cfg).is_empty());
+
+    // Add local + API providers: configured API keys must come before local models,
+    // and dual-auth providers must be forced onto `api_key` mode.
+    cfg.local_api_base_url = "http://localhost:8080/v1".into();
+    cfg.ollama_host = "http://localhost:11434".into();
+    cfg.api_key = "test-gemini-key".into();
+    cfg.deepseek_api_key = "test-deepseek-key".into();
+    cfg.openrouter_api_key = "test-openrouter-key".into();
+    cfg.anthropic_api_key = "test-anthropic-key".into();
+
+    let order = background_utility_provider_order(&cfg);
+    let providers: Vec<&str> = order.iter().map(|c| c.ai_provider.as_str()).collect();
+    assert_eq!(
+        providers,
+        vec![
+            "gemini",
+            "deepseek",
+            "openrouter",
+            "anthropic",
+            "local_openai",
+            "ollama",
+        ]
+    );
+    for candidate in &order {
+        assert_ne!(
+            crate::provider_auth::auth_method_for_provider(candidate, &candidate.ai_provider),
+            crate::provider_auth::ProviderAuthMethod::Cli,
+            "background utility candidate '{}' must never use CLI auth",
+            candidate.ai_provider
+        );
+    }
+
+    // Non-CLI active provider returns `[config]` unchanged.
+    let mut api_cfg = MintConfig::default();
+    api_cfg.ai_provider = "deepseek".into();
+    api_cfg.deepseek_api_key = "test-deepseek-key".into();
+    let api_order = background_utility_provider_order(&api_cfg);
+    assert_eq!(api_order.len(), 1);
+    assert_eq!(api_order[0].ai_provider, "deepseek");
 }

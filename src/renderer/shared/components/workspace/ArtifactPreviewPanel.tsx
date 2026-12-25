@@ -21,6 +21,7 @@ import { ChatCodeBlock } from '../chat/ChatCodeBlock'
 import WorkspaceFileInfo from './WorkspaceFileInfo'
 import WorkspaceMediaPreview from './WorkspaceMediaPreview'
 import { CanvasSelectionBar } from './CanvasSelectionBar'
+import ZoomableImage from './ZoomableImage'
 import { CanvasDiffView } from './CanvasDiffView'
 import {
   applyLineRangeEdit,
@@ -76,6 +77,8 @@ interface Props {
   pendingProposal?: CanvasEditProposal | null
   onAcceptProposal?: () => void
   onRejectProposal?: () => void
+  /** Shown under a Tools tab, which already names the file and closes it. */
+  inToolsTab?: boolean
 }
 
 export function ArtifactPreviewPanel({
@@ -88,6 +91,7 @@ export function ArtifactPreviewPanel({
   pendingProposal,
   onAcceptProposal,
   onRejectProposal,
+  inToolsTab = false,
 }: Props) {
   const filePath = artifact?.path || ''
   const fileName = useMemo(() => {
@@ -374,7 +378,7 @@ export function ArtifactPreviewPanel({
             {renderArtifactTypeIcon(artifactType)}
           </span>
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            <span
+            {!inToolsTab && <span
               style={{
                 fontWeight: 600,
                 fontSize: '0.86rem',
@@ -386,7 +390,7 @@ export function ArtifactPreviewPanel({
               title={filePath}
             >
               {fileName}
-            </span>
+            </span>}
             <button
               type="button"
               onClick={handleCopyPath}
@@ -795,26 +799,28 @@ export function ArtifactPreviewPanel({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close preview Panel"
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--text-muted)',
-              padding: '5px',
-              borderRadius: 'var(--radius-xs, 4px)',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+          {!inToolsTab && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close preview Panel"
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-muted)',
+                padding: '5px',
+                borderRadius: 'var(--radius-xs, 4px)',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
         </div>
       </header>
 
@@ -866,7 +872,7 @@ export function ArtifactPreviewPanel({
           <WorkspaceMediaPreview key={artifact.url || mediaUrl} kind={artifactType} url={artifact.url || mediaUrl} fallbackUrl={artifact.fallbackUrl || mediaFallbackUrl} path={filePath} root={sourceWorkspace} mimeType={artifact.mimeType} />
         ) : activeTab === 'code' ? (
           <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
-            <ChatCodeBlock code={content} language={language} />
+            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers />
           </div>
         ) : artifactType === 'html' ? (
           <div
@@ -899,17 +905,12 @@ export function ArtifactPreviewPanel({
           </div>
         ) : artifactType === 'image' || (artifactType === 'svg' && artifact.url) ? (
           <div style={{ width: '100%', height: '100%', padding: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-            <img
+            <ZoomableImage
               key={reloadRevision}
-              ref={(el) => {
-                if (el && el.complete && el.naturalWidth && el.naturalHeight) {
-                  setImageDimensions((prev) => {
-                    if (prev?.width === el.naturalWidth && prev?.height === el.naturalHeight) return prev
-                    return { width: el.naturalWidth, height: el.naturalHeight }
-                  })
-                }
-              }}
-              draggable
+              src={imageUrl || artifact.url || ''}
+              alt={fileName}
+              onDimensions={(width, height) => setImageDimensions((prev) =>
+                prev?.width === width && prev?.height === height ? prev : { width, height })}
               onDragStart={(event) => {
                 setWorkspaceDragData(event.dataTransfer, {
                   path: filePath,
@@ -917,16 +918,6 @@ export function ArtifactPreviewPanel({
                   url: imageUrl || artifact?.url,
                 })
               }}
-              src={imageUrl || artifact.url}
-              alt={fileName}
-              style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'grab' }}
-              onLoad={(e) => {
-                const img = e.currentTarget
-                if (img.naturalWidth && img.naturalHeight) {
-                  setImageDimensions({ width: img.naturalWidth, height: img.naturalHeight })
-                }
-              }}
-              onError={() => setError('Unable to load image. Reload the preview or check that the file is still available.')}
             />
           </div>
         ) : artifactType === 'svg' ? (
@@ -1051,7 +1042,7 @@ export function ArtifactPreviewPanel({
           </div>
         ) : (
           <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
-            <ChatCodeBlock code={content} language={language} />
+            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers />
           </div>
         )}
       </div>

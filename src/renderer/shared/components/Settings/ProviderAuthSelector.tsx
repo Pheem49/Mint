@@ -7,7 +7,6 @@ import {
   LogOut,
   CheckCircle2,
   AlertCircle,
-  Download,
   ExternalLink,
   Copy,
   Clock,
@@ -30,7 +29,7 @@ function formatExpiryLabel(expiresAt?: number | null): { text: string; expired: 
 }
 
 export type AuthMethodValue = 'api_key' | 'oauth' | 'cli'
-export type SupportedAuthProvider = 'openai' | 'gemini' | 'anthropic'
+export type SupportedAuthProvider = 'openai' | 'gemini' | 'anthropic' | 'opencode'
 
 interface ProviderAuthSelectorProps {
   provider: SupportedAuthProvider
@@ -47,9 +46,10 @@ interface ProviderAuthSelectorProps {
 }
 
 const DEFAULT_SUPPORTED_METHODS: Record<SupportedAuthProvider, AuthMethodValue[]> = {
-  openai: ['api_key', 'oauth', 'cli'],
+  openai: ['api_key', 'cli'],
   gemini: ['api_key', 'oauth', 'cli'],
   anthropic: ['api_key', 'cli'],
+  opencode: ['api_key', 'cli'],
 }
 
 const LABELS: Record<SupportedAuthProvider, {
@@ -61,11 +61,11 @@ const LABELS: Record<SupportedAuthProvider, {
   cliBinaryFallback: string
 }> = {
   openai: {
-    oauthTitle: 'ChatGPT Subscription',
-    oauthSubtitle: 'Use your paid ChatGPT subscription via Codex OAuth — no API key required',
-    signInLabel: 'Sign in with ChatGPT',
+    oauthTitle: 'Subscription (OAuth)',
+    oauthSubtitle: 'OAuth sign-in is not available for OpenAI',
+    signInLabel: 'Sign in with OpenAI',
     cliName: 'Codex CLI',
-    cliHint: 'Uses locally installed `codex` CLI session (`codex login`)',
+    cliHint: 'Uses locally installed `codex` CLI session (`codex login`) — personal local use only',
     cliBinaryFallback: 'codex',
   },
   gemini: {
@@ -73,7 +73,7 @@ const LABELS: Record<SupportedAuthProvider, {
     oauthSubtitle: 'Use your own Google Cloud OAuth Client ID (GEMINI_OAUTH_CLIENT_ID) — no API key required',
     signInLabel: 'Sign in with Google',
     cliName: 'agy / Gemini CLI',
-    cliHint: 'Uses locally installed `agy` (Antigravity CLI) or `gemini` CLI session',
+    cliHint: 'Uses locally installed `agy` (Antigravity CLI) or `gemini` CLI session — personal local use only',
     cliBinaryFallback: 'gemini',
   },
   anthropic: {
@@ -81,8 +81,16 @@ const LABELS: Record<SupportedAuthProvider, {
     oauthSubtitle: 'OAuth sign-in is not available for Anthropic',
     signInLabel: 'Sign in with Anthropic',
     cliName: 'Claude Code CLI',
-    cliHint: 'Uses locally installed `claude` CLI session (`claude login`)',
+    cliHint: 'Uses locally installed `claude` CLI session (`claude login`) — personal local use only',
     cliBinaryFallback: 'claude',
+  },
+  opencode: {
+    oauthTitle: 'Subscription (OAuth)',
+    oauthSubtitle: 'OpenCode manages provider authentication via `opencode auth`',
+    signInLabel: 'Sign in with OpenCode',
+    cliName: 'OpenCode CLI',
+    cliHint: 'Uses locally installed `opencode` CLI (`opencode auth`) — supports any provider configured in OpenCode',
+    cliBinaryFallback: 'opencode',
   },
 }
 
@@ -100,7 +108,7 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
   children,
 }) => {
   const [busyAction, setBusyAction] = useState<
-    'login' | 'manual' | 'refresh' | 'import' | 'disconnect' | 'test' | null
+    'login' | 'manual' | 'refresh' | 'disconnect' | 'test' | null
   >(null)
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null)
   const [pendingSession, setPendingSession] = useState<OAuthSessionStart | null>(null)
@@ -217,22 +225,6 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
     }
   }
 
-  const handleImportCli = async () => {
-    setBusyAction('import')
-    setFeedback(null)
-    try {
-      const nextStatus = await runtimePlatform.importProviderCliAuth(provider)
-      setPendingSession(null)
-      onChangeAuthMethod('oauth')
-      await onStatusUpdated()
-      setFeedback({ ok: nextStatus.ready, text: nextStatus.summary || 'Imported CLI session.' })
-    } catch (err) {
-      setFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
   const handleDisconnect = async () => {
     setBusyAction('disconnect')
     setFeedback(null)
@@ -254,19 +246,6 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
     }
   }
 
-  const handleTest = async () => {
-    setBusyAction('test')
-    setFeedback(null)
-    try {
-      const res: ProviderConnectionTestResult = await runtimePlatform.testProviderConnection(provider, authMethod)
-      setFeedback({ ok: res.ok, text: res.detail })
-    } catch (err) {
-      setFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
   const effectiveMethods: AuthMethodValue[] = (() => {
     const raw =
       supportedMethods && supportedMethods.length > 0
@@ -278,6 +257,23 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
           : DEFAULT_SUPPORTED_METHODS[provider]
     return raw.length > 0 ? raw : DEFAULT_SUPPORTED_METHODS[provider]
   })()
+
+  const effectiveAuthMethod: AuthMethodValue = effectiveMethods.includes(authMethod)
+    ? authMethod
+    : effectiveMethods[0]
+
+  const handleTest = async () => {
+    setBusyAction('test')
+    setFeedback(null)
+    try {
+      const res: ProviderConnectionTestResult = await runtimePlatform.testProviderConnection(provider, effectiveAuthMethod)
+      setFeedback({ ok: res.ok, text: res.detail })
+    } catch (err) {
+      setFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusyAction(null)
+    }
+  }
 
   const allOptions: { id: AuthMethodValue; label: string; icon: React.ReactNode }[] = [
     { id: 'api_key', label: 'API Key', icon: <KeyRound size={13} /> },
@@ -300,7 +296,7 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
           }}
         >
           {options.map((opt) => {
-            const active = authMethod === opt.id
+            const active = effectiveAuthMethod === opt.id
             return (
               <button
                 key={opt.id}
@@ -341,9 +337,9 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
         </div>
       </div>
 
-      {authMethod === 'api_key' && children}
+      {effectiveAuthMethod === 'api_key' && children}
 
-      {authMethod === 'oauth' && (
+      {effectiveAuthMethod === 'oauth' && (
         <div
           style={{
             display: 'flex',
@@ -436,18 +432,6 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
                 <ShieldCheck size={13} />
                 {busyAction === 'login' ? 'Starting sign-in...' : meta.signInLabel}
               </button>
-              {provider === 'openai' && (
-                <button
-                  type="button"
-                  className="btn-secondary btn-small"
-                  disabled={busyAction !== null}
-                  onClick={handleImportCli}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <Download size={13} />
-                  {busyAction === 'import' ? 'Importing...' : `Import ${meta.cliName} Session`}
-                </button>
-              )}
             </div>
           )}
           {pendingSession && (
@@ -538,18 +522,30 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
                 <label style={{ fontSize: '12px' }}>OAuth Client ID</label>
                 <input
                   type="text"
+                  name="mint-gemini-oauth-client-id"
                   value={oauthClientId || ''}
                   onChange={(e) => onChangeOAuthClientId(e.target.value)}
                   placeholder="xxxx.apps.googleusercontent.com"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
                 />
               </div>
               <div className="setting-row" style={{ margin: 0 }}>
                 <label style={{ fontSize: '12px' }}>OAuth Client Secret</label>
                 <input
                   type="password"
+                  name="mint-gemini-oauth-client-secret"
                   value={oauthClientSecret || ''}
                   onChange={(e) => onChangeOAuthClientSecret(e.target.value)}
                   placeholder="GOCSPX-... (optional for PKCE)"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
                 />
               </div>
             </div>
@@ -557,7 +553,7 @@ export const ProviderAuthSelector: React.FC<ProviderAuthSelectorProps> = ({
         </div>
       )}
 
-      {authMethod === 'cli' && (
+      {effectiveAuthMethod === 'cli' && (
         <div
           style={{
             display: 'flex',

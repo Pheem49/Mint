@@ -1,6 +1,8 @@
 import { createWorkspaceMediaReader } from '../shared/utils/workspaceMedia'
 import { createWorkspaceImageReader } from '../shared/utils/workspaceImage'
 import { createLibraryTransport } from '../shared/library/transport'
+import { createCoopTransport } from '../shared/coop/transport'
+import { createSubagentLiveTransport } from '../shared/subagents/transport'
 import { createSourcesTransport } from '../shared/conversation/sourcesTransport'
 import { createExternalLinkInterceptor } from '../shared/utils/externalLinks'
 /** Returns true when running inside the Tauri webview (desktop app). */
@@ -10,12 +12,16 @@ export const isTauriRuntime = (): boolean =>
 import { sendBrowserNotification, clearBrowserNotifications, openNotificationChat } from '../shared/utils/notifications'
 
 /**
- * Page-relative: Tauri loads the bundled webview assets from relative paths
- * (see vite.config.ts's `base: './'`), so the icon must stay relative here.
- * Mirrors the same constant in src-web/tauri.ts, which needs the opposite
- * (root-relative) for the web build's deep-linked routes.
+ * Root-relative on non-file origins (tauri://, http://, https://): MintDashboard
+ * updates the URL to deep paths like /chat/<id> via history.replaceState, and a
+ * page-relative "./assets/..." would resolve to /chat/assets/icon.png and 404
+ * when components like ChatPanel mount after navigating to a chat.
+ * Mirrors src-web/tauri.ts.
  */
-export const APP_ICON_PATH = './assets/icon.png'
+export const APP_ICON_PATH =
+  typeof window !== 'undefined' && window.location.protocol === 'file:'
+    ? './assets/icon.png'
+    : '/assets/icon.png'
 
 /**
  * Returns the local API base URL.
@@ -365,24 +371,6 @@ export async function startProviderOAuth(provider: string): Promise<import('../s
   return invoke<import('../shared/platform').ProviderAuthStatus>('start_provider_oauth', { provider })
 }
 
-export async function importProviderCliAuth(provider: string): Promise<import('../shared/platform').ProviderAuthStatus> {
-  if (!isTauriRuntime()) {
-    const API_BASE = getLocalApiBase()
-    const res = await authFetch(`${API_BASE}/provider-auth/import`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider }),
-    })
-    const data = await res.json()
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error || 'CLI credential import failed')
-    }
-    return data.status
-  }
-  const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<import('../shared/platform').ProviderAuthStatus>('import_provider_cli_auth', { provider })
-}
-
 export async function beginProviderOAuth(
   provider: string,
   openBrowser = true,
@@ -602,6 +590,7 @@ export async function fetchProviderModels(
   apiKey: string,
   baseUrl?: string,
   authMethod?: string,
+  forceRefresh?: boolean,
 ): Promise<string[]> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<string[]>('fetch_provider_models', {
@@ -609,6 +598,7 @@ export async function fetchProviderModels(
     apiKey,
     baseUrl,
     authMethod: authMethod ?? null,
+    forceRefresh: forceRefresh ?? false,
   })
 }
 
@@ -976,6 +966,139 @@ export async function setProfileValue(key: string, value: string): Promise<boole
   return invoke<void>('set_profile_value', { key, value }).then(() => true).catch(() => false)
 }
 
+export async function wikiOverview(workspace?: string | null) {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams();
+    if (workspace) params.set('workspace', workspace);
+    const res = await authFetch(`${getLocalApiBase()}/wiki/overview?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to load wiki overview (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_overview', { workspace: workspace || null });
+}
+
+export async function wikiReadPage(path: string, workspace?: string | null) {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams({ path });
+    if (workspace) params.set('workspace', workspace);
+    const res = await authFetch(`${getLocalApiBase()}/wiki/page?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to read wiki page (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_read_page', { path, workspace: workspace || null });
+}
+
+export async function wikiWritePage(payload: {
+  path: string;
+  title?: string;
+  tags?: string[];
+  summary?: string;
+  body?: string;
+  rawContent?: string;
+}) {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`Failed to save wiki page (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_write_page', {
+    path: payload.path,
+    title: payload.title ?? null,
+    tags: payload.tags ?? null,
+    summary: payload.summary ?? null,
+    body: payload.body ?? null,
+    rawContent: payload.rawContent ?? null,
+  });
+}
+
+export async function wikiDeletePage(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    const params = new URLSearchParams({ path });
+    const res = await authFetch(`${getLocalApiBase()}/wiki/page?${params.toString()}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) throw new Error(`Failed to delete wiki page (${res.status})`);
+    return;
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_delete_page', { path });
+}
+
+export async function wikiSaveProfile(name: string, preferences: string) {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/profile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, preferences }),
+    });
+    if (!res.ok) throw new Error(`Failed to save wiki profile (${res.status})`);
+    return res.json();
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke('wiki_save_profile', { name, preferences });
+}
+
+export async function wikiIngest(workspace?: string | null, sourcePath?: string | null): Promise<string> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspace: workspace || null, sourcePath: sourcePath || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Wiki ingest failed');
+    return data.report || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_ingest', { workspace: workspace || null, sourcePath: sourcePath || null });
+}
+
+export async function wikiLint(workspace?: string | null): Promise<string> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/lint`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspace: workspace || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Wiki lint failed');
+    return data.report || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_lint', { workspace: workspace || null });
+}
+
+export async function wikiPromoteInbox(inboxId: string, workspace?: string | null): Promise<string> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/wiki/promote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inboxId, workspace: workspace || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Wiki promote failed');
+    return data.report || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_promote_inbox', { inboxId, workspace: workspace || null });
+}
+
+export async function wikiOpenFolder(): Promise<string> {
+  if (!isTauriRuntime()) {
+    const overview = await wikiOverview();
+    return overview.wikiPath || '';
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('wiki_open_folder');
+}
+
 export async function listLearnedSkills(workspacePath?: string): Promise<LearnedSkill[]> {
   if (typeof window === 'undefined' || !isTauriRuntime()) {
     try {
@@ -1146,6 +1269,23 @@ export async function addCronJob(draft: CronJobDraft): Promise<CronJob> {
   return invoke<CronJob>('add_cron_job', { draft })
 }
 
+export async function updateCronJob(id: string, draft: CronJobDraft): Promise<CronJob | null> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/cron/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(draft)
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Failed to update scheduled task.' }))
+      throw new Error(err.error || 'Failed to update scheduled task.')
+    }
+    return res.json()
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<CronJob | null>('update_cron_job', { id, draft })
+}
+
 export async function removeCronJob(id: string): Promise<void> {
   if (!isTauriRuntime()) {
     const res = await authFetch(`${getLocalApiBase()}/cron/${encodeURIComponent(id)}`, {
@@ -1195,6 +1335,23 @@ export async function addLinkedFolder(draft: LinkedFolderDraft): Promise<void> {
   }
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('add_linked_folder', { draft })
+}
+
+export async function updateLinkedFolderDescription(name: string, description: string | null): Promise<LinkedFolder> {
+  if (!isTauriRuntime()) {
+    const res = await authFetch(`${getLocalApiBase()}/linked-folders/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description })
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Failed to update folder description.' }))
+      throw new Error(err.error || 'Failed to update folder description.')
+    }
+    return res.json()
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<LinkedFolder>('update_linked_folder_description', { name, description })
 }
 
 export async function removeLinkedFolder(name: string): Promise<void> {
@@ -1306,6 +1463,7 @@ export async function listSavedPictures(): Promise<PictureEntry[]> {
             return {
               ...picture,
               path: pictureUrl || picture.path,
+              filePath: picture.path,
               thumbnailPath: undefined,
               thumbnailUrl: pictureUrl,
               url: pictureUrl || picture.url,
@@ -1379,21 +1537,10 @@ export async function getImageGenProviders(): Promise<ImageGenProviders> {
     } catch (_) { /* ignore */ }
     return { active: 'nanobanana', available: ['nanobanana'] }
   }
-  // Desktop / Tauri: read config to know which keys are set
+  // Desktop / Tauri: mint-core knows the saved keys and whether agy is installed
   try {
     const { invoke } = await import('@tauri-apps/api/core')
-    const config = await invoke<Record<string, string>>('get_config')
-    const available: string[] = []
-    if (config.api_key)            available.push('nanobanana')
-    if (config.openai_api_key)     available.push('dalle')
-    if (config.stability_api_key)  available.push('stability')
-    if (config.ideogram_api_key)   available.push('ideogram')
-    if (config.replicate_api_key)  available.push('replicate')
-    if (available.length === 0)    available.push('nanobanana')
-    const active = available.includes(config.image_gen_provider)
-      ? config.image_gen_provider
-      : available[0]
-    return { active, available }
+    return await invoke<ImageGenProviders>('get_image_gen_providers')
   } catch (_) {
     return { active: 'nanobanana', available: ['nanobanana'] }
   }
@@ -1884,9 +2031,7 @@ export function installTauriAdapters() {
   }
   const executeAction = async (action: any, approved = false) => {
     const { invoke } = await import('@tauri-apps/api/core')
-    return action.type === 'plugin'
-      ? invoke('run_native_plugin', { name: action.pluginName, instruction: action.target || '' })
-      : invoke('run_desktop_action', { action: { ...action, approved } })
+    return invoke('run_desktop_action', { action: { ...action, approved } })
   }
 
   window.settingsApi = {
@@ -2522,11 +2667,39 @@ export async function modsOperation(operation: import('../shared/mods').ModOpera
 
 export const { listLibrary, getLibraryItem, setLibraryTrashed, removeLibraryItem, readLibraryFile } = createLibraryTransport({ isNative: isTauriRuntime, apiBase: getLocalApiBase, fetch: authFetch })
 
+export const {
+  coopListAgents,
+  coopSaveAgent,
+  coopDeleteAgent,
+  coopImportSubagent,
+  coopListRooms,
+  coopSaveRoom,
+  coopDeleteRoom,
+  coopOpenDm,
+  coopListSessions,
+  coopCreateSession,
+  coopRenameSession,
+  coopDeleteSession,
+  coopListMessages,
+  coopStreamMessage,
+  coopCancelRun,
+} = createCoopTransport({ isNative: isTauriRuntime, apiBase: getLocalApiBase, fetch: authFetch })
+
+export const {
+  subagentsListLive,
+  subagentsGetLive,
+  subagentsStopLive,
+  subagentsMessageLive,
+  subscribeLiveSubagents,
+} = createSubagentLiveTransport({ isNative: isTauriRuntime, apiBase: getLocalApiBase, fetch: authFetch, listen })
+
 export const { getConversationSources, saveSourceAttachments } = createSourcesTransport({ isNative: isTauriRuntime, apiBase: getLocalApiBase, fetch: authFetch })
 
 // Enforce compile-time check against the shared platform interface
 const _apiCheck: MintPlatformApi = {
   listLibrary, getLibraryItem, setLibraryTrashed, removeLibraryItem, readLibraryFile,
+  coopListAgents, coopSaveAgent, coopDeleteAgent, coopImportSubagent, coopListRooms, coopSaveRoom, coopDeleteRoom, coopOpenDm, coopListSessions, coopCreateSession, coopRenameSession, coopDeleteSession, coopListMessages, coopStreamMessage, coopCancelRun,
+  subagentsListLive, subagentsGetLive, subagentsStopLive, subagentsMessageLive, subscribeLiveSubagents,
   getConversationSources, saveSourceAttachments,
   modsOperation,
   readMcpArtifact,
@@ -2551,7 +2724,6 @@ const _apiCheck: MintPlatformApi = {
   pollProviderOAuth,
   completeProviderOAuthManual,
   refreshProviderOAuth,
-  importProviderCliAuth,
   disconnectProviderOAuth,
   testProviderConnection,
   detectSystemTools,
@@ -2570,6 +2742,15 @@ const _apiCheck: MintPlatformApi = {
   renameChatSession,
   getProfileValue,
   setProfileValue,
+  wikiOverview,
+  wikiReadPage,
+  wikiWritePage,
+  wikiDeletePage,
+  wikiSaveProfile,
+  wikiIngest,
+  wikiLint,
+  wikiPromoteInbox,
+  wikiOpenFolder,
   listLearnedSkills,
   addLearnedSkill,
   deleteLearnedSkill,

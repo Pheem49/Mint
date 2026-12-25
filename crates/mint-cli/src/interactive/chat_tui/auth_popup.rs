@@ -9,8 +9,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mint_core::MintConfig;
 use mint_core::provider_auth::{
     ProviderAuthMethod, ProviderAuthStatus, disconnect_and_revoke_provider_oauth,
-    import_cli_credentials, list_provider_auth_statuses, refresh_provider_oauth_now,
-    start_provider_oauth, test_provider_connection,
+    list_provider_auth_statuses, refresh_provider_oauth_now, start_provider_oauth,
+    test_provider_connection,
 };
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -116,7 +116,6 @@ impl AuthPopupState {
             KeyCode::Right | KeyCode::Char('m') | KeyCode::Char('M') => self.cycle_selected_mode(1),
             KeyCode::Char('t') | KeyCode::Char('T') => self.spawn_test(),
             KeyCode::Char('l') | KeyCode::Char('L') => self.spawn_login(),
-            KeyCode::Char('i') | KeyCode::Char('I') => self.run_import(),
             KeyCode::Char('r') | KeyCode::Char('R') => self.spawn_refresh(),
             KeyCode::Char('x') | KeyCode::Char('X') => self.spawn_logout(),
             _ => {}
@@ -151,6 +150,7 @@ impl AuthPopupState {
             "openai" => self.config.openai_auth_method = method.as_str().to_string(),
             "gemini" => self.config.gemini_auth_method = method.as_str().to_string(),
             "anthropic" => self.config.anthropic_auth_method = method.as_str().to_string(),
+            "opencode" => self.config.opencode_auth_method = method.as_str().to_string(),
             _ => return,
         }
         match mint_core::save_config(&self.config) {
@@ -234,9 +234,7 @@ impl AuthPopupState {
             let outcome = match tokio::runtime::Runtime::new() {
                 Ok(rt) => match rt.block_on(start_provider_oauth(&cfg, &provider)) {
                     Ok(rec) => {
-                        if provider == "openai" {
-                            cfg.openai_auth_method = "oauth".into();
-                        } else if provider == "gemini" {
+                        if provider == "gemini" {
                             cfg.gemini_auth_method = "oauth".into();
                         }
                         let _ = mint_core::save_config(&cfg);
@@ -269,51 +267,6 @@ impl AuthPopupState {
             };
             let _ = tx.send(outcome);
         });
-    }
-
-    fn run_import(&mut self) {
-        let Some(status) = self.selected_status().cloned() else {
-            return;
-        };
-        if status.provider != "openai" {
-            self.feedback = Some((
-                false,
-                if status.provider == "gemini" {
-                    "Gemini CLI token import is disabled to comply with Google ToS. Use CLI Bridge (`agy`/`gemini`), API Key, or your own GEMINI_OAUTH_CLIENT_ID.".into()
-                } else {
-                    format!(
-                        "CLI OAuth import is not supported for {}.",
-                        provider_title(&status.provider)
-                    )
-                },
-            ));
-            return;
-        }
-        match import_cli_credentials(&status.provider) {
-            Ok(rec) => {
-                if status.provider == "openai" {
-                    self.config.openai_auth_method = "oauth".into();
-                }
-                let _ = mint_core::save_config(&self.config);
-                self.reload_statuses();
-                let who = rec
-                    .email
-                    .as_deref()
-                    .or(rec.account_id.as_deref())
-                    .unwrap_or("imported session");
-                self.feedback = Some((
-                    true,
-                    format!(
-                        "Imported {} session ({who}, via {}).",
-                        provider_title(&status.provider),
-                        rec.source
-                    ),
-                ));
-            }
-            Err(e) => {
-                self.feedback = Some((false, e.to_string()));
-            }
-        }
     }
 
     fn spawn_refresh(&mut self) {
@@ -566,14 +519,11 @@ impl AuthPopupState {
             " ↑/↓ select · ←/→ or m switch mode · t test connection · Esc close",
             Style::default().fg(MUTED),
         ));
-        let selected_provider = self.selected_status().map(|s| s.provider.as_str());
         if has_oauth {
-            let oauth_hint = if selected_provider == Some("openai") {
-                " l sign in (OAuth) · i import CLI session · r refresh token · x logout"
-            } else {
-                " l sign in (OAuth) · r refresh token · x logout"
-            };
-            lines.push(Line::styled(oauth_hint, Style::default().fg(MUTED)));
+            lines.push(Line::styled(
+                " l sign in (OAuth) · r refresh token · x logout",
+                Style::default().fg(MUTED),
+            ));
         } else {
             lines.push(Line::styled(
                 " OAuth sign-in not available for this provider (use API Key or CLI Bridge)",

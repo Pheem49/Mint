@@ -162,6 +162,40 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             }
         }
 
+        ("PATCH", route) if route.starts_with("/api/linked-folders/") => {
+            let name = percent_decode(route.trim_start_matches("/api/linked-folders/"));
+            #[derive(serde::Deserialize)]
+            struct DescriptionPatch {
+                description: Option<String>,
+            }
+            match serde_json::from_str::<DescriptionPatch>(body) {
+                Ok(patch) => {
+                    match crate::update_linked_folder_description(&name, patch.description) {
+                        Ok(folder) => {
+                            send_json_response(
+                                socket,
+                                "200 OK",
+                                &serde_json::to_string(&folder).unwrap_or_default(),
+                            )
+                            .await;
+                        }
+                        Err(err) => {
+                            let err_msg = json!({ "error": err.to_string() }).to_string();
+                            send_json_response(socket, "400 Bad Request", &err_msg).await;
+                        }
+                    }
+                }
+                Err(_) => {
+                    send_json_response(
+                        socket,
+                        "400 Bad Request",
+                        "{\"error\":\"Invalid request body.\"}",
+                    )
+                    .await;
+                }
+            }
+        }
+
         ("DELETE", route) if route.starts_with("/api/linked-folders/") => {
             let name = percent_decode(route.trim_start_matches("/api/linked-folders/"));
             match crate::remove_linked_folder(&name) {

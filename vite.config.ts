@@ -11,10 +11,26 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, 'out/renderer'),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: resolve(__dirname, 'src/renderer/index.html')
-      }
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-markdown',
+              test: /node_modules[\\/](?:react-markdown|remark-|rehype-|mdast-|micromark|hast-|unist-|vfile|property-information|decode-named-character-reference|character-entities|comma-separated-tokens|space-separated-tokens|devlop|bail|trough|unified|zwitch|is-plain-obj)/,
+              priority: 20,
+            },
+          ],
+        },
+      },
     }
   },
   server: {

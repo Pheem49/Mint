@@ -138,10 +138,10 @@ pub async fn transcribe(
     if !config.openai_api_key.trim().is_empty() {
         match transcribe_openai_whisper(&config.openai_api_key, &audio_path, req).await {
             Ok(res) => return Ok(res),
-            Err(e) => eprintln!(
+            Err(e) => crate::log_background_warning(format!(
                 "[mint-speech] OpenAI Whisper API failed: {}, trying fallback...",
                 e
-            ),
+            )),
         }
     }
 

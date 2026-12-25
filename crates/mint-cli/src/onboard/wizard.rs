@@ -12,6 +12,7 @@ pub struct OnboardWizard {
     pub gemini_auth_method: String,
     pub openai_auth_method: String,
     pub anthropic_auth_method: String,
+    pub opencode_auth_method: String,
     pub oauth_rx: Option<mpsc::Receiver<(String, Result<String, String>)>>,
     pub oauth_in_progress: Option<String>,
     pub oauth_feedback: Option<(bool, String)>,
@@ -118,6 +119,15 @@ impl OnboardWizard {
                 enabled: !config.openai_api_key.is_empty()
                     || mint_core::provider_auth::provider_is_configured(&config, "openai")
                     || has_detected("openai"),
+            },
+            OnboardService {
+                category: "AI Providers",
+                name: "OpenCode (Zen API / CLI Bridge)",
+                key: "opencode",
+                description: "OpenCode Zen API Key (`OPENCODE_API_KEY`) or local `opencode` CLI",
+                enabled: !config.opencode_api_key.is_empty()
+                    || !config.opencode_model.is_empty()
+                    || mint_core::provider_auth::provider_is_configured(&config, "opencode"),
             },
             OnboardService {
                 category: "AI Providers",
@@ -363,6 +373,10 @@ impl OnboardWizard {
             mint_core::provider_auth::auth_method_for_provider(&config, "anthropic")
                 .as_str()
                 .to_string();
+        let opencode_auth_method =
+            mint_core::provider_auth::auth_method_for_provider(&config, "opencode")
+                .as_str()
+                .to_string();
 
         let mut wizard = Self {
             config,
@@ -373,6 +387,7 @@ impl OnboardWizard {
             gemini_auth_method,
             openai_auth_method,
             anthropic_auth_method,
+            opencode_auth_method,
             oauth_rx: None,
             oauth_in_progress: None,
             oauth_feedback: None,
@@ -473,6 +488,39 @@ impl OnboardWizard {
                 "Select default OpenAI model",
                 &self.config.openai_model,
                 openai_presets,
+            ));
+        }
+
+        // 2b. OpenCode (Zen API / CLI Bridge)
+        if self.is_service_enabled("opencode") {
+            fields.push(make_text_field(
+                "opencode_key",
+                "opencode",
+                "OpenCode",
+                "API Key (Zen)",
+                "OPENCODE_API_KEY (or Ctrl+A for CLI Bridge)",
+                self.config.opencode_api_key.clone(),
+                true,
+            ));
+            let opencode_presets: Vec<String> = if self.opencode_auth_method == "api_key" {
+                mint_core::slash::models::OPENCODE_API_MODELS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            } else {
+                mint_core::slash::models::OPENCODE_CLI_MODELS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            };
+            fields.push(make_choice_field(
+                "opencode_model",
+                "opencode",
+                "OpenCode",
+                "Model",
+                "Select OpenCode model or leave blank for default",
+                &self.config.opencode_model,
+                opencode_presets,
             ));
         }
 
@@ -726,13 +774,6 @@ impl OnboardWizard {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let app_id = self
-                .config
-                .extra
-                .get("discordApplicationId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
             fields.push(make_text_field(
                 "discord_token",
                 "discord",
@@ -741,15 +782,6 @@ impl OnboardWizard {
                 "Bot token from Discord Developer Portal",
                 token,
                 true,
-            ));
-            fields.push(make_text_field(
-                "discord_app_id",
-                "discord",
-                "Discord Bridge",
-                "Application ID",
-                "Client ID from OAuth2 General",
-                app_id,
-                false,
             ));
         }
 
@@ -1173,6 +1205,9 @@ impl OnboardWizard {
                     "openai" => {
                         self.config.openai_api_key.clear();
                     }
+                    "opencode" => {
+                        self.config.opencode_api_key.clear();
+                    }
                     "openrouter" => {
                         self.config.openrouter_api_key.clear();
                     }
@@ -1310,6 +1345,8 @@ impl OnboardWizard {
                 "anthropic_model" => self.config.anthropic_model = chosen_val,
                 "openai_key" => self.config.openai_api_key = chosen_val,
                 "openai_model" => self.config.openai_model = chosen_val,
+                "opencode_key" => self.config.opencode_api_key = chosen_val,
+                "opencode_model" => self.config.opencode_model = chosen_val,
                 "openrouter_key" => self.config.openrouter_api_key = chosen_val,
                 "openrouter_model" => self.config.openrouter_model = chosen_val,
                 "deepseek_key" => self.config.deepseek_api_key = chosen_val,
@@ -1362,12 +1399,6 @@ impl OnboardWizard {
                     self.config.extra.insert(
                         "enableDiscordBridge".to_string(),
                         serde_json::Value::Bool(true),
-                    );
-                }
-                "discord_app_id" => {
-                    self.config.extra.insert(
-                        "discordApplicationId".to_string(),
-                        serde_json::Value::String(chosen_val),
                     );
                 }
                 "slack_bot_token" => {
@@ -1486,6 +1517,7 @@ impl OnboardWizard {
         self.config.gemini_auth_method = self.gemini_auth_method.clone();
         self.config.openai_auth_method = self.openai_auth_method.clone();
         self.config.anthropic_auth_method = self.anthropic_auth_method.clone();
+        self.config.opencode_auth_method = self.opencode_auth_method.clone();
     }
 
     pub fn auth_method_for(&self, provider: &str) -> &str {
@@ -1493,14 +1525,15 @@ impl OnboardWizard {
             "gemini" => self.gemini_auth_method.as_str(),
             "openai" => self.openai_auth_method.as_str(),
             "anthropic" => self.anthropic_auth_method.as_str(),
+            "opencode" => self.opencode_auth_method.as_str(),
             _ => "api_key",
         }
     }
 
     pub fn cycle_auth_method(&mut self, provider: &str, delta: isize) {
         let options: &[&str] = match provider {
-            "gemini" | "openai" => &["api_key", "oauth", "cli"],
-            "anthropic" => &["api_key", "cli"],
+            "gemini" => &["api_key", "oauth", "cli"],
+            "openai" | "anthropic" | "opencode" => &["api_key", "cli"],
             _ => return,
         };
         let current = self.auth_method_for(provider);
@@ -1519,6 +1552,10 @@ impl OnboardWizard {
             "anthropic" => {
                 self.anthropic_auth_method = next.clone();
                 self.config.anthropic_auth_method = next;
+            }
+            "opencode" => {
+                self.opencode_auth_method = next.clone();
+                self.config.opencode_auth_method = next;
             }
             _ => {}
         }
@@ -1552,26 +1589,6 @@ impl OnboardWizard {
         });
     }
 
-    fn trigger_provider_cli_import(&mut self, provider: &str) {
-        match mint_core::provider_auth::import_cli_credentials(provider) {
-            Ok(rec) => {
-                let who = rec
-                    .email
-                    .as_deref()
-                    .or(rec.account_id.as_deref())
-                    .unwrap_or("imported session");
-                if provider == "openai" {
-                    self.openai_auth_method = "oauth".to_string();
-                    self.config.openai_auth_method = "oauth".to_string();
-                }
-                self.oauth_feedback = Some((true, format!("Imported {who} ({})", rec.source)));
-            }
-            Err(e) => {
-                self.oauth_feedback = Some((false, e.to_string()));
-            }
-        }
-    }
-
     fn render_auth_method_bar(&self, provider: &str) -> Line<'static> {
         let current = self.auth_method_for(provider);
         let items: &[(&str, &str)] = match provider {
@@ -1580,12 +1597,9 @@ impl OnboardWizard {
                 ("oauth", "Google OAuth"),
                 ("cli", "CLI Bridge"),
             ],
-            "openai" => &[
-                ("api_key", "API Key"),
-                ("oauth", "ChatGPT OAuth"),
-                ("cli", "Codex CLI"),
-            ],
+            "openai" => &[("api_key", "API Key"), ("cli", "Codex CLI")],
             "anthropic" => &[("api_key", "API Key"), ("cli", "Claude Code CLI")],
+            "opencode" => &[("api_key", "API Key (Zen)"), ("cli", "OpenCode CLI")],
             _ => return Line::from(""),
         };
 
@@ -1626,10 +1640,10 @@ impl OnboardWizard {
         let border_color = if is_focused { TEXT } else { SUBTLE };
         let title_label = match (provider, method) {
             ("gemini", "oauth") => " Google Account (OAuth) ",
-            ("openai", "oauth") => " ChatGPT Subscription (OAuth) ",
             ("gemini", "cli") => " agy / Gemini CLI Bridge ",
             ("openai", "cli") => " Codex CLI Bridge ",
             ("anthropic", "cli") => " Claude Code CLI Bridge ",
+            ("opencode", "cli") => " OpenCode CLI Bridge ",
             _ => " Authentication ",
         };
 
@@ -1653,21 +1667,10 @@ impl OnboardWizard {
                     Style::default().fg(MUTED),
                 ));
             } else {
-                let action = if provider == "openai" {
-                    "Sign in with ChatGPT"
-                } else {
-                    "Sign in with Google"
-                };
                 line_spans.push(Span::styled(
-                    format!("Not connected — [Ctrl+O] {action}"),
+                    "Not connected — [Ctrl+O] Sign in with Google",
                     Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
                 ));
-                if status.cli_credentials_detected {
-                    line_spans.push(Span::styled(
-                        " · [Ctrl+I] Import CLI Session",
-                        Style::default().fg(TEXT),
-                    ));
-                }
             }
         } else if status.cli.installed {
             let ver = status
@@ -1768,9 +1771,11 @@ impl OnboardWizard {
         test_config.gemini_auth_method = self.gemini_auth_method.clone();
         test_config.openai_auth_method = self.openai_auth_method.clone();
         test_config.anthropic_auth_method = self.anthropic_auth_method.clone();
+        test_config.opencode_auth_method = self.opencode_auth_method.clone();
         match svc_key.as_str() {
             "anthropic" => test_config.anthropic_api_key = key_val,
             "openai" => test_config.openai_api_key = key_val,
+            "opencode" => test_config.opencode_api_key = key_val,
             "deepseek" => test_config.deepseek_api_key = key_val,
             "openrouter" => test_config.openrouter_api_key = key_val,
             "local_openai" => test_config.local_api_base_url = key_val,
@@ -1799,16 +1804,9 @@ impl OnboardWizard {
                 self.oauth_in_progress = None;
                 match res {
                     Ok(msg) => {
-                        match provider.as_str() {
-                            "gemini" => {
-                                self.gemini_auth_method = "oauth".to_string();
-                                self.config.gemini_auth_method = "oauth".to_string();
-                            }
-                            "openai" => {
-                                self.openai_auth_method = "oauth".to_string();
-                                self.config.openai_auth_method = "oauth".to_string();
-                            }
-                            _ => {}
+                        if provider == "gemini" {
+                            self.gemini_auth_method = "oauth".to_string();
+                            self.config.gemini_auth_method = "oauth".to_string();
                         }
                         self.oauth_feedback = Some((true, msg));
                     }
@@ -1960,10 +1958,6 @@ impl OnboardWizard {
         }
         if is_ctrl && key.code == KeyCode::Char('o') && self.gemini_auth_method == "oauth" {
             self.trigger_provider_oauth("gemini");
-            return None;
-        }
-        if is_ctrl && key.code == KeyCode::Char('i') && self.gemini_auth_method == "oauth" {
-            self.trigger_provider_cli_import("gemini");
             return None;
         }
 
@@ -2166,21 +2160,11 @@ impl OnboardWizard {
         let focused_field_rel = self.service_groups[group_idx].focused_field;
         let field_idx = self.service_groups[group_idx].field_indices[focused_field_rel];
 
-        // Provider Auth Method shortcuts for OpenAI and Anthropic
-        if matches!(svc_key, "openai" | "anthropic") {
+        // Provider Auth Method shortcuts for OpenAI, Anthropic, and OpenCode
+        if matches!(svc_key, "openai" | "anthropic" | "opencode") {
             if is_ctrl && key.code == KeyCode::Char('a') {
                 self.cycle_auth_method(svc_key, 1);
                 return None;
-            }
-            if svc_key == "openai" && self.openai_auth_method == "oauth" {
-                if is_ctrl && key.code == KeyCode::Char('o') {
-                    self.trigger_provider_oauth("openai");
-                    return None;
-                }
-                if is_ctrl && key.code == KeyCode::Char('i') {
-                    self.trigger_provider_cli_import("openai");
-                    return None;
-                }
             }
         }
 
@@ -2264,7 +2248,7 @@ impl OnboardWizard {
             }
         } else {
             // Text field (or OAuth/CLI status box when provider auth != api_key)
-            let non_api_key_mode = matches!(svc_key, "openai" | "anthropic")
+            let non_api_key_mode = matches!(svc_key, "openai" | "anthropic" | "opencode")
                 && self.auth_method_for(svc_key) != "api_key";
             if non_api_key_mode && focused_field_rel == 0 {
                 match key.code {
@@ -2277,16 +2261,6 @@ impl OnboardWizard {
                         }
                     }
                     KeyCode::Enter => {
-                        if svc_key == "openai" && self.openai_auth_method == "oauth" {
-                            let st = mint_core::provider_auth::provider_auth_status(
-                                &self.config,
-                                "openai",
-                            );
-                            if !st.oauth_connected {
-                                self.trigger_provider_oauth("openai");
-                                return None;
-                            }
-                        }
                         if num_fields > 1 {
                             self.service_groups[group_idx].focused_field = 1;
                             self.trigger_active_service_fetch();
@@ -2619,7 +2593,7 @@ impl OnboardWizard {
         let tip_text = if is_key_focused {
             match self.gemini_auth_method.as_str() {
                 "oauth" => {
-                    "Press [Ctrl+O] to sign in with Google, [Ctrl+I] to import CLI session, or [Tab] for models."
+                    "Press [Ctrl+O] to sign in with Google (BYO GEMINI_OAUTH_CLIENT_ID), or [Tab] for models."
                 }
                 "cli" => {
                     "Uses local `agy` or `gemini` CLI. Press [Tab]/[Enter] for models, or [Ctrl+A] to switch auth."
@@ -3095,7 +3069,8 @@ impl OnboardWizard {
                     ])
                     .split(inner);
 
-                let supports_multi_auth = matches!(group.service_key, "openai" | "anthropic");
+                let supports_multi_auth =
+                    matches!(group.service_key, "openai" | "anthropic" | "opencode");
                 let active_auth_method = self.auth_method_for(group.service_key);
 
                 if supports_multi_auth {
@@ -4036,7 +4011,7 @@ impl OnboardWizard {
             chunks[0],
         );
         frame.render_widget(
-            Paragraph::new("Mint v1.18.2  ")
+            Paragraph::new("Mint v1.19.0  ")
                 .style(Style::default().fg(SUBTLE))
                 .alignment(Alignment::Right),
             chunks[1],
@@ -4067,5 +4042,24 @@ impl OnboardWizard {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod opencode_wizard_tests {
+    use super::*;
+
+    #[test]
+    fn opencode_cycles_between_cli_and_api_key_in_onboard_wizard() {
+        let mut wizard = OnboardWizard::new(MintConfig::default());
+        assert_eq!(wizard.auth_method_for("opencode"), "cli");
+
+        wizard.cycle_auth_method("opencode", 1);
+        assert_eq!(wizard.auth_method_for("opencode"), "api_key");
+        assert_eq!(wizard.config.opencode_auth_method, "api_key");
+
+        wizard.cycle_auth_method("opencode", 1);
+        assert_eq!(wizard.auth_method_for("opencode"), "cli");
+        assert_eq!(wizard.config.opencode_auth_method, "cli");
     }
 }

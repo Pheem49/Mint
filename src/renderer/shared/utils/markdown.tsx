@@ -428,7 +428,7 @@ function renderJsonCard(
 }
 
 function renderCodeCard(lang: string, codeText: string): ReactNode {
-  switch (lang) {
+  switch (lang.toLowerCase()) {
     case 'weather_json':
     case 'weather-json':
       return renderJsonCard(codeText, lang, (data) => <WeatherCard data={data} />)

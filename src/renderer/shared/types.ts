@@ -136,15 +136,15 @@ export type AgentProgress =
   | { type: 'ToolArtifacts'; data: { callId: string; artifacts: McpArtifact[]; warnings: string[] } }
   | { type: 'Thinking'; data: { elapsed_secs: number; agent_name?: string; model_name?: string } }
   | { type: 'ContextCompaction'; data: { status: 'started' | 'completed' | 'failed'; message: string; subagent?: string } }
-  | { type: 'Thought'; data: { thought: string } }
-  | { type: 'ThinkingDelta'; data: { id: string; delta: string; elapsed_ms: number } }
-  | { type: 'ExtendedThinking'; data: { id?: string; thought: string; elapsed_ms?: number } }
+  | { type: 'Thought'; data: { thought: string; subagent?: string } }
+  | { type: 'ThinkingDelta'; data: { id: string; delta: string; elapsed_ms: number; subagent?: string } }
+  | { type: 'ExtendedThinking'; data: { id?: string; thought: string; elapsed_ms?: number; subagent?: string } }
   | { type: 'ToolStart'; data: { action: string; input: Record<string, unknown>; subagent?: string; callId?: string } }
   | { type: 'ToolEnd'; data: { action: string; input: Record<string, unknown>; result: string; subagent?: string; callId?: string; status?: ToolStatus; elapsed_ms?: number; elapsedMs?: number } }
   | { type: 'PlanUpdated'; data: { plan: ActivePlan } }
   | { type: 'RunCompleted'; data: { summary: RunTelemetrySummary } }
-  | { type: 'SubagentStarted'; data: { subagent: string; profile: string; task: string } }
-  | { type: 'SubagentFinished'; data: { subagent: string; status: 'completed' | 'failed' | 'cancelled'; elapsed_ms?: number; elapsedMs?: number; steps: number; summary_preview?: string; summaryPreview?: string } }
+  | { type: 'SubagentStarted'; data: { subagent: string; profile: string; task: string; subagentId?: string; subagent_id?: string; background?: boolean } }
+  | { type: 'SubagentFinished'; data: { subagent: string; status: 'completed' | 'failed' | 'cancelled'; elapsed_ms?: number; elapsedMs?: number; steps: number; summary_preview?: string; summaryPreview?: string; subagentId?: string; subagent_id?: string } }
 
 export interface QueuedPrompt {
   id: string
@@ -218,6 +218,8 @@ export interface PictureEntry {
   thumbnailPath?: string
   url?: string
   thumbnailUrl?: string
+  /** Location on disk, where `path` carries a web URL instead. */
+  filePath?: string
 }
 
 export interface LibraryReference { chatId: string; interactionId: number | null }

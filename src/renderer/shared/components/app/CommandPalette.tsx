@@ -107,6 +107,17 @@ export function CommandPalette({
 
     if (onChangeView) {
       items.push({
+        id: 'cmd-coop',
+        title: 'Co-op Multi-Agent Workspace (/co-op)',
+        subtitle: 'Collaborate with multiple AI teammates in shared channels or DMs',
+        category: 'Commands',
+        icon: 'COP',
+        action: () => {
+          onChangeView('coop')
+          onClose()
+        },
+      })
+      items.push({
         id: 'cmd-skills',
         title: 'Manage Skills (/skills)',
         subtitle: 'Browse and customize agent skills',
@@ -365,7 +376,6 @@ export function CommandPalette({
         right: 0,
         bottom: 0,
         background: 'var(--bg-backdrop)',
-        backdropFilter: 'blur(8px)',
         zIndex: 9999,
         display: 'flex',
         alignItems: 'flex-start',

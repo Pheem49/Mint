@@ -95,9 +95,11 @@ pub struct InteractiveSession {
     pub current_dir: PathBuf,
     pub fast_mode: bool,
     pub plan_mode: bool,
-    pub pending_image: Option<String>, // base64 data URI
-    pub history: Vec<String>,          // previously submitted input lines, oldest first
-    pub jobs: BackgroundJobs,          // /bg jobs running (or finished) outside the prompt loop
+    pub pending_image: Option<String>,       // base64 data URI
+    pub history: Vec<String>,                // previously submitted input lines, oldest first
+    pub jobs: BackgroundJobs, // /bg jobs running (or finished) outside the prompt loop
+    pub active_coop_room: Option<String>, // active Co-op channel/DM room id when in /co-op mode
+    pub active_coop_session: Option<String>, // active Co-op room session id (isolates context per task)
 }
 
 pub struct InteractiveInput {
@@ -127,7 +129,8 @@ async fn run_interactive_agent_turn(
     session: &mut InteractiveSession,
     pinned_mcp_server: Option<String>,
     tui: &mut Option<FullScreenUi>,
-) -> Result<(Vec<String>, Option<String>)> {
+    pending_inputs: &mut std::collections::VecDeque<String>,
+) -> crate::TurnOutcome {
     let mut options = agent::AgentOptions {
         fast_mode: session.fast_mode,
         plan_mode: session.plan_mode,
@@ -139,7 +142,15 @@ async fn run_interactive_agent_turn(
     };
     let image = session.pending_image.take();
     if let Some((terminal, state, handle)) = tui.as_mut() {
-        terminal.resume()?;
+        if let Err(error) = terminal.resume() {
+            return crate::TurnOutcome {
+                error: Some(error),
+                ..Default::default()
+            };
+        }
+        if !pending_inputs.is_empty() {
+            handle.seed_queued(pending_inputs.drain(..));
+        }
         options.tui = Some(handle.clone());
         let current_dir = session.current_dir.clone();
         let config = session.config.clone();
@@ -156,9 +167,18 @@ async fn run_interactive_agent_turn(
         });
         let result = terminal.drive_agent(handle, task).await;
         if let Ok(mut state) = state.lock() {
+            session.plan_mode = state.plan_mode;
             state.advance_sync_cursor();
         }
-        result?
+        match result {
+            Ok(outcome) => outcome,
+            Err(error) => crate::TurnOutcome {
+                queued: handle.take_queued(),
+                draft: handle.draft(),
+                force_send: handle.take_force_send(),
+                error: Some(error),
+            },
+        }
     } else {
         crate::run_code_agent_with_saved_image(
             &task,
@@ -174,9 +194,291 @@ async fn run_interactive_agent_turn(
 
 fn report_interactive_turn_error(tui: &Option<FullScreenUi>, error: &anyhow::Error) {
     if let Some((_, _, handle)) = tui {
-        handle.push_notice(format!("Turn failed: {error}"));
+        let formatted = mint_core::format_turn_failure_message(&error.to_string());
+        let notice = if formatted.starts_with("⚠ ") {
+            formatted
+        } else {
+            format!("Turn failed: {formatted}")
+        };
+        handle.push_notice(notice);
     } else {
         print_turn_error(error);
+    }
+}
+
+/// Applies the result of a completed, interrupted, or force-sent turn:
+/// - **Force Send** (`Ctrl+S` / `Ctrl+Enter` / `Alt+Enter`): interrupts the
+///   active turn and dispatches the queued message(s) immediately.
+/// - **Normal interrupt / error** (`Esc`, `Ctrl+C`, API failure): preserves
+///   queued message(s) by restoring them into the composer instead of dropping
+///   them.
+/// - **Normal completion**: enqueues any follow-up prompts for the next turn.
+fn apply_turn_outcome(
+    outcome: crate::TurnOutcome,
+    pending_inputs: &mut std::collections::VecDeque<String>,
+    pending_draft: &mut Option<String>,
+    tui: &Option<FullScreenUi>,
+) {
+    if outcome.force_send {
+        if outcome.error.is_some() {
+            if let Some((_, _, handle)) = tui {
+                handle.push_notice("Interrupted current turn · Sending queued message…");
+            } else {
+                println!("{DIM}Interrupted current turn · Sending queued message…{RESET}");
+            }
+        }
+        pending_inputs.extend(outcome.queued);
+        *pending_draft = outcome.draft;
+        return;
+    }
+
+    if let Some(error) = outcome.error {
+        report_interactive_turn_error(tui, &error);
+        if !outcome.queued.is_empty() {
+            let count = outcome.queued.len();
+            let label = if count == 1 {
+                "1 queued message".to_string()
+            } else {
+                format!("{count} queued messages")
+            };
+            if let Some((_, _, handle)) = tui {
+                handle.restore_queued_to_composer(&outcome.queued);
+                handle.set_notice(format!("Restored {label} to input"));
+            } else {
+                let mut combined = outcome.queued.join("\n");
+                if let Some(existing) = outcome.draft.filter(|d| !d.is_empty()) {
+                    combined.push('\n');
+                    combined.push_str(&existing);
+                }
+                *pending_draft = Some(combined);
+                println!("{DIM}Restored {label} to input{RESET}");
+            }
+        } else {
+            *pending_draft = outcome.draft;
+        }
+        return;
+    }
+
+    pending_inputs.extend(outcome.queued);
+    *pending_draft = outcome.draft;
+}
+
+async fn run_interactive_coop_turn(
+    prompt: String,
+    room_id: String,
+    session: &mut InteractiveSession,
+    tui: &mut Option<FullScreenUi>,
+    pending_inputs: &mut std::collections::VecDeque<String>,
+) -> crate::TurnOutcome {
+    let store = match mint_core::coop::CoopStore::open_default() {
+        Ok(store) => store,
+        Err(e) => {
+            return crate::TurnOutcome {
+                error: Some(anyhow::anyhow!("Failed to open Co-op store: {e}")),
+                ..Default::default()
+            };
+        }
+    };
+    let request = mint_core::coop::CoopTurnRequest {
+        room_id: room_id.clone(),
+        session_id: session.active_coop_session.clone(),
+        prompt: prompt.clone(),
+        workspace_path: Some(session.current_dir.to_string_lossy().to_string()),
+        user_name: None,
+        fast_mode: session.fast_mode,
+    };
+
+    if let Some((terminal, _state, handle)) = tui.as_mut() {
+        handle.clear_coop_swarm();
+        if !pending_inputs.is_empty() {
+            handle.seed_queued(pending_inputs.drain(..));
+        }
+        let emit_handle = handle.clone();
+        let agent_names_by_id: Arc<Mutex<std::collections::HashMap<String, String>>> =
+            Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let emit_names = agent_names_by_id.clone();
+        let resolved_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let emit_session_id = resolved_session_id.clone();
+
+        let emit = Arc::new(move |event: mint_core::coop::CoopEvent| match event {
+            mint_core::coop::CoopEvent::RunStarted {
+                session_id,
+                session_title,
+                ..
+            } => {
+                if let Ok(mut guard) = emit_session_id.lock() {
+                    *guard = Some(session_id);
+                }
+                emit_handle.set_coop_session_title(session_title);
+            }
+            mint_core::coop::CoopEvent::DelegationPlanned { tasks, .. } => {
+                let summary: Vec<String> = tasks
+                    .iter()
+                    .map(|t| format!("@{}: {}", t.agent_handle, t.instruction))
+                    .collect();
+                if !summary.is_empty() {
+                    emit_handle.push_notice(format!("Co-op plan:\n  • {}", summary.join("\n  • ")));
+                }
+            }
+            mint_core::coop::CoopEvent::AgentStarted { message, .. } => {
+                let name = message.agent_name.as_deref().unwrap_or("Agent");
+                let role = message.agent_role.as_deref().unwrap_or("Agent");
+                let color = message.agent_color.as_deref().unwrap_or("#10b981");
+                let model = message.model.as_deref().unwrap_or("");
+                if let Some(ref aid) = message.agent_id
+                    && let Ok(mut map) = emit_names.lock()
+                {
+                    map.insert(aid.clone(), name.to_string());
+                }
+                emit_handle.coop_agent_start(message.id, name, role, color, model);
+            }
+            mint_core::coop::CoopEvent::AgentChunk {
+                message_id, delta, ..
+            } => {
+                emit_handle.coop_agent_chunk(message_id, &delta);
+            }
+            mint_core::coop::CoopEvent::AgentProgress {
+                agent_id, progress, ..
+            } => {
+                let name = emit_names
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&agent_id).cloned())
+                    .unwrap_or(agent_id);
+                emit_handle.coop_agent_progress(&name, &progress);
+            }
+            mint_core::coop::CoopEvent::AgentFinished {
+                message,
+                elapsed_ms,
+                error,
+                ..
+            } => {
+                let name = message.agent_name.as_deref().unwrap_or("Agent");
+                let role = message.agent_role.as_deref().unwrap_or("Agent");
+                let color = message.agent_color.as_deref().unwrap_or("#10b981");
+                let model = message.model.as_deref().unwrap_or("");
+                emit_handle.coop_agent_finish(
+                    message.id,
+                    name,
+                    role,
+                    color,
+                    model,
+                    &message.content,
+                    elapsed_ms,
+                    error.is_some(),
+                );
+            }
+            mint_core::coop::CoopEvent::Error { message, .. } => {
+                emit_handle.push_notice(format!("Co-op error: {message}"));
+            }
+            _ => {}
+        });
+
+        let approve_handle = handle.clone();
+        let approve_root = session.current_dir.clone();
+        let approve_rules = Arc::new(Mutex::new(session.config.permission_rules.clone()));
+        let approve_rules_for_sync = approve_rules.clone();
+        let approve_lock = Arc::new(Mutex::new(()));
+        let approve = Arc::new(
+            move |agent: &mint_core::coop::CoopAgent,
+                  _run_id: &str,
+                  approval: &mint_core::AgentApproval| {
+                tokio::task::block_in_place(|| {
+                    let _serial = approve_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    approve_handle.push_notice(format!(
+                        "Approval requested by {} (@{} · {})",
+                        agent.name, agent.handle, agent.role
+                    ));
+                    let mut rules = approve_rules.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::agent::tui_approval(&approve_handle, approval, &approve_root, &mut rules)
+                })
+            },
+        );
+
+        let cfg = session.config.clone();
+        let run_chat_id = mint_core::coop::coop_room_chat_id(&room_id);
+        let cancel_handle = handle.clone();
+        let watcher_chat_id = run_chat_id.clone();
+        let watcher = tokio::spawn(async move {
+            loop {
+                if cancel_handle.take_interrupted() {
+                    mint_core::cancel_agent(&watcher_chat_id);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            }
+        });
+
+        let task = tokio::spawn(async move {
+            mint_core::coop::run_coop_turn(&cfg, &store, request, approve, emit).await
+        });
+        let result = terminal.drive_agent(handle, task).await;
+        watcher.abort();
+        handle.clear_coop_swarm();
+        if let Ok(rules) = approve_rules_for_sync.lock() {
+            session.config.permission_rules = rules.clone();
+        }
+        if let Ok(guard) = resolved_session_id.lock()
+            && let Some(sid) = guard.as_ref()
+        {
+            session.active_coop_session = Some(sid.clone());
+        }
+        let queued = handle.take_queued();
+        let draft = handle.draft();
+        let force_send = handle.take_force_send();
+        let error = match result {
+            Ok(Ok(_)) => None,
+            Ok(Err(e)) => Some(anyhow::anyhow!(e)),
+            Err(e) => Some(e),
+        };
+        crate::TurnOutcome {
+            queued,
+            draft,
+            force_send,
+            error,
+        }
+    } else {
+        let resolved_session_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let emit_session_id = resolved_session_id.clone();
+        let emit = Arc::new(move |event: mint_core::coop::CoopEvent| match event {
+            mint_core::coop::CoopEvent::RunStarted { session_id, .. } => {
+                if let Ok(mut guard) = emit_session_id.lock() {
+                    *guard = Some(session_id);
+                }
+            }
+            mint_core::coop::CoopEvent::AgentFinished { message, .. } => {
+                println!(
+                    "\n[{} · {}]\n{}\n",
+                    message.agent_name.as_deref().unwrap_or("Agent"),
+                    message.agent_role.as_deref().unwrap_or("Agent"),
+                    message.content
+                );
+            }
+            mint_core::coop::CoopEvent::Error { message, .. } => {
+                eprintln!("Co-op error: {message}");
+            }
+            _ => {}
+        });
+        let approve = Arc::new(
+            |_agent: &mint_core::coop::CoopAgent,
+             _run_id: &str,
+             _approval: &mint_core::AgentApproval| {
+                Ok(mint_core::ApprovalOutcome::Denied)
+            },
+        );
+        let error = mint_core::coop::run_coop_turn(&session.config, &store, request, approve, emit)
+            .await
+            .err()
+            .map(|e| anyhow::anyhow!(e));
+        if let Ok(guard) = resolved_session_id.lock()
+            && let Some(sid) = guard.as_ref()
+        {
+            session.active_coop_session = Some(sid.clone());
+        }
+        crate::TurnOutcome {
+            error,
+            ..Default::default()
+        }
     }
 }
 
@@ -404,6 +706,8 @@ pub async fn run_interactive_chat_with_session(
         pending_image: None,
         history: load_prompt_history(),
         jobs: BackgroundJobs::new(),
+        active_coop_room: None,
+        active_coop_session: None,
     };
 
     crate::companion_navigation::configure(&session.chat_id);
@@ -489,6 +793,7 @@ pub async fn run_interactive_chat_with_session(
     let needs_onboarding = session.config.api_key.is_empty()
         && session.config.anthropic_api_key.is_empty()
         && session.config.openai_api_key.is_empty()
+        && session.config.opencode_api_key.is_empty()
         && session.config.openrouter_api_key.is_empty()
         && session.config.deepseek_api_key.is_empty()
         && session.config.hf_api_key.is_empty()
@@ -612,6 +917,18 @@ pub async fn run_interactive_chat_with_session(
         let model_str = active_model(&session.config.ai_provider, &session.config).to_owned();
 
         let query_str = if let Some(queued) = pending_inputs.pop_front() {
+            if let Some((_, state, _)) = tui.as_ref()
+                && !queued.trim_start().starts_with('/')
+                && let Ok(guard) = state.lock()
+                && let Some(uri) = guard.pasted_images.collect_for_text(&queued)
+            {
+                if let Some(ref mut current) = session.pending_image {
+                    current.push(' ');
+                    current.push_str(&uri);
+                } else {
+                    session.pending_image = Some(uri);
+                }
+            }
             if tui.is_none() {
                 let (term_width, _) = crate::markdown::terminal_size_or_default();
                 let echo_divider = format!(
@@ -734,13 +1051,18 @@ pub async fn run_interactive_chat_with_session(
                 .unwrap_or((&query_str, ""));
 
             let skill_name = skill_word.trim_start_matches('$').to_lowercase();
-            let skills = load_all_available_skills(&session.current_dir);
-            let skill_opt = skills
-                .iter()
-                .find(|s| s.name.to_lowercase() == skill_name)
-                .cloned();
+            let skill_entries = load_available_skill_entries(&session.current_dir);
+            let skill_opt = skill_entries
+                .into_iter()
+                .find(|entry| entry.skill.name.to_lowercase() == skill_name);
 
-            if let Some(skill) = skill_opt {
+            if let Some(entry) = skill_opt {
+                let skill = entry.skill;
+                let location_label = match entry.location {
+                    mint_core::skill_inventory::SkillLocation::Workspace => "Workspace",
+                    mint_core::skill_inventory::SkillLocation::Global => "Global",
+                    mint_core::skill_inventory::SkillLocation::Database => "Taught",
+                };
                 let mut ui: Box<dyn CommandUi> = match tui.as_mut() {
                     Some((terminal, state, handle)) => {
                         Box::new(FullScreenCommandUi::new(terminal, state, handle))
@@ -749,12 +1071,13 @@ pub async fn run_interactive_chat_with_session(
                 };
 
                 let description = skill.description.as_deref().unwrap_or("");
-                ui.push_command_output(format!(
-                    "Skill: {}\n{}\n\n{}",
-                    skill.name, description, skill.content
-                ));
                 let approved = ui
-                    .prompt_confirm(&format!("Activate skill '{}'?", skill.name), true)
+                    .prompt_skill_activation(
+                        &skill,
+                        location_label,
+                        (!task_part.is_empty()).then_some(task_part),
+                        Some(&session.current_dir),
+                    )
                     .unwrap_or(false);
 
                 if approved {
@@ -786,25 +1109,35 @@ pub async fn run_interactive_chat_with_session(
                         skill.name, description, skill.source_path, final_task
                     );
 
-                    ui.push_notice(format!("Selected skill: {}", skill.name));
+                    let short_path = chat_tui::format_skill_display_path(
+                        &skill.source_path,
+                        Some(&session.current_dir),
+                    );
+                    let notice = if short_path.is_empty() {
+                        format!(
+                            "{MINT}✦ Skill activated:{RESET} {} {DIM}[{location_label}]{RESET}",
+                            skill.name
+                        )
+                    } else {
+                        format!(
+                            "{MINT}✦ Skill activated:{RESET} {} {DIM}[{location_label}] · {short_path}{RESET}",
+                            skill.name
+                        )
+                    };
+                    ui.push_notice(notice);
                     drop(ui);
 
-                    match run_interactive_agent_turn(
+                    let outcome = run_interactive_agent_turn(
                         task_with_skill,
                         &mut session,
                         pinned_mcp_server.clone(),
                         &mut tui,
+                        &mut pending_inputs,
                     )
-                    .await
-                    {
-                        Ok((queued, draft)) => {
-                            pending_inputs.extend(queued);
-                            pending_draft = draft;
-                        }
-                        Err(error) => report_interactive_turn_error(&tui, &error),
-                    }
+                    .await;
+                    apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
                 } else {
-                    ui.push_notice("Skill activation cancelled");
+                    ui.push_notice(format!("{DIM}Skill '{}' cancelled{RESET}", skill.name));
                 }
             } else {
                 let mut ui: Box<dyn CommandUi> = match tui.as_mut() {
@@ -837,43 +1170,47 @@ pub async fn run_interactive_chat_with_session(
             }
             Some(SlashResult::ForwardToAgent(task)) => {
                 println!();
-                match run_interactive_agent_turn(
+                let outcome = run_interactive_agent_turn(
                     task,
                     &mut session,
                     pinned_mcp_server.clone(),
                     &mut tui,
+                    &mut pending_inputs,
                 )
-                .await
-                {
-                    Ok((queued, draft)) => {
-                        pending_inputs.extend(queued);
-                        pending_draft = draft;
-                    }
-                    Err(error) => report_interactive_turn_error(&tui, &error),
-                }
+                .await;
+                apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
                 continue;
             }
             None => {} // Not a slash command, fall through
+        }
+
+        // If currently inside a Co-op room (/co-op), route non-slash messages to the Co-op team runtime.
+        if let Some(room_id) = session.active_coop_room.clone() {
+            let outcome = run_interactive_coop_turn(
+                query_str,
+                room_id,
+                &mut session,
+                &mut tui,
+                &mut pending_inputs,
+            )
+            .await;
+            apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
+            continue;
         }
 
         // Regular agent loop (handles both chat and coding).
         // Note: /code is fully handled by handle_slash_command above
         // (its "/code" arm always returns Some(...)), so no separate
         // "/code " fallback is needed here.
-        match run_interactive_agent_turn(
+        let outcome = run_interactive_agent_turn(
             query_str,
             &mut session,
             pinned_mcp_server.clone(),
             &mut tui,
+            &mut pending_inputs,
         )
-        .await
-        {
-            Ok((queued, draft)) => {
-                pending_inputs.extend(queued);
-                pending_draft = draft;
-            }
-            Err(error) => report_interactive_turn_error(&tui, &error),
-        }
+        .await;
+        apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &tui);
     }
 
     Ok(())
@@ -921,7 +1258,9 @@ pub fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Re
     }
     Ok(())
 }
-pub fn load_all_available_skills(current_dir: &Path) -> Vec<mint_core::LearnedSkill> {
+pub fn load_available_skill_entries(
+    current_dir: &Path,
+) -> Vec<mint_core::skill_inventory::AvailableSkill> {
     let memory = MemoryStore::open_default().unwrap_or_else(|_| {
         MemoryStore::open(std::env::temp_dir().join(format!(
             "mint-fallback-memory-{}.sqlite",
@@ -930,6 +1269,10 @@ pub fn load_all_available_skills(current_dir: &Path) -> Vec<mint_core::LearnedSk
     });
     mint_core::skill_inventory::list_available_skills(&memory, Some(current_dir))
         .unwrap_or_default()
+}
+
+pub fn load_all_available_skills(current_dir: &Path) -> Vec<mint_core::LearnedSkill> {
+    load_available_skill_entries(current_dir)
         .into_iter()
         .map(|entry| entry.skill)
         .collect()
@@ -946,5 +1289,41 @@ mod tests {
             let truncated = truncate_utf8(thai_input, len);
             assert!(!truncated.is_empty());
         }
+    }
+
+    #[test]
+    fn apply_turn_outcome_force_send_dispatches_queue_despite_interrupt_error() {
+        let mut pending_inputs = std::collections::VecDeque::new();
+        let mut pending_draft = None;
+        let outcome = crate::TurnOutcome {
+            queued: vec!["เสร็จยังอะ".into()],
+            draft: Some("partial".into()),
+            force_send: true,
+            error: Some(anyhow::anyhow!("interrupted by user (Esc / Ctrl+C)")),
+        };
+        apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &None);
+        assert_eq!(
+            pending_inputs.into_iter().collect::<Vec<_>>(),
+            vec!["เสร็จยังอะ"]
+        );
+        assert_eq!(pending_draft.as_deref(), Some("partial"));
+    }
+
+    #[test]
+    fn apply_turn_outcome_normal_interrupt_restores_queue_instead_of_dropping() {
+        let mut pending_inputs = std::collections::VecDeque::new();
+        let mut pending_draft = None;
+        let outcome = crate::TurnOutcome {
+            queued: vec!["เสร็จยังอะ".into()],
+            draft: Some("draft".into()),
+            force_send: false,
+            error: Some(anyhow::anyhow!("interrupted by user (Esc / Ctrl+C)")),
+        };
+        apply_turn_outcome(outcome, &mut pending_inputs, &mut pending_draft, &None);
+        assert!(
+            pending_inputs.is_empty(),
+            "Esc should not auto-send queued items"
+        );
+        assert_eq!(pending_draft.as_deref(), Some("เสร็จยังอะ\ndraft"));
     }
 }

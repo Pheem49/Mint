@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG } from '../../constants/config'
 import { 
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
   ANTHROPIC_MODELS,
@@ -35,6 +36,7 @@ import huggingFaceLogo from '@lobehub/icons-static-svg/icons/huggingface-color.s
 import lmStudioLogo from '@lobehub/icons-static-svg/icons/lmstudio.svg?url'
 import ollamaLogo from '@lobehub/icons-static-svg/icons/ollama.svg?url'
 import openAiLogo from '@lobehub/icons-static-svg/icons/openai.svg?url'
+import openCodeLogo from '@lobehub/icons-static-svg/icons/opencode.svg?url'
 import openRouterLogo from '@lobehub/icons-static-svg/icons/openrouter-color.svg?url'
 
 const settingsProviderLogos: Record<string, { src: string; color?: string }> = {
@@ -45,6 +47,7 @@ const settingsProviderLogos: Record<string, { src: string; color?: string }> = {
   local_openai: { src: lmStudioLogo, color: '#8b5cf6' },
   ollama: { src: ollamaLogo, color: '#f3f4f6' },
   openai: { src: openAiLogo, color: '#10a37f' },
+  opencode: { src: openCodeLogo, color: '#f8fafc' },
   openrouter: { src: openRouterLogo },
 }
 
@@ -78,13 +81,17 @@ const IMAGE_PROVIDERS: Array<{
   cardTitle: string
   keyField?: keyof typeof DEFAULT_CONFIG
   sharedKey?: string
+  /** Shown instead of the key hint when the provider needs no key. */
+  note?: string
 }> = [
+  { id: 'auto', label: 'Auto', cardTitle: 'Auto', note: 'Follows your chat model: agy chats draw with agy; other chats use a provider that has an API key, or agy if none does.' },
   { id: 'gemini', label: 'NanoBanana', cardTitle: 'Google NanoBanana (Gemini Images)', sharedKey: 'Gemini' },
   { id: 'dalle', label: 'DALL·E', cardTitle: 'OpenAI DALL·E', sharedKey: 'OpenAI' },
   { id: 'stability', label: 'Stability AI', cardTitle: 'Stability AI (Stable Diffusion)', keyField: 'stabilityApiKey' },
   { id: 'ideogram', label: 'Ideogram', cardTitle: 'Ideogram', keyField: 'ideogramApiKey' },
   { id: 'replicate', label: 'Replicate', cardTitle: 'Replicate (FLUX / SDXL / custom)', keyField: 'replicateApiKey' },
   { id: 'bfl', label: 'Black Forest Labs', cardTitle: 'Black Forest Labs (FLUX API)', keyField: 'bflApiKey' },
+  { id: 'agy', label: 'agy', cardTitle: 'Antigravity CLI (agy)', note: 'Uses your signed-in agy account — no API key. One image at a time, about 30 seconds.' },
 ]
 
 const imageProviderIcon = (
@@ -102,12 +109,14 @@ const SEARCH_PROVIDER_LABELS: Record<string, string> = {
 }
 
 const IMAGE_PROVIDER_LABELS: Record<string, string> = {
+  auto: 'Auto',
   gemini: 'NanoBanana',
   dalle: 'DALL·E',
   stability: 'Stability',
   ideogram: 'Ideogram',
   replicate: 'Replicate',
   bfl: 'FLUX',
+  agy: 'agy',
 }
 
 const VIDEO_PROVIDER_LABELS: Record<string, string> = {
@@ -121,6 +130,8 @@ interface GeneralTabProps {
   setCustomGemini: (val: string) => void
   customOpenAI: string
   setCustomOpenAI: (val: string) => void
+  customOpenCode: string
+  setCustomOpenCode: (val: string) => void
   customOpenRouter: string
   setCustomOpenRouter: (val: string) => void
   customDeepSeek: string
@@ -139,6 +150,7 @@ interface GeneralTabProps {
   dynamicGeminiModels?: string[]
   dynamicAnthropicModels?: string[]
   dynamicOpenAIModels?: string[]
+  dynamicOpenCodeModels?: string[]
   dynamicOpenRouterModels?: string[]
   dynamicDeepSeekModels?: string[]
   dynamicLocalModels?: string[]
@@ -163,6 +175,8 @@ export default function GeneralTab({
   setCustomGemini,
   customOpenAI,
   setCustomOpenAI,
+  customOpenCode,
+  setCustomOpenCode,
   customOpenRouter,
   setCustomOpenRouter,
   customDeepSeek,
@@ -179,6 +193,7 @@ export default function GeneralTab({
   dynamicGeminiModels = [...GEMINI_MODELS],
   dynamicAnthropicModels = [...ANTHROPIC_MODELS],
   dynamicOpenAIModels = [...OPENAI_MODELS],
+  dynamicOpenCodeModels = [...OPENCODE_MODELS],
   dynamicOpenRouterModels = [...OPENROUTER_MODELS],
   dynamicDeepSeekModels = [...DEEPSEEK_MODELS],
   dynamicLocalModels = [...LOCAL_MODELS],
@@ -272,8 +287,13 @@ export default function GeneralTab({
     }
     if (providerId === 'openai') {
       const mode = config.openaiAuthMethod || 'api_key'
-      if (mode !== 'api_key') return Boolean(providerAuthStatuses.openai?.ready)
+      if (mode === 'cli') return Boolean(providerAuthStatuses.openai?.ready)
       return Boolean(config.openaiApiKey?.trim())
+    }
+    if (providerId === 'opencode') {
+      const mode = config.opencodeAuthMethod || 'cli'
+      if (mode === 'api_key') return Boolean(config.opencodeApiKey?.trim())
+      return Boolean(providerAuthStatuses.opencode?.ready)
     }
     if (providerId === 'openrouter') return Boolean(config.openrouterApiKey?.trim())
     if (providerId === 'deepseek') return Boolean(config.deepseekApiKey?.trim())
@@ -393,6 +413,7 @@ export default function GeneralTab({
                   { id: 'gemini', label: aiProviderLabel('gemini'), title: 'Google Gemini (Cloud)' },
                   { id: 'anthropic', label: aiProviderLabel('anthropic'), title: 'Anthropic Claude' },
                   { id: 'openai', label: aiProviderLabel('openai'), title: 'OpenAI' },
+                  { id: 'opencode', label: aiProviderLabel('opencode'), title: 'OpenCode (Zen API / CLI Bridge)' },
                   { id: 'openrouter', label: aiProviderLabel('openrouter'), title: 'OpenRouter' },
                   { id: 'deepseek', label: aiProviderLabel('deepseek'), title: 'DeepSeek' },
                   { id: 'ollama', label: aiProviderLabel('ollama'), title: 'Ollama (Local / Private)' },
@@ -451,6 +472,7 @@ export default function GeneralTab({
               const activeModelRaw = (
                 config.aiProvider === 'gemini' ? config.geminiModel :
                 config.aiProvider === 'openai' ? config.openaiModel :
+                config.aiProvider === 'opencode' ? config.opencodeModel :
                 config.aiProvider === 'anthropic' ? config.anthropicModel :
                 config.aiProvider === 'deepseek' ? config.deepseekModel :
                 config.aiProvider === 'ollama' ? config.ollamaModel :
@@ -615,6 +637,7 @@ export default function GeneralTab({
                 if (config.aiProvider === 'gemini') return config.geminiModel || 'gemini-2.5-flash'
                 if (config.aiProvider === 'anthropic') return config.anthropicModel || 'claude-sonnet-5'
                 if (config.aiProvider === 'openai') return config.openaiModel || 'gpt-5.6-luna'
+                if (config.aiProvider === 'opencode') return config.opencodeModel || (config.opencodeAuthMethod === 'api_key' ? 'big-pickle' : 'opencode')
                 if (config.aiProvider === 'openrouter') return config.openrouterModel || 'openai/gpt-5.6-terra'
                 if (config.aiProvider === 'deepseek') return config.deepseekModel || 'deepseek-chat'
                 if (config.aiProvider === 'local_openai') return config.localModelName || 'local-model'
@@ -1002,9 +1025,10 @@ export default function GeneralTab({
                 )}
                 <ProviderAuthSelector
                   provider="openai"
+                  supportedMethods={['api_key', 'cli']}
                   authMethod={(config.openaiAuthMethod || 'api_key') as AuthMethodValue}
                   status={providerAuthStatuses.openai}
-                  onChangeAuthMethod={(method) => updateField('openaiAuthMethod', method)}
+                  onChangeAuthMethod={(method) => updateField('openaiAuthMethod', method as 'api_key' | 'cli')}
                   onStatusUpdated={refreshProviderAuthStatuses}
                 >
                   <div className="setting-row">
@@ -1014,6 +1038,107 @@ export default function GeneralTab({
                       onChange={(value) => updateField('openaiApiKey', value)}
                       placeholder="Enter OpenAI API Key..."
                     />
+                  </div>
+                </ProviderAuthSelector>
+              </div>
+            </div>
+
+            {/* OpenCode (Zen API / CLI Bridge) Card */}
+            <div className={`provider-card ${config.aiProvider === 'opencode' ? 'active-provider' : ''}`}>
+              <div className="provider-card-header">
+                <div className="provider-card-title">
+                  <SettingsProviderLogo provider="opencode" />
+                  OpenCode
+                  {(() => {
+                    const b = providerAuthBadge('opencode', config)
+                    return b ? (
+                      <span
+                        className="provider-auth-mode-badge"
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: b.method === 'api_key' ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(16,185,129,0.45)',
+                          background: b.method === 'api_key' ? 'rgba(148,163,184,0.12)' : 'rgba(16,185,129,0.14)',
+                          color: b.method === 'api_key' ? 'inherit' : '#34d399',
+                        }}
+                      >
+                        {b.fullLabel}
+                      </span>
+                    ) : null
+                  })()}
+                </div>
+                <div className="provider-card-actions">
+                  {config.aiProvider === 'opencode' ? (
+                    <span className="provider-active-badge">Active</span>
+                  ) : (
+                    <button type="button" className="btn-secondary btn-small" onClick={() => updateField('aiProvider', 'opencode')}>
+                      Set active
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="provider-card-body">
+                <div className="setting-row">
+                  <label>OpenCode Model</label>
+                  <SearchableModelCombobox
+                    value={
+                      !config.opencodeModel
+                        ? ''
+                        : dynamicOpenCodeModels.includes(config.opencodeModel)
+                          ? config.opencodeModel
+                          : 'custom'
+                    }
+                    models={dynamicOpenCodeModels}
+                    onChange={(val) => updateField('opencodeModel', val)}
+                    onCustomChange={(val) => {
+                      setCustomOpenCode(val)
+                      updateField('opencodeModel', 'custom')
+                    }}
+                    customValue={customOpenCode}
+                    placeholder={
+                      (config.opencodeAuthMethod || 'cli') === 'api_key'
+                        ? 'big-pickle (or search Zen models...)'
+                        : 'OpenCode default (or search provider/model...)'
+                    }
+                  />
+                </div>
+                {((config.opencodeModel && !dynamicOpenCodeModels.includes(config.opencodeModel)) || config.opencodeModel === 'custom') && (
+                  <div className="setting-row">
+                    <label>Custom OpenCode model</label>
+                    <input
+                      type="text"
+                      value={customOpenCode}
+                      onChange={(e) => { setCustomOpenCode(e.target.value); updateField('opencodeModel', 'custom') }}
+                      placeholder={
+                        (config.opencodeAuthMethod || 'cli') === 'api_key'
+                          ? 'e.g. big-pickle, claude-sonnet-4-5, gpt-5.4, gemini-3.5-flash'
+                          : 'e.g. opencode/big-pickle or anthropic/claude-sonnet-4-5'
+                      }
+                    />
+                  </div>
+                )}
+                <ProviderAuthSelector
+                  provider="opencode"
+                  supportedMethods={['api_key', 'cli']}
+                  authMethod={(config.opencodeAuthMethod || 'cli') as AuthMethodValue}
+                  status={providerAuthStatuses.opencode}
+                  onChangeAuthMethod={(method) => updateField('opencodeAuthMethod', method as 'api_key' | 'cli')}
+                  onStatusUpdated={refreshProviderAuthStatuses}
+                >
+                  <div className="setting-row">
+                    <label>OpenCode Zen API Key</label>
+                    <ApiKeyInput
+                      value={config.opencodeApiKey}
+                      onChange={(value) => updateField('opencodeApiKey', value)}
+                      placeholder="Enter OpenCode Zen API Key (OPENCODE_API_KEY)..."
+                    />
+                  </div>
+                  <div className="setting-hint" style={{ fontSize: '12px', opacity: 0.72, marginTop: '-4px' }}>
+                    Supports <code>OPENCODE_API_KEY</code> — get a key at{' '}
+                    <a href="https://opencode.ai/console" target="_blank" rel="noreferrer">opencode.ai/console</a>.
                   </div>
                 </ProviderAuthSelector>
               </div>
@@ -1487,7 +1612,7 @@ export default function GeneralTab({
                         />
                       </div>
                     ) : (
-                      <p className="hint">Uses your {prov.sharedKey} API key — no extra key needed.</p>
+                      <p className="hint">{prov.note ?? `Uses your ${prov.sharedKey} API key — no extra key needed.`}</p>
                     )}
                   </div>
                 </div>

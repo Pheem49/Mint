@@ -11,8 +11,6 @@
   gap: 8px;
   align-items: center;
   background: var(--chrome-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border-bottom: 1px solid var(--border);
   box-shadow: none;
   z-index: 10;

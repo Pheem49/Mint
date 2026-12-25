@@ -37,6 +37,7 @@ pub(super) async fn stream_chat_with_network_retry(
                     id: thought_id.to_owned(),
                     delta,
                     elapsed_ms: thought_started.elapsed().as_millis() as u64,
+                    subagent: None,
                 });
             }
             ChatStreamEvent::TextDelta { delta } if allow_final_stream => {
@@ -66,12 +67,13 @@ pub(super) async fn stream_chat_with_network_retry(
                 call_id,
                 action,
                 input,
+                subagent,
             } => {
                 progress(AgentProgress::ToolStart {
                     call_id: Some(call_id),
                     action,
                     input,
-                    subagent: None,
+                    subagent,
                 });
             }
             ChatStreamEvent::ExternalToolEnd {
@@ -81,8 +83,9 @@ pub(super) async fn stream_chat_with_network_retry(
                 result,
                 success,
                 elapsed_ms,
+                subagent,
             } => {
-                if success && action == "view_image" {
+                if success && action == "view_image" && subagent.is_none() {
                     if let Some(outcome) = persist_external_viewed_image(&call_id, &input, request)
                     {
                         if !outcome.artifacts.is_empty() {
@@ -99,6 +102,7 @@ pub(super) async fn stream_chat_with_network_retry(
                 } else {
                     crate::integrations::mcp_result::ToolStatus::Failed
                 };
+                let is_root = subagent.is_none();
                 progress(AgentProgress::ToolEnd {
                     call_id: Some(call_id),
                     elapsed_ms,
@@ -106,12 +110,43 @@ pub(super) async fn stream_chat_with_network_retry(
                     action: action.clone(),
                     input: input.clone(),
                     result,
-                    subagent: None,
+                    subagent,
                 });
-                on_stream_chunk(AgentStreamChunk::ExternalToolCompleted {
-                    action,
-                    input,
-                    success,
+                if is_root {
+                    on_stream_chunk(AgentStreamChunk::ExternalToolCompleted {
+                        action,
+                        input,
+                        success,
+                    });
+                }
+            }
+            ChatStreamEvent::ExternalSubagentStarted {
+                subagent,
+                profile,
+                task,
+            } => {
+                progress(AgentProgress::SubagentStarted {
+                    subagent,
+                    profile,
+                    task,
+                    subagent_id: None,
+                    background: false,
+                });
+            }
+            ChatStreamEvent::ExternalSubagentFinished {
+                subagent,
+                status,
+                elapsed_ms,
+                steps,
+                summary_preview,
+            } => {
+                progress(AgentProgress::SubagentFinished {
+                    subagent,
+                    status,
+                    elapsed_ms,
+                    steps,
+                    summary_preview,
+                    subagent_id: None,
                 });
             }
             ChatStreamEvent::ExternalThought {
@@ -123,6 +158,20 @@ pub(super) async fn stream_chat_with_network_retry(
                     id: Some(id),
                     thought,
                     elapsed_ms,
+                    subagent: None,
+                });
+            }
+            ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
+                progress(AgentProgress::Thought {
+                    thought: text,
+                    subagent: None,
+                });
+            }
+            ChatStreamEvent::ContextCompaction { status, message } => {
+                progress(AgentProgress::ContextCompaction {
+                    subagent: None,
+                    status,
+                    message,
                 });
             }
             _ => {}

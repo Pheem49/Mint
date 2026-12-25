@@ -5,7 +5,7 @@ pub(super) async fn fetch_models_for_provider_async(
     provider: &str,
 ) -> Vec<String> {
     match provider {
-        "anthropic" | "openai" | "deepseek" | "openrouter" | "local_openai" => {
+        "anthropic" | "openai" | "opencode" | "deepseek" | "openrouter" | "local_openai" => {
             mint_core::slash::models::model_options_for_provider_async(config, provider).await
         }
         "img_nanobanana" => {

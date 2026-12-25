@@ -214,9 +214,20 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
         ("POST", "/api/interactions/truncate") => {
             let chat_id =
                 query_param(query, "chatId").unwrap_or_else(|| DEFAULT_CONVERSATION_ID.to_owned());
-            let from_id = query_param(query, "fromId")
+            // Everything from this id on is deleted, so a missing or placeholder
+            // id must not fall through to "delete the whole conversation".
+            let Some(from_id) = query_param(query, "fromId")
                 .and_then(|id| id.parse::<i64>().ok())
-                .unwrap_or(0);
+                .filter(|id| *id > 0)
+            else {
+                send_json_response(
+                    socket,
+                    "400 Bad Request",
+                    "{\"status\":\"error\",\"error\":\"fromId must be a positive id\"}",
+                )
+                .await;
+                return;
+            };
             let result =
                 with_memory(move |memory| memory.truncate_interactions_from(&chat_id, from_id))
                     .await;

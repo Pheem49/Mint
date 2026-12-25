@@ -1,6 +1,62 @@
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
+
+const SKILLS_SUGGESTION_TTL: Duration = Duration::from_secs(3);
+const MENTIONS_SUGGESTION_TTL: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct ComposerSuggestionCache {
+    skills: Option<(PathBuf, Instant, Vec<(String, String)>)>,
+    mentions: Option<(PathBuf, String, Instant, Vec<(String, String)>)>,
+}
+
+static COMPOSER_SUGGESTION_CACHE: LazyLock<Mutex<ComposerSuggestionCache>> =
+    LazyLock::new(|| Mutex::new(ComposerSuggestionCache::default()));
+
+fn cached_skills_for_dir(current_dir: &Path) -> Vec<(String, String)> {
+    if let Ok(guard) = COMPOSER_SUGGESTION_CACHE.lock()
+        && let Some((dir, ts, items)) = &guard.skills
+        && dir == current_dir
+        && ts.elapsed() < SKILLS_SUGGESTION_TTL
+    {
+        return items.clone();
+    }
+    let items: Vec<(String, String)> = super::load_all_available_skills(current_dir)
+        .into_iter()
+        .map(|skill| (skill.name, skill.description.unwrap_or_default()))
+        .collect();
+    if let Ok(mut guard) = COMPOSER_SUGGESTION_CACHE.lock() {
+        guard.skills = Some((current_dir.to_path_buf(), Instant::now(), items.clone()));
+    }
+    items
+}
+
+fn cached_mentions_for_query(query: &str, current_dir: &Path) -> Vec<(String, String)> {
+    if let Ok(guard) = COMPOSER_SUGGESTION_CACHE.lock()
+        && let Some((dir, q, ts, items)) = &guard.mentions
+        && dir == current_dir
+        && q == query
+        && ts.elapsed() < MENTIONS_SUGGESTION_TTL
+    {
+        return items.clone();
+    }
+    let items: Vec<(String, String)> = super::collect_mention_candidates(query, current_dir)
+        .into_iter()
+        .map(|candidate| (candidate.label, candidate.description))
+        .collect();
+    if let Ok(mut guard) = COMPOSER_SUGGESTION_CACHE.lock() {
+        guard.mentions = Some((
+            current_dir.to_path_buf(),
+            query.to_string(),
+            Instant::now(),
+            items.clone(),
+        ));
+    }
+    items
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CollapsedPaste {
@@ -113,15 +169,10 @@ pub(crate) fn match_composer_suggestions(
     }
     if before.starts_with('$') && !before.contains(char::is_whitespace) {
         let prefix = before[1..].to_lowercase();
-        return super::load_all_available_skills(current_dir)
+        return cached_skills_for_dir(current_dir)
             .into_iter()
-            .filter(|skill| skill.name.to_lowercase().starts_with(&prefix))
-            .map(|skill| {
-                (
-                    format!("${}", skill.name),
-                    skill.description.unwrap_or_default(),
-                )
-            })
+            .filter(|(name, _)| name.to_lowercase().starts_with(&prefix))
+            .map(|(name, desc)| (format!("${name}"), desc))
             .collect();
     }
     let start = chars[..cursor]
@@ -130,10 +181,7 @@ pub(crate) fn match_composer_suggestions(
         .map_or(0, |index| index + 1);
     if chars.get(start) == Some(&'@') {
         let query: String = chars[start..cursor].iter().collect();
-        return super::collect_mention_candidates(&query, current_dir)
-            .into_iter()
-            .map(|candidate| (candidate.label, candidate.description))
-            .collect();
+        return cached_mentions_for_query(&query, current_dir);
     }
     Vec::new()
 }

@@ -1,6 +1,6 @@
 import type { ArtifactFile } from '../../utils/artifacts'
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
-import { X } from 'lucide-react'
+import { memo, useEffect, useMemo, useState, type DragEvent as ReactDragEvent } from 'react'
+import ImageDialog from '../ui/ImageDialog'
 import type { AgentProgress } from '../../types'
 import { isUserAttachmentMirrorPath, viewedImagesFrom, type ViewedImageItem } from '../../utils/viewedImages'
 import { resolveWorkspaceRelativePath, setWorkspaceDragData } from '../../utils/workspaceDrag'
@@ -23,7 +23,6 @@ export function ViewedImage({
   const [src, setSrc] = useState(image.src || '')
   const [broken, setBroken] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     if (image.src) {
@@ -48,10 +47,6 @@ export function ViewedImage({
       }
     }
   }, [image.src, image.artifactId, chatId])
-
-  useEffect(() => {
-    if (expanded) dialog.current?.showModal()
-  }, [expanded])
 
   const handleOpen = () => {
     if (onOpenArtifact && src) {
@@ -106,21 +101,7 @@ export function ViewedImage({
             </span>
           </button>
         )}
-        <dialog
-          ref={dialog}
-          className="viewed-image-dialog"
-          aria-label={`Image preview: ${image.name}`}
-          onClose={() => setExpanded(false)}
-          onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}
-        >
-          <header>
-            <span title={image.path}>{image.name}</span>
-            <button type="button" aria-label="Close image preview" onClick={() => dialog.current?.close()}>
-              <X size={18} />
-            </button>
-          </header>
-          {expanded && src && <img src={src} alt={image.name} />}
-        </dialog>
+        {expanded && src && <ImageDialog src={src} name={image.name} title={image.path} onClose={() => setExpanded(false)} />}
       </figure>
     )
   }
@@ -146,11 +127,7 @@ export function ViewedImage({
         />
       </button>}
     <figcaption title={image.path}>{image.name}</figcaption>
-    <dialog ref={dialog} className="viewed-image-dialog" aria-label={`Image preview: ${image.name}`}
-      onClose={() => setExpanded(false)} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}>
-      <header><span title={image.path}>{image.name}</span><button type="button" aria-label="Close image preview" onClick={() => dialog.current?.close()}><X size={18} /></button></header>
-      {expanded && src && <img src={src} alt={image.name} />}
-    </dialog>
+    {expanded && src && <ImageDialog src={src} name={image.name} title={image.path} onClose={() => setExpanded(false)} />}
   </figure>
 }
 

@@ -1,9 +1,8 @@
-const ANSI_BLUE: &str = crate::terminal_theme::ANSI_BLUE;
-
 use super::*;
 
 mod branch_plan;
 mod companion;
+mod coop;
 mod handlers;
 mod mcp_ui;
 #[cfg(test)]
@@ -234,7 +233,9 @@ pub async fn handle_slash_command(
     // Check CLI-specific commands and interactive bare wizards first:
     let is_cli_only_or_wizard = matches!(
         cmd,
-        "/plan"
+        "/co-op"
+            | "/coop"
+            | "/plan"
             | "/thought"
             | "/think"
             | "/resume"

@@ -20,6 +20,13 @@ export interface SlashSuggestionsHandle {
   handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
 }
 
+export interface ExtraMentionItem {
+  label: string
+  desc: string
+  kind?: 'agent' | 'context' | 'mcp'
+  color?: string
+}
+
 interface Props {
   /** Current composer text. */
   message: string
@@ -30,6 +37,10 @@ interface Props {
   workspacePath?: string
   /** `settingsConfig.mcpServers` — `{ [name]: { disabled?: boolean } }`. */
   mcpServers?: Record<string, { disabled?: boolean } | undefined>
+  /** Extra `@` mention items (e.g. Co-op agents like `@atlas`, `@all`). */
+  extraMentions?: ExtraMentionItem[]
+  /** Restrict active suggestion modes (defaults to all: slash, skill, at). */
+  modes?: Array<'slash' | 'skill' | 'at'>
   /** The composer textarea, so an outside-click that lands on it doesn't dismiss. */
   anchorRef: RefObject<HTMLTextAreaElement | null>
   /** While true the menu is fully inert (used during history browsing). */
@@ -49,7 +60,8 @@ const CATEGORY_LABEL: Record<(typeof CATEGORY_ORDER)[number], string> = {
 interface ContextItem {
   label: string
   desc: string
-  kind: 'context' | 'plugin'
+  kind: 'agent' | 'context' | 'mcp'
+  color?: string
 }
 
 const BUILTIN_CONTEXTS: ContextItem[] = [
@@ -60,7 +72,7 @@ const BUILTIN_CONTEXTS: ContextItem[] = [
 ]
 
 const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function SlashSuggestions(
-  { message, onComplete, workspacePath, mcpServers, anchorRef, suppressed = false },
+  { message, onComplete, workspacePath, mcpServers, extraMentions, modes, anchorRef, suppressed = false },
   ref,
 ) {
   const [skills, setSkills] = useState<LearnedSkill[]>([])
@@ -72,14 +84,16 @@ const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function Slas
   const popupRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
+  const modeAllowed = (m: 'slash' | 'skill' | 'at') => !modes || modes.includes(m)
   const raw = message.replace(/^\s+/, '')
-  const mode: Mode = raw.startsWith('/')
-    ? 'slash'
-    : raw.startsWith('$')
-    ? 'skill'
-    : /@[\w\-./]*$/.test(message)
-    ? 'at'
-    : null
+  const mode: Mode =
+    raw.startsWith('/') && modeAllowed('slash')
+      ? 'slash'
+      : raw.startsWith('$') && modeAllowed('skill')
+      ? 'skill'
+      : /@[\w\-./]*$/.test(message) && modeAllowed('at')
+      ? 'at'
+      : null
 
   useEffect(() => {
     if (mode !== 'skill') return
@@ -130,19 +144,28 @@ const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function Slas
     return skills.filter((s) => s.name.toLowerCase().startsWith(q))
   }, [mode, raw, skills])
 
-  // ── @mention: builtins + enabled MCP servers, substring match ──
+  // ── @mention: Co-op agents + enabled MCP servers + builtins, substring match ──
   const atMatches = useMemo(() => {
     if (mode !== 'at') return [] as ContextItem[]
     const q = (message.match(/@([\w\-./]*)$/)?.[1] ?? '').toLowerCase()
+    const extras: ContextItem[] = (extraMentions ?? []).map((item) => ({
+      label: item.label.startsWith('@') ? item.label : `@${item.label}`,
+      desc: item.desc,
+      kind: item.kind ?? 'agent',
+      color: item.color,
+    }))
     const mcp: ContextItem[] = Object.entries(mcpServers ?? {})
       .filter(([, srv]) => srv?.disabled !== true)
       .map(([name]) => ({
         label: `@${name}`,
-        desc: 'Restrict this message to this MCP server / plugin',
-        kind: 'plugin' as const,
+        desc: 'Restrict this message to this MCP server',
+        kind: 'mcp' as const,
       }))
-    return [...mcp, ...BUILTIN_CONTEXTS].filter((c) => c.label.toLowerCase().includes(q))
-  }, [mode, message, mcpServers])
+    const base = extras.length > 0 ? extras : [...mcp, ...BUILTIN_CONTEXTS]
+    return base.filter(
+      (c) => c.label.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q),
+    )
+  }, [mode, message, mcpServers, extraMentions])
 
   // Flat, render-order list the keyboard walks over.
   const flat: Array<SlashCommand | LearnedSkill | ContextItem> =
@@ -293,7 +316,13 @@ const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function Slas
   return (
     <div className="slash-suggestions-popup" ref={popupRef}>
       <div className="slash-suggestions-header">
-        {mode === 'slash' ? 'Slash Commands' : mode === 'skill' ? 'Learned Skills' : 'Context Mentions'}
+        {mode === 'slash'
+          ? 'Slash Commands'
+          : mode === 'skill'
+          ? 'Learned Skills'
+          : atMatches.length > 0 && atMatches.every((m) => m.kind === 'agent')
+          ? 'Teammates'
+          : 'Context Mentions'}
         <span className="slash-suggestions-count">{headerLabel}</span>
       </div>
       <div className="slash-suggestions-list" ref={listRef} role="listbox" aria-label={mode === 'slash' ? 'Slash commands' : mode === 'skill' ? 'Skills' : 'Context mentions'}>
@@ -335,7 +364,13 @@ const SlashSuggestions = forwardRef<SlashSuggestionsHandle, Props>(function Slas
 
         {mode === 'at' &&
           atMatches.map((item, idx) =>
-            row(item, idx, item.label, item.desc, item.kind === 'plugin' ? '[Plugin]' : '[Context]'),
+            row(
+              item,
+              idx,
+              item.label,
+              item.desc,
+              item.kind === 'mcp' ? '[MCP]' : item.kind === 'agent' ? '[Agent]' : '[Context]',
+            ),
           )}
       </div>
       <div className="slash-suggestions-hint">↑↓ select · Tab complete · Enter send · Esc close</div>

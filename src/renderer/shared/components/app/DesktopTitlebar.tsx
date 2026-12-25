@@ -68,18 +68,40 @@ export default function DesktopTitlebar({
 
   useEffect(() => {
     let mounted = true
+    let unlistenResize: (() => void) | undefined
     void import('@tauri-apps/api/window')
       .then(async ({ getCurrentWindow }) => {
         const currentWindow = getCurrentWindow()
-        const [maximized, fullscreen] = await Promise.all([currentWindow.isMaximized(), currentWindow.isFullscreen()])
+        const syncWindowState = async () => {
+          const [maximized, fullscreen] = await Promise.all([currentWindow.isMaximized(), currentWindow.isFullscreen()])
+          if (mounted) {
+            setIsMaximized(maximized)
+            setIsFullscreen(fullscreen)
+          }
+        }
+        await syncWindowState()
+        const unlisten = await currentWindow.onResized(() => {
+          void syncWindowState()
+        })
         if (mounted) {
-          setIsMaximized(maximized)
-          setIsFullscreen(fullscreen)
+          unlistenResize = unlisten
+        } else {
+          unlisten()
         }
       })
       .catch(() => {})
-    return () => { mounted = false }
+    return () => {
+      mounted = false
+      unlistenResize?.()
+    }
   }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.windowMaximized = String(isMaximized || isFullscreen)
+    return () => {
+      delete document.documentElement.dataset.windowMaximized
+    }
+  }, [isMaximized, isFullscreen])
 
   const minimizeWindow = () => {
     void import('@tauri-apps/api/window')

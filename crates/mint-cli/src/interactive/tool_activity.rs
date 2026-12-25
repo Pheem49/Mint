@@ -231,6 +231,26 @@ impl ToolActivity {
             {
                 return cmd;
             }
+        } else if self.action == "ask_user" {
+            if let Some(questions) = self.input.get("questions").and_then(Value::as_array) {
+                let first_q = questions.iter().find_map(|q| {
+                    q.get("question")
+                        .or_else(|| q.get("query"))
+                        .or_else(|| q.get("title"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                });
+                if let Some(first) = first_q {
+                    if questions.len() > 1 {
+                        return format!("{} questions: {first}", questions.len());
+                    }
+                    return first.to_string();
+                }
+            }
+            if let Some(q) = extract_field(&["query", "question", "title"]) {
+                return q;
+            }
         } else if matches!(
             self.action.as_str(),
             "web_search" | "search_code" | "knowledge_search"

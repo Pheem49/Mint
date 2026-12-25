@@ -197,10 +197,6 @@ fn generic_tool_label(action: &str, input: &serde_json::Value) -> (bool, String)
                 .unwrap_or("");
             (false, format!("[apply_patch] Patching file: {}...", path))
         }
-        "run_plugin" => {
-            let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            (false, format!("[run_plugin] Running plugin: {}...", name))
-        }
         "dispatch_agents" => {
             let tasks_len = input
                 .get("tasks")
@@ -389,7 +385,7 @@ fn tui_persistable_approval(
     }
 }
 
-fn tui_approval(
+pub(crate) fn tui_approval(
     tui: &crate::interactive::TuiHandle,
     approval: &AgentApproval,
     root: &Path,
@@ -460,18 +456,6 @@ fn tui_approval(
             root,
             permission_rules,
         ),
-        AgentApproval::RunPlugin { name, instruction } => {
-            let subject = format!("{name}: {instruction}");
-            tui_persistable_approval(
-                tui,
-                "run_plugin",
-                &subject,
-                "Run plugin",
-                format!("Plugin: {name}\n\n{instruction}"),
-                root,
-                permission_rules,
-            )
-        }
         AgentApproval::McpTool {
             server,
             tool,
@@ -490,17 +474,39 @@ fn tui_approval(
             }
         }
         AgentApproval::UserApproval { title, prompt } => yes_no(title, prompt.to_owned()),
-        AgentApproval::EnterPlanMode { reason } => yes_no("Enter plan mode?", reason.to_owned()),
-        AgentApproval::ExitPlanMode { plan } => {
-            tui.push_plan(plan);
-            let outcome = yes_no(
-                "Review plan",
-                "Do you want to proceed with this plan?".to_string(),
-            );
+        AgentApproval::EnterPlanMode { reason } => {
+            let outcome = yes_no("Enter plan mode?", reason.to_owned());
             if outcome == ApprovalOutcome::Approved {
+                tui.set_plan_mode(true);
+            }
+            outcome
+        }
+        AgentApproval::ExitPlanMode { plan } => {
+            let (choice, plan_title) = tui.review_plan_popup(plan);
+            let outcome = match choice {
+                Some(0) => ApprovalOutcome::Approved,
+                Some(1) => match tui.prompt_text(
+                    "Plan feedback",
+                    "Tell Mint what to change or add in this plan",
+                ) {
+                    Some(feedback) if !feedback.trim().is_empty() => {
+                        ApprovalOutcome::Intercepted(feedback.trim().to_owned())
+                    }
+                    _ => ApprovalOutcome::Denied,
+                },
+                _ => ApprovalOutcome::Denied,
+            };
+            if outcome == ApprovalOutcome::Approved {
+                tui.set_plan_mode(false);
                 match save_plan_file(root, plan) {
-                    Ok(path) => tui.push_notice(format!("Plan saved to {}", path.display())),
-                    Err(error) => tui.push_notice(format!("Could not save plan: {error}")),
+                    Ok(path) => tui.push_notice(format!(
+                        "✓ Proceeded with {plan_title} · saved to {}",
+                        path.display()
+                    )),
+                    Err(error) => {
+                        tui.push_notice(format!("✓ Proceeded with {plan_title}"));
+                        tui.push_notice(format!("Could not save plan: {error}"));
+                    }
                 }
             }
             outcome
@@ -510,41 +516,21 @@ fn tui_approval(
             options,
             header,
             multi_select,
+            questions,
         } => {
-            let title = header.as_deref().unwrap_or("Mint needs your input");
-            if options.is_empty() {
-                tui.prompt_text(title, question)
-                    .map(ApprovalOutcome::Intercepted)
-                    .unwrap_or(ApprovalOutcome::Denied)
+            let items = if !questions.is_empty() {
+                questions.clone()
             } else {
-                let labels = options
-                    .iter()
-                    .map(|option| match &option.description {
-                        Some(description) => format!("{} — {description}", option.label),
-                        None => option.label.clone(),
-                    })
-                    .collect::<Vec<_>>();
-                if *multi_select {
-                    let selected = tui.choose_many(title, question, labels);
-                    let answer = selected
-                        .into_iter()
-                        .filter_map(|index| options.get(index))
-                        .map(|option| option.label.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    if answer.is_empty() {
-                        ApprovalOutcome::Denied
-                    } else {
-                        ApprovalOutcome::Intercepted(answer)
-                    }
-                } else {
-                    let choice = tui.choose(title, question, labels);
-                    choice
-                        .and_then(|choice| options.get(choice))
-                        .map(|option| ApprovalOutcome::Intercepted(option.label.clone()))
-                        .unwrap_or(ApprovalOutcome::Denied)
-                }
-            }
+                vec![mint_core::AskUserQuestion {
+                    question: question.clone(),
+                    options: options.clone(),
+                    header: header.clone(),
+                    multi_select: *multi_select,
+                }]
+            };
+            tui.prompt_ask_user(items)
+                .map(ApprovalOutcome::Intercepted)
+                .unwrap_or(ApprovalOutcome::Denied)
         }
     })
 }
@@ -900,27 +886,6 @@ pub async fn run_code_agent_with_options(
                     print_approval_card("Note Creation", &[("Path", path)]);
                 },
             ),
-            AgentApproval::RunPlugin { name, instruction } => {
-                // Scope the persisted rule to the exact instruction the user
-                // reviewed (matching the write_file/run_shell pattern, which
-                // persist on the literal path/command) so "Always allow"
-                // can't be reused to auto-approve a differently-worded,
-                // possibly far more dangerous instruction to the same plugin.
-                let subject = format!("{name}: {instruction}");
-                confirm_with_persistence(
-                    "run_plugin",
-                    &subject,
-                    root,
-                    &mut permission_rules,
-                    &approve_approval_active,
-                    || {
-                        print_approval_card(
-                            "Plugin Execution",
-                            &[("Plugin", name), ("Detail", instruction)],
-                        );
-                    },
-                )
-            }
             AgentApproval::McpTool {
                 server,
                 tool,
@@ -944,10 +909,12 @@ pub async fn run_code_agent_with_options(
                         description: Some(
                             "Persist — future calls to this server run without asking".into(),
                         ),
+                        recommended: false,
                     },
                     AskUserOption {
                         label: "No".into(),
                         description: None,
+                        recommended: false,
                     },
                 ];
                 match run_option_picker(&options)? {
@@ -994,38 +961,102 @@ pub async fn run_code_agent_with_options(
                 options,
                 header,
                 multi_select,
+                questions,
             } => {
-                let header = header.as_deref().filter(|h| !h.trim().is_empty());
-                if options.is_empty() {
-                    print_ask_user_header(question, header, "Enter to submit · Esc to decline");
-                    print!("  Answer (leave empty to decline): ");
-                    let _ = io::stdout().flush();
-                    let mut answer = String::new();
-                    match std::io::stdin().read_line(&mut answer) {
-                        Ok(_) => {
-                            let trimmed = answer.trim();
-                            if trimmed.is_empty() {
-                                Ok(ApprovalOutcome::Denied)
-                            } else {
-                                Ok(ApprovalOutcome::Intercepted(trimmed.to_owned()))
+                let ask_single = |q: &str,
+                                  opts: &[mint_core::AskUserOption],
+                                  hdr: Option<&str>,
+                                  multi: bool|
+                 -> Result<ApprovalOutcome, String> {
+                    if opts.is_empty() {
+                        print_ask_user_header(q, hdr, "Enter to submit · Esc to decline");
+                        print!("  Answer (leave empty to decline): ");
+                        let _ = io::stdout().flush();
+                        let mut answer = String::new();
+                        match std::io::stdin().read_line(&mut answer) {
+                            Ok(_) => {
+                                let trimmed = answer.trim();
+                                if trimmed.is_empty() {
+                                    Ok(ApprovalOutcome::Denied)
+                                } else {
+                                    Ok(ApprovalOutcome::Intercepted(trimmed.to_owned()))
+                                }
+                            }
+                            Err(error) => Err(error.to_string()),
+                        }
+                    } else if multi {
+                        print_ask_user_header(
+                            q,
+                            hdr,
+                            "Enter to select · Space to toggle · \u{2191}/\u{2193} to navigate · Esc to cancel",
+                        );
+                        run_multi_option_picker(opts)
+                    } else {
+                        print_ask_user_header(
+                            q,
+                            hdr,
+                            "Enter to select · \u{2191}/\u{2193} to navigate · Esc to cancel",
+                        );
+                        run_option_picker(opts)
+                    }
+                };
+
+                if questions.len() > 1 {
+                    let total = questions.len();
+                    let mut answers: Vec<Option<String>> = vec![None; total];
+                    let mut idx = 0usize;
+                    let mut cancelled = false;
+                    while idx < total {
+                        let q = &questions[idx];
+                        let step_header = match q.header.as_deref().filter(|h| !h.trim().is_empty())
+                        {
+                            Some(h) => format!("({}/{total}) {h}", idx + 1),
+                            None => format!("Question {}/{total}", idx + 1),
+                        };
+                        match ask_single(
+                            &q.question,
+                            &q.options,
+                            Some(&step_header),
+                            q.multi_select,
+                        )? {
+                            ApprovalOutcome::Intercepted(ans) => {
+                                answers[idx] = Some(ans);
+                                idx += 1;
+                            }
+                            ApprovalOutcome::Approved => {
+                                answers[idx] = Some("Approved".to_string());
+                                idx += 1;
+                            }
+                            ApprovalOutcome::Denied => {
+                                if idx == 0 {
+                                    cancelled = true;
+                                    break;
+                                }
+                                // Esc on Q2+ steps back to previous question
+                                idx -= 1;
                             }
                         }
-                        Err(error) => Err(error.to_string()),
                     }
-                } else if *multi_select {
-                    print_ask_user_header(
-                        question,
-                        header,
-                        "Enter to select · Space to toggle · \u{2191}/\u{2193} to navigate · Esc to cancel",
-                    );
-                    run_multi_option_picker(options)
+                    if cancelled || answers.iter().all(Option::is_none) {
+                        Ok(ApprovalOutcome::Denied)
+                    } else {
+                        let pairs: Vec<serde_json::Value> = questions
+                            .iter()
+                            .zip(answers)
+                            .map(|(q, a)| {
+                                serde_json::json!({
+                                    "question": q.question,
+                                    "answer": a.unwrap_or_else(|| "Declined".to_string()),
+                                })
+                            })
+                            .collect();
+                        Ok(ApprovalOutcome::Intercepted(
+                            serde_json::to_string(&pairs).unwrap_or_default(),
+                        ))
+                    }
                 } else {
-                    print_ask_user_header(
-                        question,
-                        header,
-                        "Enter to select · \u{2191}/\u{2193} to navigate · Esc to cancel",
-                    );
-                    run_option_picker(options)
+                    let header = header.as_deref().filter(|h| !h.trim().is_empty());
+                    ask_single(question, options, header, *multi_select)
                 }
             }
         }
@@ -1199,8 +1230,12 @@ pub async fn run_code_agent_with_options(
                     render_live_status(&mut status);
                 }
             }
-            AgentProgress::Thought { thought } => {
-                if !options.fast_mode
+            AgentProgress::Thought { thought, subagent } => {
+                if subagent.is_some() {
+                    if let Some(tui) = &options.tui {
+                        tui.tool_progress(&AgentProgress::Thought { thought, subagent });
+                    }
+                } else if !options.fast_mode
                     && !progress_approval_active.load(Ordering::Relaxed)
                     && let Ok(mut status) = progress_live_status.lock()
                 {
@@ -1219,8 +1254,18 @@ pub async fn run_code_agent_with_options(
                 id,
                 delta,
                 elapsed_ms,
+                subagent,
             } => {
-                if !options.fast_mode {
+                if subagent.is_some() {
+                    if let Some(tui) = &options.tui {
+                        tui.tool_progress(&AgentProgress::ThinkingDelta {
+                            id,
+                            delta,
+                            elapsed_ms,
+                            subagent,
+                        });
+                    }
+                } else if !options.fast_mode {
                     let elapsed = Duration::from_millis(elapsed_ms);
                     let elapsed_str = crate::interactive::format_thought_elapsed(elapsed);
                     crate::interactive::append_thought_delta(&id, &delta, &elapsed_str);
@@ -1233,8 +1278,18 @@ pub async fn run_code_agent_with_options(
                 id,
                 thought,
                 elapsed_ms,
+                subagent,
             } => {
-                if !options.fast_mode
+                if subagent.is_some() {
+                    if let Some(tui) = &options.tui {
+                        tui.tool_progress(&AgentProgress::ExtendedThinking {
+                            id,
+                            thought,
+                            elapsed_ms,
+                            subagent,
+                        });
+                    }
+                } else if !options.fast_mode
                     && !progress_approval_active.load(Ordering::Relaxed)
                     && let Ok(mut status) = progress_live_status.lock()
                 {
@@ -1595,6 +1650,13 @@ pub async fn run_code_agent_with_options(
                 .or_else(|| (!status.draft.is_empty()).then(|| status.draft.iter().collect()));
         }
         clear_live_status(&mut status);
+    } else if let Some(tui) = options.tui.as_ref() {
+        if let Ok(mut out) = queued_out.lock() {
+            *out = tui.take_queued();
+        }
+        if let Ok(mut out) = draft_out.lock() {
+            *out = tui.draft();
+        }
     }
     let mut res = res.map_err(|e| anyhow!("{}", e))?;
     if let Ok(status) = live_status.lock() {

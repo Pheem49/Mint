@@ -11,6 +11,7 @@ pub mod agent;
 pub mod avatar_bridge;
 pub mod browser;
 pub mod companion;
+pub mod coop;
 pub mod cron;
 pub mod eval;
 pub mod git;
@@ -34,7 +35,9 @@ pub use agent::skill_inventory;
 pub use agent::skills;
 pub use agent::subagents;
 pub use agent::tasks;
+pub use agent::wiki;
 
+pub use media::api_error;
 pub use media::auto_shorts;
 pub use media::gemini_live;
 pub use media::image_gen;
@@ -56,8 +59,6 @@ pub use integrations::bridge_health;
 pub use integrations::hooks;
 pub use integrations::mcp;
 pub use integrations::mcp_result;
-pub use integrations::oauth;
-pub use integrations::plugins;
 pub use integrations::webhooks;
 
 pub use search::files;
@@ -90,8 +91,8 @@ pub use auth::{
 };
 pub use chat::{
     ChatError, ChatMessage, ChatRequest, ChatResponse, ChatRole, ChatStreamEvent, ContentBlock,
-    ToolCall, ToolSpec, send_chat, send_chat_with_fallback, stream_chat, stream_chat_events,
-    stream_chat_events_with_fallback, stream_chat_with_fallback,
+    ToolCall, ToolSpec, send_background_chat, send_chat, send_chat_with_fallback, stream_chat,
+    stream_chat_events, stream_chat_events_with_fallback, stream_chat_with_fallback,
 };
 
 pub use auto_shorts::{
@@ -107,9 +108,9 @@ pub use code_tools::{
 };
 pub use config::{
     AgentConfig, ConfigError, CustomProvider, CustomProviderHeader, CustomProviderModel,
-    MintConfig, PermissionDecision, PermissionRule, ToolCallingMode, config_path,
-    initialize_config, load_config, mint_config_dir, permission_decision_for, save_config,
-    set_config_value,
+    DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD, MintConfig, PermissionDecision, PermissionRule,
+    ToolCallingMode, config_path, initialize_config, load_config, mint_config_dir,
+    permission_decision_for, save_config, set_config_value,
 };
 pub use cron::{
     CronError, CronJob, CronJobDraft, CronStore, localize_schedule, start_cron_scheduler,
@@ -147,7 +148,7 @@ pub use linked_folders::{
     LinkedFolder, LinkedFolderDraft, LinkedFolderError, LinkedFolderNote, LinkedFolderStatus,
     add_linked_folder, configured_linked_folders, linked_folder_status, list_linked_folder_notes,
     list_linked_folders, read_linked_folder_note, refresh_linked_folder, remove_linked_folder,
-    save_linked_folder_note, spawn_linked_folder_note,
+    save_linked_folder_note, spawn_linked_folder_note, update_linked_folder_description,
 };
 pub use mcp::{
     McpError, McpRegistryArgInput, McpRegistryEntry, McpRegistryEnvVar, McpServer, add_mcp_server,
@@ -172,9 +173,10 @@ pub use mic_transcribe::{
 };
 pub use orchestration::{
     ActivePlan, AgentApproval, AgentProgress, AgentResult, ApprovalOutcome, AskUserOption,
-    ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError, PlanTaskItem,
-    RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task, compact_agent_progress,
-    discard_worktree_task, get_worktree_task_diff, is_dummy_value, list_worktree_tasks,
+    AskUserQuestion, ExecutionEvidence, ExecutionState, MCP_ALLOW_ALL_SENTINEL, OrchestrationError,
+    PlanTaskItem, RunTelemetrySummary, ToolExecutionRecord, cancel_worktree_task,
+    compact_agent_progress, discard_worktree_task, format_turn_failure_message,
+    get_worktree_task_diff, is_dummy_value, is_rate_limit_error, list_worktree_tasks,
     merge_worktree_task, orchestrate_agent_loop, orchestrate_chat,
     orchestrate_chat_events_with_fallback, orchestrate_chat_stream,
     orchestrate_chat_stream_with_fallback, orchestrate_chat_with_fallback, start_worktree_task,
@@ -183,10 +185,6 @@ pub use orchestration::{
 pub use pictures::{
     PictureEntry, PictureError, delete_saved_picture, list_saved_pictures, parse_data_uri,
     save_chat_images, save_sent_image,
-};
-pub use plugins::{
-    NativePlugin, PluginError, execute_native_plugin, native_plugin_enabled, native_plugins,
-    set_native_plugin_enabled_in,
 };
 pub use repo_map::{RepoMapSummary, generate_repo_map};
 pub use safety::{
@@ -241,6 +239,11 @@ pub use video_edit::{
 };
 pub use video_gen::{VideoGenError, VideoGenRequest, VideoGenResponse, generate_video};
 pub use weather::{WeatherError, WeatherReport, weather};
+pub use wiki::{
+    MigrationReport, WikiError, WikiInboxItem, WikiOverview, WikiPage, WikiPageSummary,
+    WikiProfile, WikiSearchHit, WikiStore, WikiStructuralLint, default_wiki_path,
+    detect_repo_wiki_path, migrate_from_sqlite_if_needed, resolve_wiki_path,
+};
 pub mod api_server;
 pub use api_server::start_api_server;
 pub use channels::start_channels;
@@ -357,6 +360,45 @@ pub fn take_linked_folder_notices() -> Vec<String> {
     std::mem::take(&mut *LINKED_FOLDER_NOTICES.lock().unwrap())
 }
 
+static STDERR_DIAGNOSTICS_SUPPRESSED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// RAII guard returned by [`suppress_stderr_diagnostics`]. While at least one
+/// guard is alive (for example, while the full-screen TUI owns the terminal),
+/// [`log_background_warning`] suppresses raw `stderr` writes so background
+/// tasks cannot bleed onto the alternate screen and corrupt the TUI layout.
+#[derive(Debug)]
+pub struct StderrDiagnosticsGuard {
+    _private: (),
+}
+
+impl Drop for StderrDiagnosticsGuard {
+    fn drop(&mut self) {
+        STDERR_DIAGNOSTICS_SUPPRESSED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// Suppresses [`log_background_warning`] writes to `stderr` until the returned
+/// guard is dropped. Supports nested guards safely.
+#[must_use]
+pub fn suppress_stderr_diagnostics() -> StderrDiagnosticsGuard {
+    STDERR_DIAGNOSTICS_SUPPRESSED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    StderrDiagnosticsGuard { _private: () }
+}
+
+/// Returns whether background `stderr` diagnostics are currently suppressed.
+pub fn stderr_diagnostics_suppressed() -> bool {
+    STDERR_DIAGNOSTICS_SUPPRESSED.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
+/// Logs a non-fatal background diagnostic message to `stderr` unless a
+/// full-screen UI currently holds a [`StderrDiagnosticsGuard`].
+pub fn log_background_warning(message: impl std::fmt::Display) {
+    if !stderr_diagnostics_suppressed() {
+        eprintln!("{message}");
+    }
+}
+
 #[cfg(test)]
 mod linked_folder_notice_tests {
     use super::*;
@@ -377,5 +419,20 @@ mod linked_folder_notice_tests {
 
         // Draining empties the queue.
         assert!(take_linked_folder_notices().is_empty());
+    }
+
+    #[test]
+    fn stderr_diagnostics_guard_nests_and_restores_on_drop() {
+        assert!(!stderr_diagnostics_suppressed());
+        {
+            let _outer = suppress_stderr_diagnostics();
+            assert!(stderr_diagnostics_suppressed());
+            {
+                let _inner = suppress_stderr_diagnostics();
+                assert!(stderr_diagnostics_suppressed());
+            }
+            assert!(stderr_diagnostics_suppressed());
+        }
+        assert!(!stderr_diagnostics_suppressed());
     }
 }

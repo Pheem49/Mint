@@ -92,7 +92,7 @@ pub(super) async fn compact_native_messages(
          Omit raw stdout/stderr logs and redundant command boilerplate. Focus strictly on facts and state.\n\n{transcript}"
     );
 
-    let summary_result = send_chat_with_fallback(
+    let summary_result = send_background_chat(
         config,
         &ChatRequest {
             message: summary_prompt,
@@ -116,7 +116,7 @@ pub(super) async fn compact_native_messages(
     .await;
 
     match summary_result {
-        Ok((summary_response, fallback_provider)) => {
+        Ok(Some((summary_response, fallback_provider))) => {
             let mut compacted = Vec::with_capacity(messages.len() - compact_message_count + 3);
             if messages.len() > history_prefix_len {
                 compacted.extend_from_slice(&messages[..history_prefix_len]);
@@ -142,6 +142,15 @@ pub(super) async fn compact_native_messages(
             });
             compacted.extend_from_slice(&messages[step_start + compact_message_count..]);
             Ok(Some((compacted, fallback_provider)))
+        }
+        Ok(None) => {
+            let reason = "no non-CLI background provider available";
+            let truncated =
+                hard_truncate_native_messages(messages, history_prefix_len, compact_pairs, reason);
+            Ok(Some((
+                truncated,
+                Some(format!("hard-truncate fallback ({reason})")),
+            )))
         }
         Err(err) => {
             // LLM summarization failed (timeout, rate limit 429, provider offline, or context limit).
@@ -345,6 +354,17 @@ pub(super) fn initial_observation(task: &str, root: &Path, skills: &str) -> Stri
     observation
 }
 
+/// Truncates a single line to at most `max_chars` Unicode scalar values,
+/// appending `...` when truncated without splitting multi-byte UTF-8 characters.
+fn truncate_line_with_ellipsis(line: &str, max_chars: usize) -> String {
+    if line.chars().count() > max_chars {
+        let head: String = line.chars().take(max_chars.saturating_sub(3)).collect();
+        format!("{head}...")
+    } else {
+        line.to_string()
+    }
+}
+
 /// Compacts an older trajectory step's verbose observation into a single line preview
 /// to prevent `observation` buffer bloat across long-running tasks.
 fn compact_trajectory_step_preview(step_str: &str) -> String {
@@ -356,11 +376,7 @@ fn compact_trajectory_step_preview(step_str: &str) -> String {
                 .lines()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("");
-            let truncated = if first_line.chars().count() > 80 {
-                format!("{}...", &first_line[..77])
-            } else {
-                first_line.to_string()
-            };
+            let truncated = truncate_line_with_ellipsis(first_line, 80);
             return format!("{prefix} {truncated} (details collapsed for earlier step)");
         }
     }
@@ -539,11 +555,7 @@ pub(super) fn prune_historic_tool_results_from_native_messages(
                                     .lines()
                                     .find(|l| !l.trim().is_empty())
                                     .unwrap_or("Failed");
-                                let trimmed_err = if err_line.len() > 70 {
-                                    format!("{}...", &err_line[..67])
-                                } else {
-                                    err_line.to_string()
-                                };
+                                let trimmed_err = truncate_line_with_ellipsis(err_line, 70);
                                 *content = format!(
                                     "[Tool Result: Failed ({trimmed_err}) — log collapsed for past step]"
                                 );
@@ -1309,5 +1321,52 @@ mod compaction_progress_tests {
             140_000
         );
         assert_eq!(super::agent_loop::ADAPTIVE_COMPACTION_MIN_STEPS, 20);
+    }
+
+    #[test]
+    fn test_compact_trajectory_step_preview_handles_multibyte_utf8() {
+        // Test all 3 byte alignments so byte index 77 is guaranteed to fall inside a
+        // 3-byte Thai UTF-8 character.
+        let base = "สร้างระบบจัดการการ์ดบนหน้าบอร์ดสำหรับเปิดดูและแก้ไขรายละเอียดทั้งหมดพร้อมรองรับการทำงานร่วมกันครบถ้วนทุกส่วนและยังใช้งานได้ดีมาก";
+        for prefix in ["", "a", "ab"] {
+            let thai_line = format!("{prefix}{base}");
+            let step = format_trajectory_step(1, "อ่านไฟล์", "read_file", &thai_line);
+            let compacted = compact_trajectory_step_preview(&step);
+            assert!(compacted.contains("..."));
+            assert!(compacted.contains("(details collapsed for earlier step)"));
+        }
+    }
+
+    #[test]
+    fn test_prune_historic_tool_results_handles_multibyte_error_line() {
+        let thai_err =
+            "เกิดข้อผิดพลาดในการคอมไพล์ไฟล์แม่แบบภาษาไทยที่มีความยาวเกินเจ็ดสิบตัวอักษรเพื่อทดสอบขอบเขตอักขระ";
+        let mut messages = vec![
+            ChatMessage {
+                role: ChatRole::Tool,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: "call_old".into(),
+                    content: thai_err.into(),
+                    is_error: true,
+                }],
+            },
+            ChatMessage {
+                role: ChatRole::Tool,
+                content: vec![ContentBlock::ToolResult {
+                    tool_use_id: "call_recent".into(),
+                    content: "ok".into(),
+                    is_error: false,
+                }],
+            },
+        ];
+
+        let compacted = prune_historic_tool_results_from_native_messages(&mut messages, 1, 0);
+        assert_eq!(compacted, 1);
+        if let ContentBlock::ToolResult { content, .. } = &messages[0].content[0] {
+            assert!(content.contains("[Tool Result: Failed ("));
+            assert!(content.contains("...) — log collapsed for past step]"));
+        } else {
+            panic!("Expected ToolResult");
+        }
     }
 }

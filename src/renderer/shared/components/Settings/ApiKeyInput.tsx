@@ -18,6 +18,11 @@ export default function ApiKeyInput({ value, onChange, placeholder, className }:
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        autoComplete="new-password"
+        spellCheck={false}
+        data-lpignore="true"
+        data-1p-ignore="true"
+        data-bwignore="true"
       />
       <button
         type="button"

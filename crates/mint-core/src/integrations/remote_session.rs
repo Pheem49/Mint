@@ -158,12 +158,6 @@ pub fn format_approval_prompt(approval: &AgentApproval) -> String {
         AgentApproval::AskUser { question, .. } => {
             vec![format!("❓ {question}")]
         }
-        AgentApproval::RunPlugin { name, instruction } => {
-            vec![format!(
-                "🔐 Mint wants to run plugin `{name}`: {}",
-                instruction.chars().take(200).collect::<String>()
-            )]
-        }
         AgentApproval::NoteWrite { path, .. } => {
             vec![format!("🔐 Mint wants to write note `{path}`")]
         }

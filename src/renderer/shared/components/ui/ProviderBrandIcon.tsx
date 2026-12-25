@@ -9,6 +9,7 @@ import lmStudioLogo from '@lobehub/icons-static-svg/icons/lmstudio.svg?url'
 import mistralLogo from '@lobehub/icons-static-svg/icons/mistral-color.svg?url'
 import ollamaLogo from '@lobehub/icons-static-svg/icons/ollama.svg?url'
 import openAiLogo from '@lobehub/icons-static-svg/icons/openai.svg?url'
+import openCodeLogo from '@lobehub/icons-static-svg/icons/opencode.svg?url'
 import openRouterLogo from '@lobehub/icons-static-svg/icons/openrouter-color.svg?url'
 import perplexityLogo from '@lobehub/icons-static-svg/icons/perplexity-color.svg?url'
 import qwenLogo from '@lobehub/icons-static-svg/icons/qwen-color.svg?url'
@@ -45,6 +46,7 @@ const BRAND_LOGOS: Record<string, LogoEntry> = {
   ollama: { src: ollamaLogo, color: '#e2e8f0' },
   openai: { src: openAiLogo, color: '#10a37f' },
   gpt: { src: openAiLogo, color: '#10a37f' },
+  opencode: { src: openCodeLogo, color: '#f8fafc' },
   openrouter: { src: openRouterLogo },
   perplexity: { src: perplexityLogo },
   qwen: { src: qwenLogo },
@@ -56,6 +58,7 @@ export function matchProviderKey(provider = '', model = ''): string | null {
   const m = model.toLowerCase().trim()
   const combined = `${p} ${m}`
 
+  if (p === 'opencode') return 'opencode'
   if (combined.includes('deepseek')) return 'deepseek'
   if (combined.includes('gemini') || combined.includes('google')) return 'gemini'
   if (combined.includes('claude') || combined.includes('anthropic')) return 'anthropic'

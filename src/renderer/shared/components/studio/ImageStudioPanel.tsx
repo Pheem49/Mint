@@ -1,4 +1,5 @@
 import SelectField from '../ui/SelectField'
+import ImageDialog from '../ui/ImageDialog'
 import React, { useState, useRef, useCallback, useEffect } from 'react'
 import '../../css/image-studio.css'
 import { mediaPlatform } from '../../platform'
@@ -29,6 +30,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   stability:  '◈ Stability AI',
   ideogram:   '◉ Ideogram',
   replicate:  '⬢ Replicate',
+  agy:        '✧ Antigravity (agy)',
 }
 
 function providerLabel(key: string) {
@@ -65,11 +67,12 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
   const [result, setResult] = useState<ImageGenResponse | null>(null)
   const [promptHistory, setPromptHistory] = useState<string[]>([])
   const [historyPictures, setHistoryPictures] = useState<PictureEntry[]>([])
+  const [viewing, setViewing] = useState<PictureEntry | null>(null)
 
   const loadHistory = useCallback(async () => {
     try {
       const pics = await listSavedPictures()
-      const imageGenSources = ['nanobanana', 'dalle', 'stability', 'ideogram', 'replicate', 'image_gen']
+      const imageGenSources = ['nanobanana', 'dalle', 'stability', 'ideogram', 'replicate', 'agy', 'image_gen']
       const filtered = pics.filter((pic) =>
         pic.source && imageGenSources.includes(pic.source.toLowerCase()),
       )
@@ -101,6 +104,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
       setProviders(data)
       setSelectedProvider(data.active)
       setSelectedModel(defaultModelForProvider(data.active))
+      if (data.active === 'agy') setNumImages(1)
     }).catch(() => { /* keep defaults */ })
     loadHistory()
     return () => { cancelled = true }
@@ -145,6 +149,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
     setSelectedProvider(provider)
     setSelectedModel(defaultModelForProvider(provider))
     setCustomModel('')
+    if (provider === 'agy') setNumImages(1)
   }
 
   const effectiveModel = selectedModel === 'custom' ? customModel.trim() : selectedModel
@@ -303,7 +308,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
                 {selectedModel && selectedModel !== 'custom' && !modelOptions.some(m => m.value === selectedModel) && (
                   <option key={selectedModel} value={selectedModel}>{selectedModel}</option>
                 )}
-              <option value="custom">Custom model ID…</option>
+                {selectedProvider !== 'agy' && <option value="custom">Custom model ID…</option>}
               </SelectField>
             </div>
           </div>
@@ -478,10 +483,12 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
               {(selectedProvider === 'dalle' && (effectiveModel === 'dall-e-3' || effectiveModel === 'gpt-image-1')) && (
                 <span className="img-studio-label-hint"> (DALL·E 3 / GPT-Image-1: max 1)</span>
               )}
+              {selectedProvider === 'agy' && <span className="img-studio-label-hint"> (agy: max 1)</span>}
             </span>
             <div className="img-studio-count-group" role="radiogroup" aria-label="Image count">
               {[1, 2, 3, 4].map((n) => {
                 const isDisabled = generating ||
+                  (selectedProvider === 'agy' && n > 1) ||
                   (selectedProvider === 'dalle' && (effectiveModel === 'dall-e-3' || effectiveModel === 'gpt-image-1') && n > 1)
                 return (
                   <button
@@ -588,13 +595,15 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
                   {result.images.map((entry, idx) => (
                     <article key={entry.id} className="img-studio-card" aria-label={`Generated image ${idx + 1}`}>
                       <div className="img-studio-card-img-wrap">
-                        <img
-                          src={convertFileSrc(entry.url || entry.path)}
-                          alt={entry.message || prompt}
-                          className="img-studio-card-img"
-                          loading="eager"
-                          decoding="async"
-                        />
+                        <button type="button" className="img-studio-card-view" aria-label={`View full image ${idx + 1}`} onClick={() => setViewing(entry)}>
+                          <img
+                            src={convertFileSrc(entry.url || entry.path)}
+                            alt={entry.message || prompt}
+                            className="img-studio-card-img"
+                            loading="eager"
+                            decoding="async"
+                          />
+                        </button>
                       </div>
                       <div className="img-studio-card-actions">
                         <button
@@ -682,22 +691,24 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
                   {filteredHistory.map((picture, idx) => (
                     <article key={picture.id} className="img-studio-card" aria-label={`Saved image ${idx + 1}`}>
                       <div className="img-studio-card-img-wrap">
-                        <img
-                          // Prefer filesystem paths: Tauri's convertFileSrc expects a path,
-                          // while thumbnailUrl may be a `file://` URL on desktop.
-                          src={convertFileSrc(picture.thumbnailPath || picture.thumbnailUrl || picture.url || picture.path)}
-                          alt={picture.message || 'Generated image'}
-                          className="img-studio-card-img"
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => {
-                            const image = event.currentTarget
-                            if (image.dataset.fallback) return
-                            image.dataset.fallback = 'true'
-                            const originalPath = picture.path || picture.url
-                            if (originalPath) image.src = convertFileSrc(originalPath)
-                          }}
-                        />
+                        <button type="button" className="img-studio-card-view" aria-label={`View full saved image ${idx + 1}`} onClick={() => setViewing(picture)}>
+                          <img
+                            // Prefer filesystem paths: Tauri's convertFileSrc expects a path,
+                            // while thumbnailUrl may be a `file://` URL on desktop.
+                            src={convertFileSrc(picture.thumbnailPath || picture.thumbnailUrl || picture.url || picture.path)}
+                            alt={picture.message || 'Generated image'}
+                            className="img-studio-card-img"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(event) => {
+                              const image = event.currentTarget
+                              if (image.dataset.fallback) return
+                              image.dataset.fallback = 'true'
+                              const originalPath = picture.path || picture.url
+                              if (originalPath) image.src = convertFileSrc(originalPath)
+                            }}
+                          />
+                        </button>
                       </div>
                       <div className="img-studio-card-actions">
                         <button
@@ -735,6 +746,15 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
           </div>
         </section>
       </div>
+      {viewing && (
+        <ImageDialog
+          // The file, not the thumbnail the grid shows.
+          src={convertFileSrc(viewing.path || viewing.url || '')}
+          name={viewing.filename}
+          title={viewing.message || undefined}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </div>
   )
 }

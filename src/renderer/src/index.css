@@ -177,6 +177,7 @@ button.chat-mention.chat-file-link {
 
 .chat-code-toggle-lines-btn.is-active {
   color: var(--interactive-fg, #38bdf8);
+  background: color-mix(in srgb, var(--accent, #10b981) 12%, transparent);
 }
 
 .chat-code-copy-btn.is-copied {

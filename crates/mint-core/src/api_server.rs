@@ -163,7 +163,6 @@ fn is_log_once_get_route(route: &str) -> bool {
             | "/api/video-models"
             | "/api/profile"
             | "/api/auth/session"
-            | "/api/oauth/status"
             | "/api/detect-tools"
             | "/api/cron"
             | "/api/learned-skills"
@@ -457,6 +456,16 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
             match (method, route) {
                 ("GET" | "POST" | "DELETE", route) if route == "/api/library" || route.starts_with("/api/library/") => {
                     routes::library::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
+                }
+                ("GET" | "POST" | "PUT" | "DELETE", route) if route == "/api/coop" || route.starts_with("/api/coop/") => {
+                    routes::coop::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
+                }
+                ("GET" | "POST", route)
+                    if route == "/api/subagents/live"
+                        || route.starts_with("/api/subagents/live/")
+                        || route == "/api/subagents/stream" =>
+                {
+                    routes::subagents_live::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
                 }
                 ("GET" | "POST", "/api/conversation-sources") => {
                     routes::sources::execute(routes::RequestCtx { method, route, query, body, request_str: &request_str, request_bytes: &request_bytes, header_end, auth_label: auth_label.clone() }, socket).await;
@@ -883,7 +892,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("DELETE", route) if route.starts_with("/api/cron/") => {
+                                ("PATCH" | "DELETE", route) if route.starts_with("/api/cron/") => {
                     routes::cron_mcp::execute(
                         routes::RequestCtx {
                             method,
@@ -949,7 +958,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("GET" | "POST", route) if route.starts_with("/api/linked-folders/") => {
+                                ("GET" | "POST" | "PATCH", route) if route.starts_with("/api/linked-folders/") => {
                     routes::linked_folders::execute(
                         routes::RequestCtx {
                             method, route, query, body,
@@ -976,6 +985,29 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 }
                                 ("DELETE", route) if route.starts_with("/api/linked-folders/") => {
                     routes::linked_folders::execute(
+                        routes::RequestCtx {
+                            method,
+                            route,
+                            query,
+                            body,
+                            request_str: &request_str,
+                            request_bytes: &request_bytes,
+                            header_end,
+                            auth_label: auth_label.clone(),
+                        },
+                        socket,
+                    )
+                    .await;
+                }
+                ("GET", "/api/wiki/overview")
+                | ("GET", "/api/wiki/page")
+                | ("POST", "/api/wiki/page")
+                | ("DELETE", "/api/wiki/page")
+                | ("POST", "/api/wiki/profile")
+                | ("POST", "/api/wiki/ingest")
+                | ("POST", "/api/wiki/lint")
+                | ("POST", "/api/wiki/promote") => {
+                    routes::wiki::execute(
                         routes::RequestCtx {
                             method,
                             route,
@@ -1022,56 +1054,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("GET", "/api/oauth/start") => {
-                    routes::profile_oauth::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
-                                ("GET", "/api/oauth/callback") => {
-                    routes::profile_oauth::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
-                                ("GET", "/api/oauth/status") => {
-                    routes::profile_oauth::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
-                ("POST", "/api/oauth/revoke")
-                | ("GET", "/api/provider-auth/status")
+                ("GET", "/api/provider-auth/status")
                 | ("GET", "/api/provider-auth/usage")
                 | ("GET", "/api/provider-auth/analytics")
                 | ("POST", "/api/provider-auth/oauth/start")
@@ -1079,7 +1062,6 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 | ("GET", "/api/provider-auth/oauth/poll")
                 | ("POST", "/api/provider-auth/oauth/complete")
                 | ("POST", "/api/provider-auth/refresh")
-                | ("POST", "/api/provider-auth/import")
                 | ("POST", "/api/provider-auth/disconnect")
                 | ("POST", "/api/provider-auth/test") => {
                     routes::profile_oauth::execute(
@@ -1099,6 +1081,22 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 }
                                 ("POST", "/api/active-model") => {
                     routes::misc::execute(
+                        routes::RequestCtx {
+                            method,
+                            route,
+                            query,
+                            body,
+                            request_str: &request_str,
+                            request_bytes: &request_bytes,
+                            header_end,
+                            auth_label: auth_label.clone(),
+                        },
+                        socket,
+                    )
+                    .await;
+                }
+                ("POST", "/api/interactions/truncate") => {
+                    routes::sessions::execute(
                         routes::RequestCtx {
                             method,
                             route,
@@ -1464,6 +1462,23 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     .await;
                 }
                                 ("POST", "/api/video-generate") => {
+                    routes::media_gen::execute(
+                        routes::RequestCtx {
+                            method,
+                            route,
+                            query,
+                            body,
+                            request_str: &request_str,
+                            request_bytes: &request_bytes,
+                            header_end,
+                            auth_label: auth_label.clone(),
+                        },
+                        socket,
+                    )
+                    .await;
+                }
+                ("GET", "/api/image-gen/providers")
+                | ("GET" | "POST", "/api/video-gen/providers" | "/api/video/providers") => {
                     routes::media_gen::execute(
                         routes::RequestCtx {
                             method,

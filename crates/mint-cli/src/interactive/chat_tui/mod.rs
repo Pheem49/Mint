@@ -13,10 +13,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{
-        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-        Wrap,
-    },
+    widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
 };
 use std::io::{self, Write};
 use std::path::Path;
@@ -29,12 +26,16 @@ use unicode_width::UnicodeWidthStr;
 
 use super::composer::normalize_prompt_newlines;
 
+mod ask_user_popup;
 mod auth_popup;
+mod coop;
 mod dialog;
 mod memory_popup;
 mod models_popup;
+mod plan_popup;
 mod render;
 mod selection;
+mod skill_popup;
 mod state;
 mod thought;
 mod transcript;
@@ -47,22 +48,32 @@ mod tests;
 #[cfg(test)]
 pub(crate) use self::state::SwarmAgentUiState;
 pub(crate) use self::{
+    ask_user_popup::{AskUserClickTarget, AskUserPopupState},
     auth_popup::AuthPopupState,
+    coop::{CoopMemberBadge, CoopViewContext},
     dialog::{DialogAnswer, DialogState},
     memory_popup::{MemoryPopupState, MemoryPopupTab},
-    models_popup::ModelsPopupState,
-    state::{ChatViewState, SwarmUiStatus, TuiHandle},
+    models_popup::{ModelsPopupSelection, ModelsPopupState},
+    plan_popup::{PlanPopupState, extract_plan_title_and_summary},
+    skill_popup::{SkillPopupState, format_skill_display_path, resolve_skill_summary},
+    state::{ChatViewState, SwarmUiStatus, TuiHandle, format_coop_speaker_header},
     thought::ThoughtModalState,
     transcript::{TranscriptEntry, TranscriptRole},
     usage_popup::{UsagePopupState, UsagePopupTab},
 };
 use self::{
+    coop::{
+        CoopClickTarget, CoopUiAction, action_to_slash_command, coop_panel_layout,
+        resolve_coop_hover, resolve_coop_left_click, resolve_coop_right_click,
+    },
     dialog::{resume_picker_lines, theme_picker_lines},
-    render::{RenderAreas, mod_layout},
+    models_popup::{ModelsPopupClickTarget, ModelsPopupMouseAction},
+    render::{ActivityToggleTarget, PromptJumpTarget, RenderAreas, mod_layout},
     selection::{
         CopyMethod, MouseSelection, ScreenPoint, TextClipboard, TranscriptSelection,
         apply_mouse_selection, input_index_at, selected_cells_match, selected_screen_text,
     },
+    state::QueueTrayAction,
     state::clip_text,
     thought::{ThinkingSegment, shimmer_thinking_line, thought_tail},
     transcript::{TranscriptLayout, highlighted_user_content},
@@ -94,12 +105,24 @@ const BACK_TO_BOTTOM_LABEL: &str = " ↓ Back to bottom · End ";
 pub(crate) struct ChatTui {
     terminal: Terminal<CrosstermBackend<io::Stdout>>,
     active: bool,
+    stderr_guard: Option<mint_core::StderrDiagnosticsGuard>,
     mouse_selection: MouseSelection,
     transcript_selection: Option<TranscriptSelection>,
     transcript_area: Option<Rect>,
     selection_scroll_at: std::time::Instant,
     last_frame: Option<Buffer>,
     back_to_bottom_area: Option<Rect>,
+    sticky_prompt_jump: Option<PromptJumpTarget>,
+    visible_prompt_jumps: Vec<PromptJumpTarget>,
+    visible_activity_toggles: Vec<ActivityToggleTarget>,
+    visible_coop_targets: Vec<CoopClickTarget>,
+    dialog_area: Option<Rect>,
+    dialog_option_targets: Vec<(Rect, usize)>,
+    models_popup_targets: Vec<ModelsPopupClickTarget>,
+    ask_user_popup_targets: Vec<AskUserClickTarget>,
+    queue_tray_targets: Vec<(Rect, QueueTrayAction)>,
+    pending_mouse_prompt: Option<String>,
+    suppress_next_mouse_up: bool,
     composer_area: Option<Rect>,
     watermark_area: Option<Rect>,
     clipboard: TextClipboard,
@@ -118,6 +141,26 @@ fn route_mouse_wheel(
 
     if !in_transcript {
         if let Some(dialog) = state.dialog.as_mut() {
+            if let Some(skill) = dialog.skill_popup.as_mut() {
+                let delta = match kind {
+                    event::MouseEventKind::ScrollUp => -3,
+                    event::MouseEventKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 && skill.handle_scroll(delta) {
+                    return;
+                }
+            }
+            if let Some(plan) = dialog.plan_popup.as_mut() {
+                let delta = match kind {
+                    event::MouseEventKind::ScrollUp => -3,
+                    event::MouseEventKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 && plan.scroll_by(delta) {
+                    return;
+                }
+            }
             if dialog.body_max_scroll.get() > 0 {
                 match kind {
                     event::MouseEventKind::ScrollUp => {
@@ -167,6 +210,57 @@ fn activate_back_to_bottom(
         && area.is_some_and(|area| area.contains(Position::new(point.column, point.row)))
     {
         state.scroll_from_bottom = 0;
+        true
+    } else {
+        false
+    }
+}
+
+fn activate_prompt_jump(
+    state: &mut ChatViewState,
+    target: Option<PromptJumpTarget>,
+    kind: event::MouseEventKind,
+    point: ScreenPoint,
+) -> bool {
+    if kind == event::MouseEventKind::Down(event::MouseButton::Left)
+        && let Some(target) = target
+        && target.area.contains(Position::new(point.column, point.row))
+    {
+        state.scroll_from_bottom = target.max_scroll.saturating_sub(target.target_scroll);
+        true
+    } else {
+        false
+    }
+}
+
+fn activate_visible_prompt_jump(
+    state: &mut ChatViewState,
+    targets: &[PromptJumpTarget],
+    point: ScreenPoint,
+) -> bool {
+    if let Some(target) = targets
+        .iter()
+        .copied()
+        .find(|t| t.area.contains(Position::new(point.column, point.row)))
+    {
+        state.scroll_from_bottom = target.max_scroll.saturating_sub(target.target_scroll);
+        true
+    } else {
+        false
+    }
+}
+
+fn activate_activity_toggle(
+    state: &mut ChatViewState,
+    targets: &[ActivityToggleTarget],
+    point: ScreenPoint,
+) -> bool {
+    if let Some(target) = targets
+        .iter()
+        .copied()
+        .find(|t| t.area.contains(Position::new(point.column, point.row)))
+    {
+        state.toggle_activity_group(target.group_key);
         true
     } else {
         false
@@ -233,12 +327,24 @@ impl ChatTui {
                 Ok(Self {
                     terminal,
                     active: true,
+                    stderr_guard: Some(mint_core::suppress_stderr_diagnostics()),
                     mouse_selection: MouseSelection::default(),
                     transcript_selection: None,
                     transcript_area: None,
                     selection_scroll_at: std::time::Instant::now(),
                     last_frame: None,
                     back_to_bottom_area: None,
+                    sticky_prompt_jump: None,
+                    visible_prompt_jumps: Vec::new(),
+                    visible_activity_toggles: Vec::new(),
+                    visible_coop_targets: Vec::new(),
+                    dialog_area: None,
+                    dialog_option_targets: Vec::new(),
+                    models_popup_targets: Vec::new(),
+                    ask_user_popup_targets: Vec::new(),
+                    queue_tray_targets: Vec::new(),
+                    pending_mouse_prompt: None,
+                    suppress_next_mouse_up: false,
                     composer_area: None,
                     watermark_area: None,
                     clipboard: TextClipboard::default(),
@@ -293,6 +399,15 @@ impl ChatTui {
         self.last_frame = Some(completed.buffer.clone());
         self.transcript_area = areas.transcript;
         self.back_to_bottom_area = areas.back_to_bottom;
+        self.sticky_prompt_jump = areas.sticky_prompt;
+        self.visible_prompt_jumps = areas.visible_prompt_jumps;
+        self.visible_activity_toggles = areas.visible_activity_toggles;
+        self.visible_coop_targets = areas.visible_coop_targets;
+        self.dialog_area = areas.dialog_area;
+        self.dialog_option_targets = areas.dialog_option_targets;
+        self.models_popup_targets = areas.models_popup_targets;
+        self.ask_user_popup_targets = areas.ask_user_popup_targets;
+        self.queue_tray_targets = areas.queue_tray_targets;
         self.composer_area = areas.composer;
         self.watermark_area = areas.watermark;
         if invalidated {
@@ -305,16 +420,20 @@ impl ChatTui {
         &mut self,
         mouse: event::MouseEvent,
         state: &mut ChatViewState,
+        allow_coop_actions: bool,
     ) -> Result<bool> {
         use event::{MouseButton, MouseEventKind};
 
         let point = ScreenPoint::from_mouse(mouse);
-        if activate_back_to_bottom(state, self.back_to_bottom_area, mouse.kind, point) {
+        if activate_back_to_bottom(state, self.back_to_bottom_area, mouse.kind, point)
+            || activate_prompt_jump(state, self.sticky_prompt_jump, mouse.kind, point)
+        {
             self.clear_mouse_selection();
             return Ok(true);
         }
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                self.suppress_next_mouse_up = false;
                 let inside_frame = self
                     .last_frame
                     .as_ref()
@@ -331,7 +450,7 @@ impl ChatTui {
                         && state.thought_modal.is_none()
                         && !state.transcript.is_empty()
                     {
-                        let text = state.transcript_text(area.width);
+                        let text = state.render_transcript_text_with_anchors(area.width).0;
                         let layout = TranscriptLayout::new(text, area.width);
                         let max = layout.height.saturating_sub(area.height as usize);
                         let offset = max.saturating_sub(state.scroll_from_bottom.min(max));
@@ -357,12 +476,39 @@ impl ChatTui {
                 Ok(self.mouse_selection.dragging)
             }
             MouseEventKind::Up(MouseButton::Left) => {
+                if self.suppress_next_mouse_up {
+                    self.suppress_next_mouse_up = false;
+                    self.clear_mouse_selection();
+                    return Ok(true);
+                }
                 if let Some(selected) = self.transcript_selection.as_mut() {
                     selected.update(point);
                     selected.dragging = false;
                 }
                 if !self.mouse_selection.finish(point) {
                     self.transcript_selection = None;
+                    let pos = Position::new(point.column, point.row);
+                    if allow_coop_actions
+                        && let Some(action) =
+                            resolve_coop_left_click(&self.visible_coop_targets, pos)
+                    {
+                        match action {
+                            CoopUiAction::Mention(handle) => state.insert_coop_mention(&handle),
+                            CoopUiAction::ToggleTeamPanel => {
+                                state.coop_panel_hidden = !state.coop_panel_hidden;
+                            }
+                            other => {
+                                if let Some(cmd) = action_to_slash_command(&other) {
+                                    self.pending_mouse_prompt = Some(cmd);
+                                }
+                            }
+                        }
+                        self.clear_mouse_selection();
+                    } else if activate_activity_toggle(state, &self.visible_activity_toggles, point)
+                        || activate_visible_prompt_jump(state, &self.visible_prompt_jumps, point)
+                    {
+                        self.clear_mouse_selection();
+                    }
                     return Ok(true);
                 }
                 if self
@@ -396,6 +542,16 @@ impl ChatTui {
                     })
                     .unwrap_or_default();
                 if text.trim().is_empty() {
+                    if allow_coop_actions {
+                        let pos = Position::new(point.column, point.row);
+                        if let Some(handle) =
+                            resolve_coop_right_click(&self.visible_coop_targets, pos)
+                        {
+                            self.pending_mouse_prompt = Some(format!("/co-op agent @{handle}"));
+                            self.clear_mouse_selection();
+                            return Ok(true);
+                        }
+                    }
                     return Ok(false);
                 }
                 if text.len() > COPY_LIMIT {
@@ -414,8 +570,29 @@ impl ChatTui {
                 self.clear_mouse_selection();
                 Ok(true)
             }
+            MouseEventKind::Moved => {
+                let pos = Position::new(point.column, point.row);
+                let hovered = self
+                    .visible_activity_toggles
+                    .iter()
+                    .find(|t| t.area.contains(pos))
+                    .map(|t| t.group_key);
+                let coop_hovered = resolve_coop_hover(&self.visible_coop_targets, pos);
+                let mut changed = false;
+                if state.hovered_activity_group != hovered {
+                    state.hovered_activity_group = hovered;
+                    changed = true;
+                }
+                if state.coop_hover_action != coop_hovered {
+                    state.coop_hover_action = coop_hovered;
+                    changed = true;
+                }
+                Ok(changed)
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 self.clear_mouse_selection();
+                state.hovered_activity_group = None;
+                state.coop_hover_action = None;
                 Ok(false)
             }
             _ => Ok(false),
@@ -524,9 +701,10 @@ impl ChatTui {
         let mut state = shared_state
             .lock()
             .map_err(|_| anyhow::anyhow!("TUI state lock poisoned"))?;
-        let mut pasted_images = super::PastedImages::default();
         let mut last_ctrl_d: Option<std::time::Instant> = None;
         let mut last_sync = std::time::Instant::now();
+        let mut last_key_at: Option<std::time::Instant> = None;
+        let mut batched_events: usize = 0;
         state.mods = mint_core::mods::list(
             &state.current_dir,
             &mint_core::scoped_chat_id(&state.chat_id, Some(&state.current_dir.to_string_lossy())),
@@ -597,6 +775,10 @@ impl ChatTui {
                 state.push_notice(notice);
                 redraw = true;
             }
+            for notice in mint_core::take_linked_folder_notices() {
+                state.push_notice(notice);
+                redraw = true;
+            }
             let wt_count =
                 mint_core::orchestration::worktree_tasks::active_count_for(&state.current_dir);
             let mut wt_changed = false;
@@ -614,18 +796,104 @@ impl ChatTui {
                 state.worktree_tasks =
                     mint_core::list_worktree_tasks(Some(&state.current_dir)).unwrap_or_default();
             }
+            // Sync live background subagents into the TUI Swarm panel and auto-wake
+            // the parent conversation when background subagents finish while idle.
+            let live_subs = mint_core::swarm::SUBAGENT_MANAGER.list_for_chat(&state.chat_id);
+            let active_bg: Vec<_> = live_subs
+                .iter()
+                .filter(|s| s.background && s.status == "running")
+                .collect();
+            if !active_bg.is_empty() {
+                for s in &active_bg {
+                    let secs = (s.elapsed_ms / 1000).max(1);
+                    let action_text = if s.queued_count > 0 {
+                        format!("background · {secs}s · {} queued", s.queued_count)
+                    } else {
+                        format!("background · {secs}s (/subagent live)")
+                    };
+                    if let Some(existing) =
+                        state.swarm_agents.iter_mut().find(|a| a.label == s.label)
+                    {
+                        existing.status = SwarmUiStatus::Running;
+                        existing.current_action = Some(action_text);
+                    } else {
+                        state.swarm_agents.push(state::SwarmAgentUiState {
+                            label: s.label.clone(),
+                            profile: s.profile.clone(),
+                            task: s.task.clone(),
+                            current_action: Some(action_text),
+                            status: SwarmUiStatus::Running,
+                            started_at: std::time::Instant::now(),
+                            finished_elapsed_ms: None,
+                            summary_preview: None,
+                        });
+                    }
+                }
+                redraw = true;
+            }
+            let bg_completions =
+                mint_core::swarm::SUBAGENT_MANAGER.take_pending_completions(&state.chat_id);
+            if !bg_completions.is_empty() {
+                let mut blocks = Vec::new();
+                for n in &bg_completions {
+                    let secs = (n.elapsed_ms / 1000).max(1);
+                    if let Some(existing) =
+                        state.swarm_agents.iter_mut().find(|a| a.label == n.label)
+                    {
+                        existing.status = if n.status == "failed" {
+                            SwarmUiStatus::Failed
+                        } else {
+                            SwarmUiStatus::Success
+                        };
+                        existing.finished_elapsed_ms = Some(n.elapsed_ms);
+                        existing.current_action = None;
+                        existing.summary_preview = Some(n.summary.clone());
+                    }
+                    blocks.push(format!(
+                        "[Background Subagent \"{}\" ({}) {} in {secs}s]\n{}",
+                        n.label, n.profile, n.status, n.summary
+                    ));
+                }
+                let wakeup_prompt = format!(
+                    "The following background subagent(s) have finished and reported back:\n\n{}\n\nSynthesize their findings concisely for the user and address any issues they discovered.",
+                    blocks.join("\n\n---\n\n")
+                );
+                if state.composer.is_empty() {
+                    return Ok(Some(InteractiveInput {
+                        text: wakeup_prompt,
+                        pasted_image: None,
+                        switch_mode: false,
+                    }));
+                }
+                state.push_notice(format!(
+                    "Background subagent(s) finished ({}). Run `/subagent live` to inspect or submit to synthesize.",
+                    bg_completions
+                        .iter()
+                        .map(|n| n.label.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                redraw = true;
+            }
             redraw |= state.notice_visibility_changed_since_draw(painted_notice_visible);
 
             redraw |= self.scroll_mouse_selection(&mut state);
-            if redraw {
+            // Coalesce bursty keystrokes, Backspace repeats, and mouse-move streams
+            // (especially in VS Code's xterm.js terminal) by draining already-queued
+            // terminal events before performing a full-screen redraw.
+            const MAX_EVENT_BATCH: usize = 64;
+            let has_queued_event =
+                batched_events < MAX_EVENT_BATCH && event::poll(std::time::Duration::ZERO)?;
+            if redraw && !has_queued_event {
                 let notice_visible = state.active_notice().is_some();
                 self.draw_state(&state)?;
                 painted_notice_visible = notice_visible;
                 redraw = false;
+                batched_events = 0;
             }
 
             let watermark_animating = state.watermark_animating && watermark_visible;
-            {
+            if !has_queued_event {
                 let poll_interval = if watermark_animating {
                     let elapsed = watermark_started
                         .expect("active watermark has a start time")
@@ -644,7 +912,10 @@ impl ChatTui {
                     std::time::Duration::from_millis(250)
                 };
                 if !event::poll(poll_interval)? {
-                    if last_sync.elapsed() >= std::time::Duration::from_millis(1500)
+                    let recently_typing = last_key_at
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2));
+                    if !recently_typing
+                        && last_sync.elapsed() >= std::time::Duration::from_millis(1500)
                         && self.mouse_selection.range().is_none()
                         && !state.selection_mode
                     {
@@ -668,10 +939,16 @@ impl ChatTui {
             }
 
             let input_event = event::read()?;
-            if matches!(
-                &input_event,
-                event::Event::Mouse(m) if m.kind == event::MouseEventKind::Moved
-            ) {
+            batched_events = batched_events.saturating_add(1);
+            if matches!(input_event, event::Event::Key(_) | event::Event::Paste(_)) {
+                last_key_at = Some(std::time::Instant::now());
+            }
+            if let event::Event::Mouse(m) = input_event
+                && m.kind == event::MouseEventKind::Moved
+            {
+                if self.handle_selection_mouse(m, &mut state, true)? {
+                    redraw = true;
+                }
                 continue;
             }
             redraw = true;
@@ -700,7 +977,14 @@ impl ChatTui {
                         watermark_started = Some(std::time::Instant::now());
                         continue;
                     }
-                    if self.handle_selection_mouse(m, &mut state)? {
+                    if self.handle_selection_mouse(m, &mut state, true)? {
+                        if let Some(cmd) = self.pending_mouse_prompt.take() {
+                            return Ok(Some(InteractiveInput {
+                                text: cmd,
+                                pasted_image: None,
+                                switch_mode: false,
+                            }));
+                        }
                         continue;
                     }
                     route_mouse_wheel(
@@ -740,6 +1024,13 @@ impl ChatTui {
 
                     self.clear_mouse_selection();
 
+                    if key.code == KeyCode::F(4)
+                        && state.dialog.is_none()
+                        && state.active_coop_context.is_some()
+                    {
+                        state.coop_panel_hidden = !state.coop_panel_hidden;
+                        continue;
+                    }
                     if key.code == KeyCode::F(7) && state.dialog.is_none() {
                         state.mods_open = !state.mods_open;
                         state.mod_input = None;
@@ -872,7 +1163,7 @@ impl ChatTui {
                     if key.code == KeyCode::F(6) {
                         let _ = super::stop_cli_voice_recording();
                         let text = state.composer_text();
-                        let pasted_image = pasted_images.collect_for_text(&text);
+                        let pasted_image = state.pasted_images.collect_for_text(&text);
                         return Ok(Some(InteractiveInput {
                             text,
                             pasted_image,
@@ -946,19 +1237,7 @@ impl ChatTui {
                             continue;
                         }
                         KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                            if let Ok(Some(uri)) = crate::image::read_clipboard_image() {
-                                let mut image_draft = state.composer.clone();
-                                let cursor = state.cursor;
-                                let mut end = cursor;
-                                pasted_images.insert(&mut image_draft, &mut end, uri);
-                                state.replace_composer(
-                                    cursor..cursor,
-                                    &image_draft[cursor..end].iter().collect::<String>(),
-                                );
-                                state.set_notice("Image attached");
-                            } else {
-                                state.set_notice("No image found in clipboard");
-                            }
+                            state.paste_clipboard_image();
                         }
                         KeyCode::PageUp => {
                             state.scroll_from_bottom = state.scroll_from_bottom.saturating_add(10)
@@ -1034,7 +1313,7 @@ impl ChatTui {
                                     let workspace = state.current_dir.clone();
                                     state.reload_transcript_with(&memory, &chat_id, &workspace);
                                 }
-                                let pasted_image = pasted_images.collect_for_text(&text);
+                                let pasted_image = state.pasted_images.collect_for_text(&text);
                                 return Ok(Some(InteractiveInput {
                                     text,
                                     pasted_image,
@@ -1044,7 +1323,7 @@ impl ChatTui {
 
                             state.clear_notice();
                             if !text.trim().is_empty() {
-                                let pasted_image = pasted_images.collect_for_text(&text);
+                                let pasted_image = state.pasted_images.collect_for_text(&text);
                                 return Ok(Some(InteractiveInput {
                                     text,
                                     pasted_image,
@@ -1070,11 +1349,18 @@ impl ChatTui {
                             }
                             if !state.composer.is_empty() {
                                 state.take_prompt();
-                                pasted_images.clear();
+                                if state.queued_items.is_empty() {
+                                    state.pasted_images.clear();
+                                } else {
+                                    let reserved = state.queued_items.join("\n");
+                                    state.pasted_images.prune_for_text(&reserved);
+                                }
                                 state.slash_selected = 0;
                                 state.clear_notice();
                             } else {
-                                pasted_images.clear();
+                                if state.queued_items.is_empty() {
+                                    state.pasted_images.clear();
+                                }
                                 state.set_notice("Press Ctrl+D twice to exit");
                             }
                         }
@@ -1089,7 +1375,197 @@ impl ChatTui {
         TuiHandle {
             state,
             interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn handle_dialog_mouse(
+        &mut self,
+        mouse: event::MouseEvent,
+        state: &mut ChatViewState,
+        allow_outside_dismiss: bool,
+    ) -> bool {
+        use event::{MouseButton, MouseEventKind};
+        let Some(dialog) = state.dialog.as_mut() else {
+            return false;
+        };
+        let pos = Position::new(mouse.column, mouse.row);
+
+        if let Some(models) = dialog.models_popup.as_mut() {
+            match mouse.kind {
+                MouseEventKind::Moved => {
+                    let hit = self
+                        .models_popup_targets
+                        .iter()
+                        .find(|t| t.area.contains(pos))
+                        .map(|t| t.action.clone());
+                    if models.hovered_action != hit {
+                        models.hovered_action = hit.clone();
+                    }
+                    if let Some(ModelsPopupMouseAction::SelectRow(idx)) = hit {
+                        if models.selected != idx {
+                            models.selected = idx;
+                            models.sync_effort_from_selected_row();
+                        }
+                    }
+                    // Consume hover inside the modal so underlying Co-op targets don't highlight.
+                    return true;
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(action) = self
+                        .models_popup_targets
+                        .iter()
+                        .find(|t| t.area.contains(pos))
+                        .map(|t| t.action.clone())
+                    {
+                        match action {
+                            ModelsPopupMouseAction::SelectTab(idx) => {
+                                models.select_tab(idx);
+                            }
+                            ModelsPopupMouseAction::SetEffort(key) => {
+                                models.set_effort(key);
+                            }
+                            ModelsPopupMouseAction::SetOpenRouterFilter(filter) => {
+                                models.set_openrouter_filter(filter);
+                            }
+                            ModelsPopupMouseAction::SelectRow(idx) => {
+                                models.selected = idx;
+                                if let Some(answer) = models.apply_selection() {
+                                    if let Some(dialog) = state.dialog.take() {
+                                        let _ = dialog.reply.send(answer);
+                                    }
+                                    self.suppress_next_mouse_up = true;
+                                }
+                            }
+                        }
+                        self.clear_mouse_selection();
+                        return true;
+                    }
+                    if allow_outside_dismiss
+                        && let Some(area) = self.dialog_area
+                        && !area.contains(pos)
+                    {
+                        if let Some(dialog) = state.dialog.take() {
+                            let _ = dialog.reply.send(DialogAnswer::Cancel);
+                        }
+                        self.suppress_next_mouse_up = true;
+                        self.clear_mouse_selection();
+                        return true;
+                    }
+                    return false;
+                }
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                    if self.dialog_area.is_some_and(|area| area.contains(pos)) {
+                        match mouse.kind {
+                            MouseEventKind::ScrollUp => models.move_selection_up(),
+                            MouseEventKind::ScrollDown => models.move_selection_down(),
+                            _ => {}
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+
+        if let Some(ask_user) = dialog.ask_user_popup.as_mut() {
+            match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(action) = self
+                        .ask_user_popup_targets
+                        .iter()
+                        .find(|t| t.rect.contains(pos))
+                        .map(|t| t.action)
+                    {
+                        if let Some(answer) = ask_user.handle_mouse_click(action) {
+                            if let Some(dialog) = state.dialog.take() {
+                                let _ = dialog.reply.send(answer);
+                            }
+                            self.suppress_next_mouse_up = true;
+                        }
+                        self.clear_mouse_selection();
+                        return true;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+
+        if dialog.input.is_some()
+            || dialog.usage_popup.is_some()
+            || dialog.auth_popup.is_some()
+            || dialog.memory_popup.is_some()
+            || dialog.skill_popup.is_some()
+            || dialog.plan_popup.is_some()
+            || dialog.ask_user_popup.is_some()
+            || dialog.resume_picker.is_some()
+            || dialog.theme_picker.is_some()
+        {
+            return false;
+        }
+        match mouse.kind {
+            MouseEventKind::Moved => {
+                if let Some(&(_, filtered_idx)) = self
+                    .dialog_option_targets
+                    .iter()
+                    .find(|(rect, _)| rect.contains(pos))
+                {
+                    if dialog.selected != filtered_idx {
+                        dialog.selected = filtered_idx;
+                    }
+                    return true;
+                }
+                false
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(&(_, filtered_idx)) = self
+                    .dialog_option_targets
+                    .iter()
+                    .find(|(rect, _)| rect.contains(pos))
+                {
+                    if let Some(answer) = dialog.confirm_filtered_index(filtered_idx) {
+                        if let Some(dialog) = state.dialog.take() {
+                            let _ = dialog.reply.send(answer);
+                        }
+                        self.suppress_next_mouse_up = true;
+                    }
+                    self.clear_mouse_selection();
+                    return true;
+                }
+                // Clicking outside the dialog dismisses regular pickers (same as Esc).
+                if allow_outside_dismiss
+                    && let Some(area) = self.dialog_area
+                    && !area.contains(pos)
+                    && dialog.checked.is_none()
+                    && !dialog.is_tool_details
+                {
+                    if let Some(dialog) = state.dialog.take() {
+                        let _ = dialog.reply.send(DialogAnswer::Cancel);
+                    }
+                    self.suppress_next_mouse_up = true;
+                    self.clear_mouse_selection();
+                    return true;
+                }
+                false
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                if self.dialog_area.is_some_and(|area| area.contains(pos))
+                    && dialog.body_max_scroll.get() == 0
+                    && !dialog.options.is_empty()
+                {
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => dialog.select_up(),
+                        MouseEventKind::ScrollDown => dialog.select_down(),
+                        _ => {}
+                    }
+                    return true;
+                }
+                false
+            }
+            _ => false,
         }
     }
 
@@ -1100,7 +1576,10 @@ impl ChatTui {
     ) -> Result<()> {
         match input_event {
             event::Event::Mouse(mouse) => {
-                if !self.handle_selection_mouse(mouse, state)? {
+                if self.handle_dialog_mouse(mouse, state, true) {
+                    return Ok(());
+                }
+                if !self.handle_selection_mouse(mouse, state, false)? {
                     route_mouse_wheel(
                         state,
                         mouse.kind,
@@ -1287,6 +1766,34 @@ impl ChatTui {
         }
     }
 
+    pub fn pick_model_popup(
+        &mut self,
+        handle: &TuiHandle,
+        config: &mut mint_core::MintConfig,
+        title: &str,
+        initial_provider: Option<&str>,
+        current_model: Option<&str>,
+    ) -> Result<Option<ModelsPopupSelection>> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_models_picker(
+                config.clone(),
+                title,
+                initial_provider,
+                current_model,
+                reply,
+            ));
+        }
+        let answer = self.wait_for_dialog_answer(handle, response)?;
+        if let Ok(reloaded) = mint_core::load_config() {
+            *config = reloaded;
+        }
+        match answer {
+            DialogAnswer::ModelSelection(selection) => Ok(Some(selection)),
+            _ => Ok(None),
+        }
+    }
+
     pub fn show_memory_popup(
         &mut self,
         handle: &TuiHandle,
@@ -1308,6 +1815,28 @@ impl ChatTui {
             *config = reloaded;
         }
         Ok(())
+    }
+
+    pub fn show_skill_popup(
+        &mut self,
+        handle: &TuiHandle,
+        skill: mint_core::LearnedSkill,
+        location_label: String,
+        task: Option<String>,
+        workspace_dir: Option<&Path>,
+    ) -> Result<bool> {
+        let (reply, response) = mpsc::channel();
+        if let Ok(mut state) = handle.state.lock() {
+            state.dialog = Some(DialogState::new_skill_popup(
+                skill,
+                location_label,
+                task,
+                workspace_dir,
+                reply,
+            ));
+        }
+        let answer = self.wait_for_dialog_answer(handle, response)?;
+        Ok(matches!(answer, DialogAnswer::Choice(0)))
     }
 
     pub fn prompt_resume_picker(
@@ -1397,8 +1926,12 @@ impl ChatTui {
             let mut revealing = false;
             if let Ok(mut state) = handle.state.lock() {
                 if let Ok(queued) = handle.queued.lock() {
-                    state.queued_count = queued.len();
-                    state.queued_preview = queued.last().cloned();
+                    if state.queued_items != *queued {
+                        state.queued_items = queued.clone();
+                        if state.queued_items.is_empty() {
+                            state.hovered_queue_action = None;
+                        }
+                    }
                 }
                 state.tick_assistant_reveal_if_due(std::time::Duration::from_millis(18));
                 revealing = state.has_pending_assistant_reveal();
@@ -1415,8 +1948,8 @@ impl ChatTui {
                     }
                     still_revealing = state.has_pending_assistant_reveal();
                     if !still_revealing {
-                        state.queued_count = 0;
-                        state.queued_preview = None;
+                        state.queued_items.clear();
+                        state.hovered_queue_action = None;
                         self.draw_state(&state)?;
                     }
                 }
@@ -1430,7 +1963,19 @@ impl ChatTui {
                     event::Event::Resize(_, _) => self.clear_mouse_selection(),
                     event::Event::Mouse(mouse) => {
                         if let Ok(mut state) = handle.state.lock() {
-                            if self.handle_selection_mouse(mouse, &mut state)? {
+                            if self.handle_dialog_mouse(mouse, &mut state, false) {
+                                continue;
+                            }
+                            if handle_queue_tray_mouse(
+                                &self.queue_tray_targets,
+                                mouse,
+                                handle,
+                                &mut state,
+                                task.is_finished(),
+                            ) {
+                                continue;
+                            }
+                            if self.handle_selection_mouse(mouse, &mut state, false)? {
                                 continue;
                             }
                             route_mouse_wheel(
@@ -1497,34 +2042,13 @@ impl ChatTui {
                             let size = self.terminal.size()?;
                             let composer_width =
                                 state.composer_width(Rect::new(0, 0, size.width, size.height));
-                            if state.edit_composer_key(key) {
-                                continue;
-                            }
-                            match key.code {
-                                KeyCode::Char('d')
-                                    if key.modifiers.contains(KeyModifiers::CONTROL) =>
-                                {
-                                    if let Ok(mut queued) = handle.queued.lock() {
-                                        queued.pop();
-                                        state.queued_count = queued.len();
-                                        state.queued_preview = queued.last().cloned();
-                                    }
-                                }
-                                KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
-                                    if state.navigate_composer(key, composer_width) => {}
-                                KeyCode::End => state.scroll_from_bottom = 0,
-                                KeyCode::Enter => {
-                                    if !state.composer.is_empty() {
-                                        let text = state.take_prompt();
-                                        if let Ok(mut queued) = handle.queued.lock() {
-                                            queued.push(text);
-                                            state.queued_count = queued.len();
-                                            state.queued_preview = queued.last().cloned();
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
+                            handle_busy_composer_key(
+                                handle,
+                                &mut state,
+                                key,
+                                composer_width,
+                                task.is_finished(),
+                            );
                         }
                     }
                     _ => {}
@@ -1539,6 +2063,7 @@ impl ChatTui {
         }
         let _ = self.terminal.show_cursor();
         restore_terminal();
+        self.stderr_guard = None;
         self.active = false;
     }
     pub fn resume(&mut self) -> Result<()> {
@@ -1556,6 +2081,7 @@ impl ChatTui {
             restore_terminal();
             return Err(error.into());
         }
+        self.stderr_guard = Some(mint_core::suppress_stderr_diagnostics());
         self.active = true;
         Ok(())
     }
@@ -1563,5 +2089,125 @@ impl ChatTui {
 impl Drop for ChatTui {
     fn drop(&mut self) {
         self.suspend();
+    }
+}
+
+fn trigger_force_send(handle: &TuiHandle, state: &mut ChatViewState, task_finished: bool) {
+    if !state.composer.is_empty() {
+        let text = state.take_prompt();
+        if let Ok(mut queued) = handle.queued.lock() {
+            queued.push(text);
+            state.queued_items = queued.clone();
+        }
+    }
+    let has_queued = handle
+        .queued
+        .lock()
+        .map(|queued| !queued.is_empty())
+        .unwrap_or(false);
+    if has_queued {
+        if task_finished {
+            state.flush_assistant_reveal();
+        } else {
+            state.set_notice("Interrupting turn to send queued message…");
+            handle.request_force_send();
+        }
+    }
+}
+
+fn drop_last_queued(handle: &TuiHandle, state: &mut ChatViewState) {
+    if let Ok(mut queued) = handle.queued.lock() {
+        queued.pop();
+        state.queued_items = queued.clone();
+        if state.queued_items.is_empty() {
+            state.hovered_queue_action = None;
+        }
+    }
+}
+
+/// Handles hover and left-click actions on the Queue Tray buttons
+/// (`[↵ Send now · Ctrl+S]` and `[✕ Drop · Ctrl+D]`).
+fn handle_queue_tray_mouse(
+    targets: &[(Rect, QueueTrayAction)],
+    mouse: event::MouseEvent,
+    handle: &TuiHandle,
+    state: &mut ChatViewState,
+    task_finished: bool,
+) -> bool {
+    let pos = Position::new(mouse.column, mouse.row);
+    let hit = targets
+        .iter()
+        .find(|(rect, _)| rect.contains(pos))
+        .map(|(_, action)| *action);
+    match mouse.kind {
+        event::MouseEventKind::Moved => {
+            state.hovered_queue_action = hit;
+            false
+        }
+        event::MouseEventKind::Down(event::MouseButton::Left) => {
+            if let Some(action) = hit {
+                match action {
+                    QueueTrayAction::SendNow => trigger_force_send(handle, state, task_finished),
+                    QueueTrayAction::Drop => drop_last_queued(handle, state),
+                }
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Handles composer keystrokes while an agent/co-op turn is running in
+/// `drive_agent`: typing drafts, queueing follow-ups (`Enter`), dropping the
+/// latest queued prompt (`Ctrl+D`), and Force-Sending (`Ctrl+S`, `Ctrl+Enter`,
+/// or `Alt+Enter` when the composer is empty).
+pub(super) fn handle_busy_composer_key(
+    handle: &TuiHandle,
+    state: &mut ChatViewState,
+    key: event::KeyEvent,
+    composer_width: usize,
+    task_finished: bool,
+) {
+    use event::{KeyCode, KeyModifiers};
+
+    let is_force_send = (key.code == KeyCode::Char('s')
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT))
+        || (key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::CONTROL))
+        || (key.code == KeyCode::Enter
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && state.composer.is_empty());
+
+    if is_force_send {
+        trigger_force_send(handle, state, task_finished);
+        return;
+    }
+
+    if state.edit_composer_key(key) {
+        return;
+    }
+
+    match key.code {
+        KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            state.paste_clipboard_image();
+        }
+        KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            drop_last_queued(handle, state);
+        }
+        KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
+            if state.navigate_composer(key, composer_width) => {}
+        KeyCode::End => state.scroll_from_bottom = 0,
+        KeyCode::Enter => {
+            if !state.composer.is_empty() {
+                let text = state.take_prompt();
+                if let Ok(mut queued) = handle.queued.lock() {
+                    queued.push(text);
+                    state.queued_items = queued.clone();
+                }
+            }
+        }
+        _ => {}
     }
 }

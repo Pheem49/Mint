@@ -53,7 +53,7 @@ export default function QueuedMessagesBanner({
                 Queue paused · Click arrow to steer or resume
               </>
             ) : sending ? (
-              'Sends automatically after current turn completes'
+              'Sends automatically after current turn completes · Ctrl+Enter to send now'
             ) : (
               'Ready to send'
             )}
@@ -157,7 +157,7 @@ export default function QueuedMessagesBanner({
                     type="button"
                     className="queued-icon-btn btn-steer"
                     onClick={() => onSteer(prompt.id)}
-                    title="Send now (interrupt current turn and steer agent)"
+                    title="Send now (interrupt current turn and steer agent · Ctrl+Enter)"
                     aria-label="Send now"
                   >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

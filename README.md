@@ -31,6 +31,17 @@ with a choice of cloud providers or local models through Ollama.
   </tr>
 </table>
 
+<table width="100%">
+  <tr>
+    <th width="50%">Co-op Multi-Agent Workspace (Desktop &amp; Web)</th>
+    <th width="50%">Co-op Interactive TUI</th>
+  </tr>
+  <tr>
+    <td><img src="assets/Mint_Coop.png" alt="Mint Co-op multi-agent workspace with per-room sessions" /></td>
+    <td><img src="assets/Mint_Coop_TUI.png" alt="Mint Co-op mouse-interactive full-screen TUI" /></td>
+  </tr>
+</table>
+
 [Release notes](Release_Note.md) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/Pheem49/Mint/discussions)
 
 ## Install
@@ -87,13 +98,16 @@ Use `/help` to explore commands. See the [usage guide](docs/USAGE.md) for more.
 
 - **Code and verify:** inspect files, navigate symbols, edit code, run tests,
   and delegate focused work to subagents, with Git checkpoints and approval gates.
+- **Collaborate in Co-op rooms:** orchestrate multiple models and CLI agents together
+  (Lead-led, Broadcast, or Direct Messages) with isolated per-room sessions,
+  per-agent Thinking Effort controls, and mouse-interactive TUI + Desktop/Web parity.
 - **Work across interfaces:** use the full-screen terminal, native Desktop,
   Web UI, or messaging bridges, backed by the same Rust core.
 - **Choose your models:** connect OpenAI, Anthropic, Gemini, Ollama,
   Hugging Face, and OpenAI-compatible endpoints.
 - **Remember and reuse:** keep conversation memory, search local knowledge,
   and install or create reusable agent skills.
-- **Connect and customize:** add MCP servers, ecosystem plugins, and Mint Mods
+- **Connect and customize:** add MCP servers and Mint Mods
   for custom panels, commands, and tool guards.
 - **Automate other tasks:** schedule work, run headless browser automation, analyze screenshots,
   generate images, or connect optional video-editing and avatar integrations.
@@ -105,13 +119,14 @@ See [features and integrations](docs/FEATURES.md) for details.
 Mint includes **OAuth & CLI-bridge authentication** modes alongside standard API keys, plus a live **View Usage** quota panel (`/usage`, `mint usage`, and Model Selector):
 
 > **Supported Providers & Auth Modes:**
-> - **OpenAI** — API Key, ChatGPT Subscription (Codex OAuth PKCE / `~/.codex/auth.json`), or local `codex` CLI bridge
-> - **Google Gemini** — API Key, Google Account OAuth (BYO Google Cloud `GEMINI_OAUTH_CLIENT_ID`), or local `agy` (Antigravity CLI) / `gemini` CLI bridge
-> - **Anthropic Claude** — API Key or local `claude` (Claude Code CLI) bridge
+> - **OpenAI** — API Key or local `codex` CLI bridge (with live models & quota via official `codex app-server`)
+> - **Google Gemini** — API Key, Google Account OAuth (BYO Google Cloud `GEMINI_OAUTH_CLIENT_ID`), or local `agy` (Antigravity CLI, with live models & quota via `agy usage --json`) / `gemini` CLI bridge
+> - **Anthropic Claude** — API Key or local `claude` (Claude Code CLI, with live models via official `stream-json` `initialize`) bridge
 >
 > **Terms of Service & Safety Notes:**
-> - **CLI Bridges** invoke official, unmodified local CLI binaries (`agy`, `gemini`, `codex`, `claude`) using their documented headless JSON modes — intended for personal local use with your own authenticated session (do not pool, proxy, or resell consumer subscriptions across multiple users).
-> - **No Gemini/Claude CLI Token Harvesting:** To comply with Google and Anthropic Terms of Service, Mint does **not** read or import `~/.gemini/oauth_creds.json` or `~/.claude/` credentials. For direct API integrations or multi-user/commercial deployments, use standard provider API keys (or your own Google Cloud OAuth Client ID for Gemini).
+> - **CLI Bridges** invoke official, unmodified local CLI binaries (`agy`, `gemini`, `codex`, `claude`) using their documented headless JSON / JSON-RPC modes (with unified 6-second probe timeouts) — intended strictly for personal local use with your own authenticated session (do not pool, proxy, or resell consumer subscriptions across multiple users).
+> - **Live Quota vs. Analytics:** Live rolling subscription quota bars in `/usage` are shown only for CLIs that expose an official non-interactive quota command (`agy usage --json` and `codex app-server` `account/rateLimits/read`). Historical token & estimated cost analytics (`/usage stats` / Full Dashboard) track all providers.
+> - **No External CLI Credential Harvesting or Private Web Endpoints:** To comply with OpenAI, Google, and Anthropic Terms of Service, Mint does **not** read or import `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, or `~/.claude/` credentials, and does not call undocumented consumer web endpoints (`chatgpt.com/backend-api/*`). For direct API integrations or multi-user/commercial deployments, use standard provider API keys (or your own Google Cloud OAuth Client ID for Gemini).
 >
 > Configure authentication via **Settings → General**, `/auth` (TUI / Desktop / Web), or `mint auth` in the terminal.
 
@@ -159,7 +174,7 @@ exposing it beyond your machine. See
 ## Documentation
 
 - [Installation](docs/INSTALLATION.md) — dependencies, source builds, and first-run help.
-- [Usage and commands](docs/USAGE.md) — CLI, screenshots, skills, plugins, and MCP.
+- [Usage and commands](docs/USAGE.md) — CLI, screenshots, skills, and MCP.
 - [Configuration](docs/CONFIGURATION.md) — providers, local settings, safety, and privacy.
 - [Gateway and VPS](docs/GATEWAY.md) — messaging bridges, cron, and systemd operation.
 - [Mint Mods](docs/mods/README.md) — custom panels, commands, authoring, and testing.

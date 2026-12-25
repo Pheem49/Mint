@@ -4,15 +4,22 @@
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
 import { memo, useState, useMemo } from 'react'
+import { ListOrdered } from 'lucide-react'
 import { renderHighlightedCode } from '../../utils/syntaxHighlight'
 
 interface Props {
   code: string
   language: string
+  /** Whether line numbers are visible before the user toggles them. Defaults to false for chat snippets; pass true for full workspace file previews. */
+  defaultShowLineNumbers?: boolean
   key?: any
 }
 
-export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language }: Props) {
+export const ChatCodeBlock = memo(function ChatCodeBlock({
+  code,
+  language,
+  defaultShowLineNumbers = false,
+}: Props) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
@@ -48,11 +55,11 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language }: Pro
     return code.split('\n').length
   }, [code])
 
-  // Hide line numbers for short commands / snippets (5 lines or fewer).
-  // For longer code blocks (> 5 lines), show line numbers by default with optional toggle.
-  const isShortSnippet = lineCount <= 5
+  // Hide line numbers by default in chat snippets (clean, wider reading area);
+  // full file previews opt in via `defaultShowLineNumbers`.
+  const canToggleLineNumbers = lineCount > 5 || defaultShowLineNumbers
   const [toggleLineNumbers, setToggleLineNumbers] = useState<boolean | null>(null)
-  const showLineNumbers = toggleLineNumbers !== null ? toggleLineNumbers : !isShortSnippet
+  const showLineNumbers = toggleLineNumbers !== null ? toggleLineNumbers : defaultShowLineNumbers
   const highlightedCode = useMemo(
     () => renderHighlightedCode(code, cleanLang, showLineNumbers),
     [code, cleanLang, showLineNumbers],
@@ -68,14 +75,17 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language }: Pro
           )}
         </div>
         <div className="chat-code-block-actions">
-          {lineCount > 5 && (
+          {canToggleLineNumbers && (
             <button
               type="button"
-              onClick={() => setToggleLineNumbers(prev => (prev !== null ? !prev : false))}
+              onClick={() => setToggleLineNumbers(prev => (prev !== null ? !prev : !defaultShowLineNumbers))}
               title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+              aria-label={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+              aria-pressed={showLineNumbers}
               className={`chat-code-action-btn chat-code-toggle-lines-btn ${showLineNumbers ? 'is-active' : ''}`}
             >
-              <span className="chat-code-btn-label">#</span>
+              <ListOrdered size={13} strokeWidth={2} aria-hidden="true" />
+              <span className="chat-code-btn-label">Lines</span>
             </button>
           )}
           <button

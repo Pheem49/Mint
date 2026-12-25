@@ -54,6 +54,12 @@ export const ANTHROPIC_MODELS = [
   'claude-haiku-4.5',
 ] as const
 
+export const OPENCODE_MODELS = [
+  'opencode/big-pickle',
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/mimo-v2.6-flash-free',
+] as const
+
 export const OPENROUTER_MODELS = [
   'openai/gpt-5.6-terra',
   'anthropic/claude-sonnet-5',
@@ -78,7 +84,13 @@ export const OPENROUTER_POPULAR_MODELS = [
 export function isFreeModel(modelId: string): boolean {
   if (!modelId) return false
   const lower = modelId.toLowerCase()
-  return lower.endsWith(':free') || lower.includes(':free')
+  return (
+    lower.endsWith(':free')
+    || lower.includes(':free')
+    || lower.endsWith('-free')
+    || lower === 'big-pickle'
+    || lower === 'opencode/big-pickle'
+  )
 }
 
 export const DEEPSEEK_MODELS = [
@@ -113,6 +125,7 @@ export const OLLAMA_MODELS: string[] = []
 export const PROVIDER_MODELS = {
   gemini: GEMINI_MODELS,
   openai: OPENAI_MODELS,
+  opencode: OPENCODE_MODELS,
   anthropic: ANTHROPIC_MODELS,
   openrouter: OPENROUTER_MODELS,
   deepseek: DEEPSEEK_MODELS,
@@ -122,6 +135,9 @@ export const PROVIDER_MODELS = {
 } as const
 
 export const IMAGE_STUDIO_MODELS = {
+  agy: [
+    { value: 'image-generator', label: 'image-generator subagent' },
+  ],
   nanobanana: [
     { value: 'gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image (Default)' },
     { value: 'gemini-3-pro-image',     label: 'Gemini 3 Pro Image' },
@@ -269,6 +285,11 @@ export const MODEL_METADATA: Record<string, ModelMeta> = {
   },
 
   // OpenAI
+  'gpt-6-luna': {
+    description: 'Latest OpenAI GPT-6 Luna model for coding, reasoning, and agentic tool use.',
+    contextWindow: '272K Context',
+    supportsThinking: true,
+  },
   'gpt-5.6-terra': {
     description: 'Balanced frontier OpenAI model with robust multi-step reasoning capabilities.',
     contextWindow: '128K Context',
@@ -381,6 +402,7 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
       clean.startsWith('gemini-4') ||
       clean.includes('opus-5') ||
       clean.includes('sonnet-5') ||
+      clean.includes('fable-5') ||
       clean.includes('thinking')
     )
   }
@@ -395,6 +417,7 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
       clean.includes('claude-4') ||
       clean.includes('sonnet-5') ||
       clean.includes('opus-5') ||
+      clean.includes('fable-5') ||
       clean.includes('haiku-5') ||
       clean.includes('thinking')
     )
@@ -415,7 +438,8 @@ export function hasNativeThinkingSupport(modelId: string, provider?: string): bo
     clean.startsWith('o1') ||
     clean.startsWith('o3') ||
     clean.startsWith('o4') ||
-    clean.startsWith('gpt-5')
+    clean.startsWith('gpt-5') ||
+    clean.startsWith('gpt-6')
   ) {
     return true
   }

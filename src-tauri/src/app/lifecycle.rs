@@ -70,6 +70,71 @@ fn allow_media_permission_requests(window: &tauri::WebviewWindow) {
 )))]
 fn allow_media_permission_requests(_window: &tauri::WebviewWindow) {}
 
+/// On Linux X11 (especially GNOME/Mutter), undecorated GTK3 + WebKit2GTK windows
+/// (`decorations: false`) can receive pointer clicks inside the webview without
+/// being raised above overlapping windows due to missing WM frame grabs and
+/// focus-stealing prevention. Explicitly present the window with the real X11
+/// `ButtonPress` timestamp and raise its GDK window on pointer press / focus-in.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+fn raise_on_pointer_press(window: &tauri::WebviewWindow) {
+    use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+
+    fn present_and_raise(win: &gtk::Window, ts: u32) {
+        if !win.is_active() {
+            if ts != 0 {
+                win.present_with_time(ts);
+            } else {
+                win.present();
+            }
+        }
+        if let Some(gdk_win) = win.window() {
+            gdk_win.raise();
+        }
+    }
+
+    let _ = window.with_webview(|platform_webview| {
+        let webview = platform_webview.inner();
+        webview.connect_button_press_event(|webview, event| {
+            if let Some(toplevel) = webview
+                .toplevel()
+                .and_then(|w| w.downcast::<gtk::Window>().ok())
+            {
+                present_and_raise(&toplevel, event.time());
+            }
+            webkit2gtk::glib::Propagation::Proceed
+        });
+    });
+
+    if let Ok(gtk_window) = window.gtk_window() {
+        gtk_window.connect_button_press_event(|win, event| {
+            present_and_raise(win.upcast_ref::<gtk::Window>(), event.time());
+            webkit2gtk::glib::Propagation::Proceed
+        });
+
+        gtk_window.connect_focus_in_event(|win, _| {
+            if let Some(gdk_win) = win.window() {
+                gdk_win.raise();
+            }
+            webkit2gtk::glib::Propagation::Proceed
+        });
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+)))]
+fn raise_on_pointer_press(_window: &tauri::WebviewWindow) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if std::env::args().nth(1).as_deref() == Some("--mint-mod-host") {
@@ -102,6 +167,7 @@ pub fn run() {
             }));
             if let Some(main_window) = app.get_webview_window("main") {
                 allow_media_permission_requests(&main_window);
+                raise_on_pointer_press(&main_window);
             }
             std::thread::spawn(|| {
                 if let Err(error) = mint_core::library::LibraryStore::open_default() {
@@ -133,6 +199,7 @@ pub fn run() {
             start_system_events(app.handle().clone());
             start_headless_queue(app.handle().clone());
             start_proactive_loop(app.handle().clone());
+            commands::subagents::start_subagent_live_forwarder(app.handle().clone());
             tauri::async_runtime::spawn(async {
                 mint_core::companion::start();
                 if let Err(error) = mint_core::start_api_server(3000).await {
@@ -169,7 +236,6 @@ pub fn run() {
             commands::settings::poll_provider_oauth,
             commands::settings::complete_provider_oauth_manual,
             commands::settings::refresh_provider_oauth,
-            commands::settings::import_provider_cli_auth,
             commands::settings::disconnect_provider_oauth,
             commands::settings::test_provider_connection,
             commands::settings::detect_system_tools,
@@ -179,6 +245,7 @@ pub fn run() {
             commands::integrations::read_mcp_artifact,
             commands::settings::fetch_provider_models,
             commands::media::fetch_image_provider_models,
+            commands::media::get_image_gen_providers,
             commands::media::fetch_video_provider_models,
             commands::media::fetch_gemini_live_models,
             commands::workspace::get_workspace_snapshot,
@@ -225,6 +292,15 @@ pub fn run() {
             commands::conversation::rename_chat_session,
             commands::auth::get_profile_value,
             commands::auth::set_profile_value,
+            commands::wiki::wiki_overview,
+            commands::wiki::wiki_read_page,
+            commands::wiki::wiki_write_page,
+            commands::wiki::wiki_delete_page,
+            commands::wiki::wiki_save_profile,
+            commands::wiki::wiki_ingest,
+            commands::wiki::wiki_lint,
+            commands::wiki::wiki_promote_inbox,
+            commands::wiki::wiki_open_folder,
             commands::auth::auth_register,
             commands::auth::auth_login,
             commands::auth::auth_logout,
@@ -247,10 +323,12 @@ pub fn run() {
             commands::workspace::remove_background_job,
             commands::integrations::list_cron_jobs,
             commands::integrations::add_cron_job,
+            commands::integrations::update_cron_job,
             commands::integrations::remove_cron_job,
             commands::integrations::set_cron_job_enabled,
             commands::workspace::list_linked_folders,
             commands::workspace::add_linked_folder,
+            commands::workspace::update_linked_folder_description,
             commands::workspace::remove_linked_folder,
             commands::workspace::linked_folder_status,
             commands::workspace::refresh_linked_folder,
@@ -259,6 +337,21 @@ pub fn run() {
             commands::workspace::save_linked_folder_note,
             commands::workspace::open_linked_folder_note,
             commands::media::list_library,
+            commands::coop::coop_list_agents,
+            commands::coop::coop_save_agent,
+            commands::coop::coop_delete_agent,
+            commands::coop::coop_import_subagent,
+            commands::coop::coop_list_rooms,
+            commands::coop::coop_save_room,
+            commands::coop::coop_delete_room,
+            commands::coop::coop_open_dm,
+            commands::coop::coop_list_sessions,
+            commands::coop::coop_create_session,
+            commands::coop::coop_rename_session,
+            commands::coop::coop_delete_session,
+            commands::coop::coop_list_messages,
+            commands::coop::coop_stream_message,
+            commands::coop::coop_cancel_run,
             commands::media::get_library_item,
             commands::media::set_library_trashed,
             commands::media::remove_library_item,
@@ -285,7 +378,6 @@ pub fn run() {
             native::windows::resize_desktop_window,
             native::actions::run_desktop_action,
             commands::integrations::get_integration_inventory,
-            commands::integrations::run_native_plugin,
             native::capture::capture_chat_screen,
             native::capture::read_clipboard_image,
             native::capture::capture_translation_frame,
@@ -302,7 +394,11 @@ pub fn run() {
             background::headless::run_next_queued_task,
             app::lifecycle::exit_app,
             commands::conversation::save_system_interaction,
-            commands::conversation::update_chat_session_workspace
+            commands::conversation::update_chat_session_workspace,
+            commands::subagents::subagents_list_live,
+            commands::subagents::subagents_get_live,
+            commands::subagents::subagents_stop_live,
+            commands::subagents::subagents_message_live
         ])
         .build(tauri::generate_context!())
         .expect("error while running Mint desktop")

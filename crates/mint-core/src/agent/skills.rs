@@ -282,24 +282,77 @@ pub fn read_skill_file(
     Ok(format!("[Loaded skill: {}]\n{}", skill.name, content))
 }
 
-pub fn parse_skill_description(content: &str) -> Option<String> {
-    let content = content.trim_start();
-    if !content.starts_with("---") {
-        return None;
+/// Splits leading YAML frontmatter (`---\n...\n---`) from a skill document.
+/// Returns `(frontmatter, body)` if a valid frontmatter block is present.
+fn split_skill_frontmatter(content: &str) -> Option<(&str, &str)> {
+    let trimmed = content.trim_start_matches('\u{feff}').trim_start();
+    let after_open = trimmed
+        .strip_prefix("---\r\n")
+        .or_else(|| trimmed.strip_prefix("---\n"))?;
+
+    let mut offset = 0;
+    for line in after_open.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\r', '\n']);
+        if bare.trim() == "---" {
+            let frontmatter = &after_open[..offset];
+            let body = &after_open[offset + line.len()..];
+            return Some((frontmatter, body));
+        }
+        offset += line.len();
     }
-    let rest = &content[3..];
-    let end_idx = rest.find("---")?;
-    let frontmatter = &rest[..end_idx];
+    // Handle closing `---` at EOF with no trailing newline.
+    let tail = &after_open[offset..];
+    if tail.trim() == "---" {
+        return Some((&after_open[..offset], ""));
+    }
+    None
+}
+
+/// Strips leading YAML frontmatter from a skill's raw markdown content so UI
+/// previews show clean instructions without duplicating metadata.
+pub fn strip_skill_frontmatter(content: &str) -> &str {
+    match split_skill_frontmatter(content) {
+        Some((_, body)) => body.trim_start_matches(['\r', '\n']),
+        None => content.trim_start_matches('\u{feff}').trim(),
+    }
+}
+
+/// Unescapes `\"` and `\\` inside a YAML double-quoted scalar in a single pass
+/// so sequences like `\\"` become `\"` rather than `"`.
+pub fn unescape_yaml_double_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub fn parse_skill_description(content: &str) -> Option<String> {
+    let (frontmatter, _) = split_skill_frontmatter(content)?;
     for line in frontmatter.lines() {
         let line = line.trim();
         if let Some(desc) = line.strip_prefix("description:") {
-            let mut val = desc.trim();
-            if (val.starts_with('"') && val.ends_with('"'))
-                || (val.starts_with('\'') && val.ends_with('\''))
-            {
-                if val.len() >= 2 {
-                    val = &val[1..val.len() - 1];
-                }
+            let val = desc.trim();
+            if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+                let inner = &val[1..val.len() - 1];
+                return Some(unescape_yaml_double_quoted(inner));
+            }
+            if val.len() >= 2 && val.starts_with('\'') && val.ends_with('\'') {
+                let inner = &val[1..val.len() - 1];
+                return Some(inner.replace("''", "'"));
             }
             return Some(val.to_string());
         }
@@ -651,5 +704,32 @@ mod tests {
         )
         .unwrap();
         assert!(lost.contains("Status: UNREAD"));
+    }
+
+    #[test]
+    fn strip_frontmatter_and_unescape_description() {
+        let raw = "---\nname: code-review\ndescription: \"Review changes or asks to \\\"review since X\\\".\"\n---\n\n# Code Review\n\nStep 1.\n---\nStep 2.\n";
+        assert_eq!(
+            parse_skill_description(raw).as_deref(),
+            Some("Review changes or asks to \"review since X\".")
+        );
+        assert_eq!(
+            unescape_yaml_double_quoted(r#"C:\\foo\\"bar\""#),
+            r#"C:\foo\"bar""#
+        );
+        assert_eq!(
+            strip_skill_frontmatter(raw),
+            "# Code Review\n\nStep 1.\n---\nStep 2.\n"
+        );
+    }
+
+    #[test]
+    fn strip_frontmatter_handles_crlf_and_plain_body() {
+        let crlf = "---\r\nname: demo\r\n---\r\n\r\nBody line";
+        assert_eq!(strip_skill_frontmatter(crlf), "Body line");
+        assert_eq!(
+            strip_skill_frontmatter("No frontmatter here."),
+            "No frontmatter here."
+        );
     }
 }

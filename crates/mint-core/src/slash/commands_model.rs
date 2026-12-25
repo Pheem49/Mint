@@ -919,12 +919,14 @@ pub(super) async fn cmd_image_provider_async(rest: &str, config: &mut MintConfig
     use crate::media::image_models;
 
     let available_providers = vec![
+        "auto",
         "nanobanana",
         "dalle",
         "stability",
         "ideogram",
         "replicate",
         "bfl",
+        "agy",
     ];
 
     if rest.is_empty() {
@@ -968,11 +970,11 @@ pub(super) async fn cmd_image_provider_async(rest: &str, config: &mut MintConfig
 
     image_models::set_active_image_provider_model(config, provider, model);
     let active_model = image_models::active_image_model_for_provider(config, provider);
-    let display = format!(
-        "{} • {}",
-        image_models::image_provider_display_name(provider),
-        active_model
-    );
+    let mut display = image_models::image_provider_display_name(provider);
+    // `agy` picks its own model.
+    if !active_model.is_empty() {
+        display = format!("{display} • {active_model}");
+    }
 
     SlashResponse::Applied {
         markdown: String::new(),
@@ -998,15 +1000,14 @@ pub(super) async fn cmd_image_models_async(rest: &str, config: &mut MintConfig) 
         "replicate",
         "bfl",
         "flux",
+        "agy",
     ];
 
+    // Picking a model alone must not switch `auto` off.
+    let mut keep_auto = false;
     let (provider, model) = if trimmed.is_empty() {
-        let p = if config.image_gen_provider.is_empty() {
-            "nanobanana".to_string()
-        } else {
-            config.image_gen_provider.clone()
-        };
-        (p, None)
+        keep_auto = config.image_gen_provider == "auto";
+        (crate::image_gen::resolve_image_provider(config), None)
     } else {
         let (first_word, rem) = trimmed
             .split_once(['/', ' '])
@@ -1016,11 +1017,8 @@ pub(super) async fn cmd_image_models_async(rest: &str, config: &mut MintConfig) 
         if known_providers.contains(&first_word.to_lowercase().as_str()) {
             (first_word.to_string(), rem.map(|s| s.to_string()))
         } else {
-            let p = if config.image_gen_provider.is_empty() {
-                "nanobanana".to_string()
-            } else {
-                config.image_gen_provider.clone()
-            };
+            keep_auto = config.image_gen_provider == "auto";
+            let p = crate::image_gen::resolve_image_provider(config);
             (p, Some(trimmed.to_string()))
         }
     };
@@ -1047,11 +1045,13 @@ pub(super) async fn cmd_image_models_async(rest: &str, config: &mut MintConfig) 
 
     let model_str = model.unwrap_or_default();
     image_models::set_active_image_provider_model(config, &provider, Some(&model_str));
-    let display = format!(
-        "{} • {}",
-        image_models::image_provider_display_name(&provider),
-        model_str
-    );
+    if keep_auto {
+        config.image_gen_provider = "auto".to_string();
+    }
+    let mut display = image_models::image_provider_display_name(&provider);
+    if !model_str.is_empty() {
+        display = format!("{display} • {model_str}");
+    }
 
     SlashResponse::Applied {
         markdown: String::new(),
@@ -1285,18 +1285,8 @@ pub(super) fn set_active_provider_model(
     model: Option<&str>,
 ) {
     config.ai_provider = provider.to_string();
-    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
-        match provider {
-            "anthropic" => config.anthropic_model = m.to_string(),
-            "openai" => config.openai_model = m.to_string(),
-            "openrouter" => config.openrouter_model = m.to_string(),
-            "deepseek" => config.deepseek_model = m.to_string(),
-            "huggingface" => config.hf_model = m.to_string(),
-            "local_openai" => config.local_model_name = m.to_string(),
-            "ollama" => config.ollama_model = m.to_string(),
-            "gemini" => config.gemini_model = m.to_string(),
-            _ => {}
-        }
+    if let Some(m) = model {
+        config.set_model_for_provider(provider, m);
     }
 }
 

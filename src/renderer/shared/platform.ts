@@ -3,6 +3,8 @@
  * Unified platform API interface for both Desktop and Web renderers.
  * Source of truth: Both tauri.ts files implement this API surface.
  */
+import type { CoopTransport } from './coop/transport'
+import type { SubagentLiveTransport } from './subagents/transport'
 import type {
   RuntimeStatus,
   ChatResponse,
@@ -40,7 +42,7 @@ export function getLocalApiBase(): string {
 // --- Shared slash-command engine (mint_core::slash) -------------------------
 // Mirrors the serde-serialized Rust enums. `kind` is the internal tag.
 
-export type SlashNavTarget = 'cron' | 'linked_folders' | 'skills' | 'plugins' | 'mcp' | 'veo'
+export type SlashNavTarget = 'cron' | 'linked_folders' | 'skills' | 'mcp' | 'veo' | 'coop'
 
 export interface SlashChoice {
   label: string
@@ -80,7 +82,7 @@ export interface EnvironmentDiscovery {
   detected: DetectedProvider[]
 }
 
-export interface MintPlatformApi {
+export interface MintPlatformApi extends CoopTransport, SubagentLiveTransport {
   modsOperation(operation: import("./mods").ModOperation): Promise<import("./mods").ModResponse>
   readMcpArtifact(id: string, chatId?: string): Promise<string>
   listBackgroundJobs(workspace?: string): Promise<import("./types").BackgroundJob[]>
@@ -114,7 +116,6 @@ export interface MintPlatformApi {
   pollProviderOAuth?: (sessionId: string) => Promise<OAuthSessionPollResult>
   completeProviderOAuthManual?: (sessionId: string, callbackInput: string) => Promise<ProviderAuthStatus>
   refreshProviderOAuth?: (provider: string) => Promise<ProviderAuthStatus>
-  importProviderCliAuth?: (provider: string) => Promise<ProviderAuthStatus>
   disconnectProviderOAuth?: (provider: string) => Promise<ProviderDisconnectResult>
   testProviderConnection?: (provider: string, authMethod?: string) => Promise<ProviderConnectionTestResult>
   detectSystemTools(): Promise<DetectedTools>
@@ -172,6 +173,15 @@ export interface MintPlatformApi {
   renameChatSession(chatId: string, newTitle: string): Promise<number>
   getProfileValue(key: string): Promise<string>
   setProfileValue(key: string, value: string): Promise<boolean>
+  wikiOverview(workspace?: string | null): Promise<WikiOverview>
+  wikiReadPage(path: string, workspace?: string | null): Promise<WikiPage>
+  wikiWritePage(payload: { path: string; title?: string; tags?: string[]; summary?: string; body?: string; rawContent?: string }): Promise<WikiPage>
+  wikiDeletePage(path: string): Promise<void>
+  wikiSaveProfile(name: string, preferences: string): Promise<WikiProfile>
+  wikiIngest(workspace?: string | null, sourcePath?: string | null): Promise<string>
+  wikiLint(workspace?: string | null): Promise<string>
+  wikiPromoteInbox(inboxId: string, workspace?: string | null): Promise<string>
+  wikiOpenFolder(): Promise<string>
   listLearnedSkills(workspacePath?: string): Promise<LearnedSkill[]>
   addLearnedSkill(name: string, content: string): Promise<LearnedSkill>
   deleteLearnedSkill(name: string): Promise<number>
@@ -255,10 +265,12 @@ export type RendererAdapter = MintPlatformApi & {
   listMcpServerTools: RuntimeOperation
   listCronJobs: RuntimeOperation
   addCronJob: RuntimeOperation
+  updateCronJob: RuntimeOperation
   removeCronJob: RuntimeOperation
   setCronJobEnabled: RuntimeOperation
   listLinkedFolders: RuntimeOperation
   addLinkedFolder: RuntimeOperation
+  updateLinkedFolderDescription: RuntimeOperation
   removeLinkedFolder: RuntimeOperation
   linkedFolderStatus: RuntimeOperation
   refreshLinkedFolder: RuntimeOperation
@@ -319,6 +331,44 @@ export const conversationPlatform = {
   rollbackGitCheckpoint: operation('rollbackGitCheckpoint'), undoGitCheckpoint: operation('undoGitCheckpoint'),
 }
 
+export interface WikiProfile {
+  name: string
+  preferences: string
+  updatedAt: string
+}
+
+export interface WikiPageSummary {
+  path: string
+  title: string
+  summary: string
+  scope: string
+  tags: string[]
+  updatedAt: string
+  isRepoLocal?: boolean
+}
+
+export interface WikiPage extends WikiPageSummary {
+  rawContent: string
+  body: string
+}
+
+export interface WikiInboxItem {
+  id: string
+  agentId?: string | null
+  workspace?: string | null
+  createdAt: string
+  content: string
+}
+
+export interface WikiOverview {
+  wikiPath: string
+  repoWikiPath?: string | null
+  profile: WikiProfile
+  pages: WikiPageSummary[]
+  inbox: WikiInboxItem[]
+  recentLog: string[]
+}
+
 /** Models, skills, agents, MCP, schedules, linked folders, and slash commands. */
 export const catalogPlatform = {
   fetchProviderModels: operation('fetchProviderModels'), listLearnedSkills: operation('listLearnedSkills'),
@@ -328,9 +378,14 @@ export const catalogPlatform = {
   listSubagents: operation('listSubagents'), saveSubagent: operation('saveSubagent'),
   deleteSubagent: operation('deleteSubagent'), getProfileValue: operation('getProfileValue'),
   setProfileValue: operation('setProfileValue'), listCronJobs: operation('listCronJobs'),
-  addCronJob: operation('addCronJob'), removeCronJob: operation('removeCronJob'),
+  wikiOverview: operation('wikiOverview'), wikiReadPage: operation('wikiReadPage'),
+  wikiWritePage: operation('wikiWritePage'), wikiDeletePage: operation('wikiDeletePage'),
+  wikiSaveProfile: operation('wikiSaveProfile'), wikiIngest: operation('wikiIngest'),
+  wikiLint: operation('wikiLint'), wikiPromoteInbox: operation('wikiPromoteInbox'),
+  wikiOpenFolder: operation('wikiOpenFolder'),
+  addCronJob: operation('addCronJob'), updateCronJob: operation('updateCronJob'), removeCronJob: operation('removeCronJob'),
   setCronJobEnabled: operation('setCronJobEnabled'), listLinkedFolders: operation('listLinkedFolders'),
-  addLinkedFolder: operation('addLinkedFolder'), removeLinkedFolder: operation('removeLinkedFolder'),
+  addLinkedFolder: operation('addLinkedFolder'), updateLinkedFolderDescription: operation('updateLinkedFolderDescription'), removeLinkedFolder: operation('removeLinkedFolder'),
   linkedFolderStatus: operation('linkedFolderStatus'), refreshLinkedFolder: operation('refreshLinkedFolder'),
   listLinkedFolderNotes: operation('listLinkedFolderNotes'), readLinkedFolderNote: operation('readLinkedFolderNote'),
   openLinkedFolderNote: operation('openLinkedFolderNote'),
@@ -370,7 +425,7 @@ export const gitOpsPlatform = {
 }
 
 export const runtimePlatform = {
-  appIconPath: () => String(requireRendererPlatform().APP_ICON_PATH ?? './assets/icon.png'),
+  appIconPath: () => String(requireRendererPlatform().APP_ICON_PATH ?? '/assets/icon.png'),
   getRuntimeStatus: operation('getRuntimeStatus'), setActiveModel: operation('setActiveModel'),
   discoverEnvironment: (): Promise<EnvironmentDiscovery> => {
     const platform = requireRendererPlatform()
@@ -455,13 +510,6 @@ export const runtimePlatform = {
     }
     return platform.refreshProviderOAuth(provider)
   },
-  importProviderCliAuth: (provider: string): Promise<ProviderAuthStatus> => {
-    const platform = requireRendererPlatform()
-    if (!platform.importProviderCliAuth) {
-      return Promise.reject(new Error('CLI credential import is not supported in this environment'))
-    }
-    return platform.importProviderCliAuth(provider)
-  },
   disconnectProviderOAuth: (provider: string): Promise<ProviderDisconnectResult> => {
     const platform = requireRendererPlatform()
     return platform.disconnectProviderOAuth
@@ -515,7 +563,6 @@ export interface ProviderAuthStatus {
   accountLabel?: string | null
   source?: string | null
   expiresAt?: number | null
-  cliCredentialsDetected: boolean
   cli: DetectedCliInfo
   ready: boolean
   summary: string
@@ -544,12 +591,41 @@ export interface UsageGroup {
   buckets: UsageBucket[]
 }
 
+export interface CliUsageWindowSummary {
+  label: string
+  sessions: number
+  prompts: number
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  reasoningTokens: number
+  cacheReadTokens: number
+  totalTokens: number
+  cacheHitPct: number
+  costUsd: number
+}
+
+export interface CliUsageModelRow {
+  model: string
+  steps: number
+  totalTokens: number
+  cacheHitPct: number
+  costUsd: number
+}
+
+export interface CliUsageSummary {
+  today: CliUsageWindowSummary
+  last7d: CliUsageWindowSummary
+  topModels: CliUsageModelRow[]
+}
+
 export interface ProviderQuotaCard {
   provider: string
   label: string
   authMethod: string
   source: string
   groups: UsageGroup[]
+  stats?: CliUsageSummary | null
   error?: string | null
 }
 
@@ -652,4 +728,30 @@ export const modsPlatform = { operation: operation("modsOperation") }
 export const libraryPlatform: Pick<MintPlatformApi, 'listLibrary' | 'getLibraryItem' | 'setLibraryTrashed' | 'removeLibraryItem' | 'readLibraryFile'> = {
  listLibrary: operation('listLibrary'), getLibraryItem: operation('getLibraryItem'),
  removeLibraryItem: operation('removeLibraryItem'), setLibraryTrashed: operation('setLibraryTrashed'), readLibraryFile: operation('readLibraryFile'),
+}
+
+export const coopPlatform: import('./coop/transport').CoopTransport = {
+  coopListAgents: operation('coopListAgents'),
+  coopSaveAgent: operation('coopSaveAgent'),
+  coopDeleteAgent: operation('coopDeleteAgent'),
+  coopImportSubagent: operation('coopImportSubagent'),
+  coopListRooms: operation('coopListRooms'),
+  coopSaveRoom: operation('coopSaveRoom'),
+  coopDeleteRoom: operation('coopDeleteRoom'),
+  coopOpenDm: operation('coopOpenDm'),
+  coopListSessions: operation('coopListSessions'),
+  coopCreateSession: operation('coopCreateSession'),
+  coopRenameSession: operation('coopRenameSession'),
+  coopDeleteSession: operation('coopDeleteSession'),
+  coopListMessages: operation('coopListMessages'),
+  coopStreamMessage: operation('coopStreamMessage'),
+  coopCancelRun: operation('coopCancelRun'),
+}
+
+export const subagentPlatform: SubagentLiveTransport = {
+  subagentsListLive: operation('subagentsListLive'),
+  subagentsGetLive: operation('subagentsGetLive'),
+  subagentsStopLive: operation('subagentsStopLive'),
+  subagentsMessageLive: operation('subagentsMessageLive'),
+  subscribeLiveSubagents: operation('subscribeLiveSubagents'),
 }

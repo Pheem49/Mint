@@ -240,7 +240,9 @@ pub fn start() {
     let hub = Arc::clone(hub());
     runtime.spawn(async move {
         if let Err(error) = listen(hub).await {
-            eprintln!("[companion] local connection unavailable: {error}");
+            crate::log_background_warning(format!(
+                "[companion] local connection unavailable: {error}"
+            ));
             STARTED.store(false, Ordering::Release);
         }
     });

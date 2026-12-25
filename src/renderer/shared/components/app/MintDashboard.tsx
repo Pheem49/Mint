@@ -19,16 +19,17 @@ const { getRuntimeStatus, setActiveModel, selectWorkspaceDirectory, selectLinked
 const { convertFileSrc } = mediaPlatform
 const {
   listLearnedSkills, addLearnedSkill, deleteLearnedSkill, detectSystemTools, reauthMcpServer,
-  listMcpServerTools, setProfileValue, listCronJobs, addCronJob, removeCronJob,
-  setCronJobEnabled, listLinkedFolders, addLinkedFolder, removeLinkedFolder, runSlashCommand,
+  listMcpServerTools, setProfileValue, listCronJobs, addCronJob, updateCronJob, removeCronJob,
+  setCronJobEnabled, listLinkedFolders, addLinkedFolder, updateLinkedFolderDescription, removeLinkedFolder, runSlashCommand,
   linkedFolderStatus, refreshLinkedFolder, listLinkedFolderNotes, readLinkedFolderNote, openLinkedFolderNote,
 } = catalogPlatform
 
 import ChatPanel, { type ConversationActions, type ConversationViewModel } from '../chat/ChatPanel'
-import ScreenCaptureDialog from '../studio/ScreenCaptureDialog'
 import DashboardSidebar, { type DashboardView } from './DashboardSidebar'
-import DesktopTitlebar from './DesktopTitlebar'
 import ErrorNotice from './ErrorNotice'
+
+const ScreenCaptureDialog = lazy(() => import('../studio/ScreenCaptureDialog'))
+const DesktopTitlebar = lazy(() => import('./DesktopTitlebar'))
 import type { ToolSurface } from '../workspace/ToolSurfacePage'
 import SessionSources from '../workspace/SessionSources'
 import { shouldPollSessionSources, useSessionSources } from '../../utils/useSessionSources'
@@ -154,11 +155,12 @@ function isRootOrNewChatRoute(): boolean {
     return false
   }
 
-  // Explicit other panel view (skills, mcp, plugins, etc.)
+  // Explicit other panel view (skills, mcp, etc.)
   if (
     target.includes('skills') ||
+    target.includes('coop') ||
+    target.includes('co-op') ||
     target.includes('mcp') ||
-    target.includes('plugins') ||
     target.includes('picture') ||
     target.includes('image-studio') ||
     target.includes('imagine') ||
@@ -239,9 +241,9 @@ const SkillsView = lazy(() => import('../extensions/SkillsView'))
 const ScheduledTasksView = lazy(() => import('../extensions/ScheduledTasksView'))
 const LinkedFoldersView = lazy(() => import('../extensions/LinkedFoldersView'))
 const McpServersView = lazy(() => import('../extensions/McpServersView'))
-const PluginsView = lazy(() => import('../extensions/PluginsView'))
 const CliSessionsView = lazy(() => import('../extensions/CliSessionsView'))
 const LibraryPage = lazy(() => import('../studio/LibraryPage'))
+const CoopPage = lazy(() => import('../coop/CoopPage'))
 const ImageStudioPanel = lazy(() => import('../studio/ImageStudioPanel'))
 const VeoStudioPanel = lazy(() => import('../studio/VeoStudioPanel'))
 const CommandPalette = lazy(() => import('./CommandPalette').then(({ CommandPalette: Component }) => ({ default: Component })))
@@ -257,8 +259,8 @@ function getInitialViewFromUrl(): DashboardView {
   const target = hash || pathname
 
   if (target.includes('skills')) return 'skills'
+  if (target.includes('coop') || target.includes('co-op')) return 'coop'
   if (target.includes('mcp')) return 'mcp'
-  if (target.includes('plugins')) return 'plugins'
   if (target.includes('picture') || target.includes('library')) return 'pictures'
   if (target.includes('image-studio') || target.includes('imagine')) return 'imagine'
   if (target.includes('veo-studio') || target.includes('veo')) return 'veo'
@@ -268,8 +270,8 @@ function getInitialViewFromUrl(): DashboardView {
 
 function getCleanPathForView(v: string, activeId?: string): string {
   if (v === 'skills') return '/skills'
+  if (v === 'coop') return '/co-op'
   if (v === 'mcp') return '/mcp'
-  if (v === 'plugins') return '/plugins'
   if (v === 'pictures') return '/library'
   if (v === 'imagine') return '/image-studio'
   if (v === 'veo' || v === 'veo_studio') return '/veo-studio'
@@ -298,7 +300,6 @@ function describeApproval(payload: any): string {
     case 'ApplyPatch': return `Edit ${detail?.path}?`
     case 'RunShell': return `Run: ${detail?.command}`
     case 'NoteWrite': return `Save note to ${detail?.path}?`
-    case 'RunPlugin': return `Run plugin: ${detail?.name}?`
     case 'McpTool': return `Use ${detail?.tool} on ${detail?.server}?`
     case 'UserApproval': return detail?.title ?? 'Approval needed'
     case 'AskUser': return detail?.question ?? 'Mint has a question'
@@ -312,8 +313,15 @@ function describeApproval(payload: any): string {
 export default function MintDashboard() {
   const isDesktopApp = isTauriRuntime()
   const [view, setViewState] = useState<DashboardView>(getInitialViewFromUrl)
+  const [hasVisitedCoop, setHasVisitedCoop] = useState(() => getInitialViewFromUrl() === 'coop')
+  useEffect(() => {
+    if (view === 'coop') setHasVisitedCoop(true)
+  }, [view])
+  const viewRef = useRef<DashboardView>(view)
+  viewRef.current = view
   useEffect(() => {
     const onOpenUsage = () => {
+      if (viewRef.current === 'coop') return
       setViewState('chat')
       setToolsPanelOpen(true)
       setToolSurfaces((current) =>
@@ -653,8 +661,6 @@ export default function MintDashboard() {
     }
   }
 
-  const handleConnectPlugin = (_plugin: string) => {}
-
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   // A pending `needs_choice` from the shared slash engine — rendered as a chip bar.
   const [pendingSlashChoice, setPendingSlashChoice] = useState<
@@ -934,6 +940,16 @@ export default function MintDashboard() {
     setActiveSurfaceId(review.id)
   }
 
+  const openPlanSurface = (planSurface: Extract<ToolSurface, { kind: 'plan' }>) => {
+    openToolsPanel()
+    setToolSurfaces((current) =>
+      current.some((surface) => surface.id === planSurface.id)
+        ? current.map((surface) => surface.id === planSurface.id ? planSurface : surface)
+        : [...current, planSurface]
+    )
+    setActiveSurfaceId(planSurface.id)
+  }
+
   const openConversationReview = () => {
     const conversationReviewChanges = mergeFileChanges([
       ...interactions.map((interaction) => {
@@ -1030,7 +1046,21 @@ export default function MintDashboard() {
     }
   }
 
-  const handleApproval = conversationActions.resolveApproval
+  const handleApproval = async (approved: boolean, autoApproveSession?: boolean, answer?: string) => {
+    const snap = conversationActions.getSnapshot()
+    const current = snap.pendingApprovals[snap.conversationId]
+    await conversationActions.resolveApproval(approved, autoApproveSession, answer)
+    const after = conversationActions.getSnapshot()
+    const resolved = Boolean(current) && after.pendingApprovals[snap.conversationId]?.token !== current?.token
+    const hasFeedback = Boolean(answer && answer.trim().length > 0)
+    if (resolved && approved && !hasFeedback) {
+      if (current?.approval?.ExitPlanMode) {
+        updatePlanMode(false)
+      } else if (current?.approval?.EnterPlanMode) {
+        updatePlanMode(true)
+      }
+    }
+  }
   const handleCancelMessage = conversationActions.cancel
 
   async function sendPrompt(promptText: string, options: PromptOptions = {}) {
@@ -1403,12 +1433,12 @@ export default function MintDashboard() {
         return 'cron'
       case 'skills':
         return 'skills'
-      case 'plugins':
-        return 'plugins'
       case 'mcp':
         return 'mcp'
       case 'veo':
         return 'veo'
+      case 'coop':
+        return 'coop'
       default:
         return 'chat'
     }
@@ -1597,6 +1627,7 @@ export default function MintDashboard() {
     switch (provider) {
       case 'gemini': return config.geminiModel || 'gemini-1.5-flash'
       case 'openai': return config.openaiModel || 'gpt-4o'
+      case 'opencode': return config.opencodeModel || (config.opencodeAuthMethod === 'api_key' ? 'big-pickle' : 'opencode')
       case 'openrouter': return config.openrouterModel || 'anthropic/claude-3.5-sonnet'
       case 'deepseek': return config.deepseekModel || 'deepseek-chat'
       case 'anthropic': return config.anthropicModel || 'claude-3-5-sonnet-20240620'
@@ -1645,6 +1676,8 @@ export default function MintDashboard() {
         config.geminiModel = modelName
       } else if (provider === 'openai') {
         config.openaiModel = modelName
+      } else if (provider === 'opencode') {
+        config.opencodeModel = modelName
       } else if (provider === 'openrouter') {
         config.openrouterModel = modelName
       } else if (provider === 'deepseek') {
@@ -1687,6 +1720,8 @@ export default function MintDashboard() {
         config.geminiModel = modelName
       } else if (provider === 'openai') {
         config.openaiModel = modelName
+      } else if (provider === 'opencode') {
+        config.opencodeModel = modelName
       } else if (provider === 'openrouter') {
         config.openrouterModel = modelName
       } else if (provider === 'deepseek') {
@@ -1791,6 +1826,10 @@ export default function MintDashboard() {
     onSetMessage: conversationActions.compose,
     subscribeMessage: conversationActions.subscribe,
     getMessage: () => conversationActions.getSnapshot().message,
+    getStreamedReply: () => {
+      const snap = conversationActions.getSnapshot()
+      return snap.streamingConversationId === snap.conversationId ? snap.streamedReply : ''
+    },
     onSendVoiceMessage: sendVoiceMessage,
     onRemoveImage: conversationActions.removeImage,
     onRemoveVideo: conversationActions.removeVideo,
@@ -1813,6 +1852,7 @@ export default function MintDashboard() {
     onBackToCode: () => changeView('code'),
     onOpenArtifact: openArtifactSurface,
     onOpenReview: openReviewSurface,
+    onOpenPlan: openPlanSurface,
     onRemoveQueuedPrompt: conversationActions.removeQueuedPrompt,
     onEditQueuedPrompt: conversationActions.editQueuedPrompt,
     onClearQueuedPrompts: conversationActions.clearQueuedPrompts,
@@ -1848,42 +1888,46 @@ export default function MintDashboard() {
   return (
     <div className={`app-container ${startupReady ? '' : 'is-loading'}`}>
       {screenCaptureOpen && (
-        <ScreenCaptureDialog
-          onClose={() => setScreenCaptureOpen(false)}
-          onAttach={attachScreenCapture}
-          capture={() => captureScreenForChat(isDesktopApp)}
-          onLiveTranslate={isDesktopApp ? () => { void startLiveTranslation() } : undefined}
-        />
+        <Suspense fallback={null}>
+          <ScreenCaptureDialog
+            onClose={() => setScreenCaptureOpen(false)}
+            onAttach={attachScreenCapture}
+            capture={() => captureScreenForChat(isDesktopApp)}
+            onLiveTranslate={isDesktopApp ? () => { void startLiveTranslation() } : undefined}
+          />
+        </Suspense>
       )}
       {isDesktopApp && (
-        <DesktopTitlebar
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-          onNewChat={() => clearHistory('New chat')}
-          onOpenWorkspace={() => selectWorkspace(undefined, true)}
-          onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
-          onOpenTerminal={openTerminalSurface}
-          onOpenBrowser={() => openNativeBrowser()}
-          toolsPanelOpen={showToolsPanel}
-          backgroundTaskCount={backgroundTaskCount}
-          onToggleToolsPanel={() => {
-            if (!toolsPanelAllowed) {
-              changeView('chat')
-              setToolsPanelOpen(true)
-            } else {
-              setToolsPanelOpen((open) => !open)
-            }
-          }}
-          onOpenSettings={() => changeView('settings')}
-          onCheckForUpdates={checkForUpdatesFromMenu}
-          onShowAbout={() => showToast('Mint Agent — AI workspace')}
-          workspacePath={workspacePath}
-          workspaceActive={view === 'workspace' && !showToolsPanel}
-          workspaceRevision={workspaceRefreshRevision}
-          sending={sending}
-          onWorkspaceUndoError={showToast}
-          onRefreshWorkspace={() => setWorkspaceRefreshRevision((revision) => revision + 1)}
-        />
+        <Suspense fallback={null}>
+          <DesktopTitlebar
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={toggleSidebar}
+            onNewChat={() => clearHistory('New chat')}
+            onOpenWorkspace={() => selectWorkspace(undefined, true)}
+            onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
+            onOpenTerminal={openTerminalSurface}
+            onOpenBrowser={() => openNativeBrowser()}
+            toolsPanelOpen={showToolsPanel}
+            backgroundTaskCount={backgroundTaskCount}
+            onToggleToolsPanel={() => {
+              if (!toolsPanelAllowed) {
+                changeView('chat')
+                setToolsPanelOpen(true)
+              } else {
+                setToolsPanelOpen((open) => !open)
+              }
+            }}
+            onOpenSettings={() => changeView('settings')}
+            onCheckForUpdates={checkForUpdatesFromMenu}
+            onShowAbout={() => showToast('Mint Agent — AI workspace')}
+            workspacePath={workspacePath}
+            workspaceActive={view === 'workspace' && !showToolsPanel}
+            workspaceRevision={workspaceRefreshRevision}
+            sending={sending}
+            onWorkspaceUndoError={showToast}
+            onRefreshWorkspace={() => setWorkspaceRefreshRevision((revision) => revision + 1)}
+          />
+        </Suspense>
       )}
       {notificationNotice && (
         <section className="mint-notification-notice" role="status" data-kind={notificationNotice.type}>
@@ -1932,7 +1976,6 @@ export default function MintDashboard() {
               right: 0,
               bottom: 0,
               background: 'rgba(0, 0, 0, 0.5)',
-              backdropFilter: 'blur(4px)',
               zIndex: 9998,
             }}
           />
@@ -1962,7 +2005,7 @@ export default function MintDashboard() {
           onUpdateSessionWorkspace={handleUpdateSessionWorkspace}
           onNewChatInProject={stableNewChatInProject}
         />
-        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'mcp' || view === 'plugins' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
+        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'coop' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
           {proactiveSuggestion && (
             <div className="proactive-bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100 }}>
               <div className="proactive-header">
@@ -2090,25 +2133,16 @@ export default function MintDashboard() {
             </Suspense>
           </div>
         )}
-        {view === 'plugins' && (
-          <div className="web-view-scroll" style={{ flex: 1, overflowY: 'auto', background: 'transparent' }}>
-            <Suspense fallback={<LazyPanelFallback />}>
-              <PluginsView
-                config={settingsConfig || DEFAULT_CONFIG}
-                updateField={handleUpdateSettingsField}
-                handleConnectPlugin={handleConnectPlugin}
-              />
-            </Suspense>
-          </div>
-        )}
         {view === 'cron' && (
           <div className="web-view-scroll" style={{ flex: 1, overflowY: 'auto', background: 'transparent' }}>
             <Suspense fallback={<LazyPanelFallback />}>
               <ScheduledTasksView
                 listCronJobs={listCronJobs}
                 addCronJob={addCronJob}
+                updateCronJob={updateCronJob}
                 removeCronJob={removeCronJob}
                 setCronJobEnabled={setCronJobEnabled}
+                selectFolder={selectLinkedFolderPath}
                 workspacePath={workspacePath}
               />
             </Suspense>
@@ -2120,6 +2154,7 @@ export default function MintDashboard() {
               <LinkedFoldersView
                 listLinkedFolders={listLinkedFolders}
                 addLinkedFolder={addLinkedFolder}
+                updateLinkedFolderDescription={updateLinkedFolderDescription}
                 removeLinkedFolder={removeLinkedFolder}
                 linkedFolderStatus={linkedFolderStatus}
                 refreshLinkedFolder={refreshLinkedFolder}
@@ -2157,6 +2192,21 @@ export default function MintDashboard() {
         {view === 'pictures' && (
           <Suspense fallback={<LazyPanelFallback />}>
             <LibraryPage chatId={conversationId} onClose={() => changeView('chat')} onOpenConversation={id => { void selectConversation(id) }} />
+          </Suspense>
+        )}
+        {hasVisitedCoop && (
+          <Suspense fallback={view === 'coop' ? <LazyPanelFallback /> : null}>
+            <CoopPage
+              hidden={view !== 'coop'}
+              settingsConfig={settingsConfig}
+              availableProviders={status?.availableProviders ?? []}
+              activeProvider={status?.activeProvider ?? ''}
+              workspacePath={workspacePath}
+              recentWorkspacePaths={availableWorkspacePaths}
+              userName={settingsConfig?.userName || undefined}
+              onBrowseWorkspace={selectLinkedFolderPath}
+              onUpdateSettings={(updated) => setSettingsConfig(updated)}
+            />
           </Suspense>
         )}
         {view === 'imagine' && (

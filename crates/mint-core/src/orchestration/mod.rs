@@ -31,8 +31,8 @@ pub(crate) mod run_control;
 use repeated_failures::RepeatedFailures;
 
 use crate::chat::{
-    ChatMessage, ChatRole, ChatStreamEvent, ContentBlock, send_chat_with_fallback,
-    stream_chat_events_with_fallback,
+    ChatMessage, ChatRole, ChatStreamEvent, ContentBlock, send_background_chat,
+    send_chat_with_fallback, stream_chat_events_with_fallback,
 };
 use crate::code_tools::{
     CodeEdit, apply_code_edits, build_code_patch, list_code_files, propose_code_edits,
@@ -40,7 +40,6 @@ use crate::code_tools::{
 };
 use crate::config::ToolCallingMode;
 use crate::knowledge::KnowledgeStore;
-use crate::plugins::execute_native_plugin;
 use crate::prompts::tool_catalog::tool_catalog;
 use crate::semantic::{index_semantic_code, search_semantic_code};
 use crate::symbols::build_symbol_index;
@@ -64,12 +63,12 @@ mod request_builder;
 mod stream_retry;
 pub mod worktree_tasks;
 
-pub use agent_loop::orchestrate_agent_loop;
 #[allow(unused_imports)]
 use agent_loop::{
     COMPACTION_KEEP_RECENT_STEPS, MAX_OBSERVATION_BYTES, MAX_RETAINED_IMAGE_STEPS, dispatch_swarm,
     plan_mode_allows, provider_truncated_response,
 };
+pub use agent_loop::{orchestrate_agent_loop, scope_system_prompt_override};
 pub use request_builder::resolve_github_links;
 pub(crate) use request_builder::{build_user_content_blocks, truncate_for_context};
 use request_builder::{
@@ -100,7 +99,7 @@ pub async fn orchestrate_chat(
     let response = match send_chat(config, &enriched).await {
         Ok(response) => response,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -154,7 +153,7 @@ where
     {
         Ok(response) => response,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -194,7 +193,7 @@ pub async fn orchestrate_chat_with_fallback(
     let (response, fallback) = match send_chat_with_fallback(config, &enriched).await {
         Ok(result) => result,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -265,11 +264,91 @@ where
                     id: "chat-thought".to_owned(),
                     delta,
                     elapsed_ms: thought_started.elapsed().as_millis() as u64,
+                    subagent: None,
                 });
             }
             ChatStreamEvent::TextDelta { delta } => {
                 crate::companion::chunk(&chat, id, &delta);
                 on_chunk(delta);
+            }
+            ChatStreamEvent::ExternalToolStart {
+                call_id,
+                action,
+                input,
+                subagent,
+            } => {
+                on_progress(AgentProgress::ToolStart {
+                    call_id: Some(call_id),
+                    action,
+                    input,
+                    subagent,
+                });
+            }
+            ChatStreamEvent::ExternalToolEnd {
+                call_id,
+                action,
+                input,
+                result,
+                success,
+                elapsed_ms,
+                subagent,
+            } => {
+                let status = if success {
+                    crate::integrations::mcp_result::ToolStatus::Success
+                } else {
+                    crate::integrations::mcp_result::ToolStatus::Failed
+                };
+                on_progress(AgentProgress::ToolEnd {
+                    call_id: Some(call_id),
+                    elapsed_ms,
+                    status: Some(status),
+                    action,
+                    input,
+                    result,
+                    subagent,
+                });
+            }
+            ChatStreamEvent::ExternalSubagentStarted {
+                subagent,
+                profile,
+                task,
+            } => {
+                on_progress(AgentProgress::SubagentStarted {
+                    subagent,
+                    profile,
+                    task,
+                    subagent_id: None,
+                    background: false,
+                });
+            }
+            ChatStreamEvent::ExternalSubagentFinished {
+                subagent,
+                status,
+                elapsed_ms,
+                steps,
+                summary_preview,
+            } => {
+                on_progress(AgentProgress::SubagentFinished {
+                    subagent,
+                    status,
+                    elapsed_ms,
+                    steps,
+                    summary_preview,
+                    subagent_id: None,
+                });
+            }
+            ChatStreamEvent::ExternalStatusNote { text } if !text.trim().is_empty() => {
+                on_progress(AgentProgress::Thought {
+                    thought: text,
+                    subagent: None,
+                });
+            }
+            ChatStreamEvent::ContextCompaction { status, message } => {
+                on_progress(AgentProgress::ContextCompaction {
+                    subagent: None,
+                    status,
+                    message,
+                });
             }
             _ => {}
         })
@@ -278,7 +357,7 @@ where
     {
         Ok(result) => result,
         Err(error) => {
-            turn.fail();
+            turn.fail_with_reason(&error.to_string());
             return Err(error.into());
         }
     };
@@ -351,6 +430,9 @@ use context_render::*;
 use decision_parsing::*;
 pub use decision_parsing::{SwarmTaskInput, is_dummy_value};
 pub(crate) use memory_skill::*;
+pub use memory_skill::{
+    compile_wiki_inbox, ingest_wiki_source, promote_wiki_inbox_item, run_wiki_lint,
+};
 pub use tools::execute_mod_requests;
 pub(crate) use tools::execute_tool_from_json;
 use tools::*;

@@ -4,8 +4,8 @@
 use crate::MintConfig;
 use crate::provider_auth::{
     ProviderAuthMethod, begin_provider_oauth_session, complete_provider_oauth_manual,
-    disconnect_and_revoke_provider_oauth, import_cli_credentials, list_provider_auth_statuses,
-    refresh_provider_oauth_now, start_provider_oauth, test_provider_connection,
+    disconnect_and_revoke_provider_oauth, list_provider_auth_statuses, refresh_provider_oauth_now,
+    start_provider_oauth, test_provider_connection,
 };
 use crate::provider_usage::{
     fetch_provider_usage, format_analytics_markdown, format_usage_markdown, get_usage_analytics,
@@ -58,19 +58,18 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
             let Some(p) = provider else {
                 return SlashResponse::NeedsChoice {
                     command: "/auth login".into(),
-                    title: "Sign in to AI subscription (OAuth)".into(),
-                    options: vec![
-                        SlashChoice {
-                            label: "OpenAI (ChatGPT Subscription / Codex OAuth)".into(),
-                            value: "openai".into(),
-                        },
-                        SlashChoice {
-                            label: "Google (Gemini Account OAuth / CLI Import)".into(),
-                            value: "gemini".into(),
-                        },
-                    ],
+                    title: "Sign in via OAuth".into(),
+                    options: vec![SlashChoice {
+                        label: "Google (Gemini Account OAuth — BYO Client ID)".into(),
+                        value: "gemini".into(),
+                    }],
                 };
             };
+            if p == "openai" {
+                return error(
+                    "OpenAI ChatGPT Subscription OAuth has been removed to comply with OpenAI Terms of Service. Use an OpenAI API Key (`/auth mode openai api_key`) or the official Codex CLI Bridge (`/auth mode openai cli`).",
+                );
+            }
             let manual_flag = rest_after_arg2.split_whitespace().any(|f| {
                 f.eq_ignore_ascii_case("--manual") || f.eq_ignore_ascii_case("--no-browser")
             });
@@ -163,53 +162,36 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                 Err(e) => error(format!("Failed to refresh OAuth token for `{target}`: {e}")),
             }
         }
-        "import" => {
-            let Some(p) = provider else {
-                return SlashResponse::NeedsChoice {
-                    command: "/auth import".into(),
-                    title: "Import existing CLI OAuth session".into(),
-                    options: vec![SlashChoice {
-                        label: "OpenAI (~/.codex/auth.json)".into(),
-                        value: "openai".into(),
-                    }],
-                };
-            };
-            match import_cli_credentials(&p) {
-                Ok(rec) => {
-                    set_provider_auth_method(config, &p, ProviderAuthMethod::OAuth);
-                    let who = rec
-                        .email
-                        .as_deref()
-                        .or(rec.account_id.as_deref())
-                        .unwrap_or("imported session");
-                    SlashResponse::Applied {
-                        markdown: format!(
-                            "Imported **{p}** credentials (`{who}`, source `{}`). Auth method set to `oauth`.",
-                            rec.source
-                        ),
-                        effects: vec![SlashEffect::ConfigChanged],
-                    }
-                }
-                Err(e) => error(e.to_string()),
-            }
-        }
+        "import" => error(
+            "Importing external CLI OAuth credentials (`~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, `~/.claude/`) is disabled to comply with provider Terms of Service. Use an API Key, official CLI Bridge (`codex`/`agy`/`gemini`/`claude`), or your own Google Cloud OAuth Client ID (`GEMINI_OAUTH_CLIENT_ID`).",
+        ),
         "mode" => {
             let Some(p) = provider else {
-                return error("Usage: `/auth mode <openai|gemini|anthropic> <api_key|oauth|cli>`");
+                return error(
+                    "Usage: `/auth mode <openai|gemini|anthropic|opencode> <api_key|oauth|cli>`",
+                );
             };
             let Some(mode_raw) = arg3 else {
                 let mut opts = vec![SlashChoice {
-                    label: "API Key".into(),
+                    label: if p == "opencode" {
+                        "API Key (OpenCode Zen)".into()
+                    } else {
+                        "API Key".into()
+                    },
                     value: "api_key".into(),
                 }];
-                if p == "openai" || p == "gemini" {
+                if p == "gemini" {
                     opts.push(SlashChoice {
-                        label: "Subscription (OAuth)".into(),
+                        label: "Google Account (OAuth)".into(),
                         value: "oauth".into(),
                     });
                 }
                 opts.push(SlashChoice {
-                    label: "CLI Bridge".into(),
+                    label: if p == "opencode" {
+                        "CLI Bridge (opencode)".into()
+                    } else {
+                        "CLI Bridge".into()
+                    },
                     value: "cli".into(),
                 });
                 return SlashResponse::NeedsChoice {
@@ -219,9 +201,14 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
                 };
             };
             let method = ProviderAuthMethod::parse(&mode_raw);
+            if method == ProviderAuthMethod::OAuth && p != "gemini" {
+                return error(format!(
+                    "OAuth mode is not supported for `{p}` (removed/disabled for Terms of Service compliance). Use `api_key` or `cli` instead."
+                ));
+            }
             if !set_provider_auth_method(config, &p, method) {
                 return error(format!(
-                    "Unsupported provider `{p}`. Supported: `openai`, `gemini`, `anthropic`."
+                    "Unsupported provider `{p}`. Supported: `openai`, `gemini`, `anthropic`, `opencode`."
                 ));
             }
             SlashResponse::Applied {
@@ -234,7 +221,7 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
         }
         "logout" => {
             let Some(p) = provider else {
-                return error("Usage: `/auth logout <openai|gemini>`");
+                return error("Usage: `/auth logout <gemini>`");
             };
             let client = crate::HTTP_CLIENT.clone();
             match disconnect_and_revoke_provider_oauth(&client, &p).await {
@@ -269,7 +256,7 @@ pub(super) async fn cmd_auth_async(rest: &str, config: &mut MintConfig) -> Slash
             ))
         }
         _ => error(
-            "Usage: `/auth [status | login <openai|gemini> [--no-browser] | complete <session_id> <url_or_code> | refresh <provider> | import <openai|gemini> | mode <provider> <api_key|oauth|cli> | logout <provider> | test [provider]]`",
+            "Usage: `/auth [status | login gemini [--no-browser] | complete <session_id> <url_or_code> | refresh <provider> | mode <provider> <api_key|oauth|cli> | logout <provider> | test [provider]]`",
         ),
     }
 }
@@ -291,6 +278,14 @@ fn set_provider_auth_method(
         "anthropic" => {
             config.anthropic_auth_method = method.as_str().to_string();
             true
+        }
+        "opencode" => {
+            if matches!(method, ProviderAuthMethod::ApiKey | ProviderAuthMethod::Cli) {
+                config.opencode_auth_method = method.as_str().to_string();
+                true
+            } else {
+                false
+            }
         }
         _ => false,
     }
@@ -351,7 +346,7 @@ fn render_auth_status(config: &MintConfig) -> SlashResponse {
     }
     lines.push(String::new());
     lines.push(
-        "Commands: `/auth login openai [--no-browser]` · `/auth complete <session_id> <url_or_code>` · `/auth refresh <provider>` · `/auth import <openai|gemini>` · `/auth mode <provider> <api_key|oauth|cli>` · `/auth logout <provider>` · `/auth test <provider>`".to_string(),
+        "Commands: `/auth login gemini [--no-browser]` · `/auth complete <session_id> <url_or_code>` · `/auth refresh <provider>` · `/auth mode <provider> <api_key|oauth|cli>` · `/auth logout <provider>` · `/auth test <provider>`".to_string(),
     );
     message(lines.join("\n"))
 }
@@ -433,9 +428,83 @@ mod tests {
         match resp {
             SlashResponse::NeedsChoice { options, .. } => {
                 let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
-                assert_eq!(values, vec!["api_key", "oauth", "cli"]);
+                assert_eq!(values, vec!["api_key", "cli"]);
             }
             _ => panic!("expected NeedsChoice for `/auth mode openai`"),
+        }
+
+        let reject_req = SlashRequest {
+            input: "/auth mode openai oauth".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("web".into()),
+        };
+        let reject_resp = execute_async(&reject_req, &mut config).await;
+        match reject_resp {
+            SlashResponse::Message { markdown } => {
+                assert!(
+                    markdown.contains("not supported") || markdown.contains("Terms of Service"),
+                    "unexpected message: {markdown}"
+                );
+            }
+            _ => panic!("expected Message error for `/auth mode openai oauth`"),
+        }
+        assert_eq!(config.openai_auth_method, "api_key");
+    }
+
+    #[tokio::test]
+    async fn auth_mode_opencode_supports_api_key_and_cli_and_rejects_oauth() {
+        let mut config = MintConfig::default();
+
+        let picker_req = SlashRequest {
+            input: "/auth mode opencode".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        match execute_async(&picker_req, &mut config).await {
+            SlashResponse::NeedsChoice { options, .. } => {
+                let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+                assert_eq!(values, vec!["api_key", "cli"]);
+            }
+            _ => panic!("expected NeedsChoice for `/auth mode opencode`"),
+        }
+
+        let api_key_req = SlashRequest {
+            input: "/auth mode opencode api_key".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        assert!(matches!(
+            execute_async(&api_key_req, &mut config).await,
+            SlashResponse::Applied { .. }
+        ));
+        assert_eq!(config.opencode_auth_method, "api_key");
+
+        let cli_req = SlashRequest {
+            input: "/auth mode opencode cli".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        assert!(matches!(
+            execute_async(&cli_req, &mut config).await,
+            SlashResponse::Applied { .. }
+        ));
+        assert_eq!(config.opencode_auth_method, "cli");
+
+        let oauth_req = SlashRequest {
+            input: "/auth mode opencode oauth".into(),
+            chat_id: None,
+            cwd: None,
+            surface: Some("cli".into()),
+        };
+        match execute_async(&oauth_req, &mut config).await {
+            SlashResponse::Message { markdown } => {
+                assert!(markdown.contains("OAuth mode is not supported"));
+            }
+            _ => panic!("expected error message for `/auth mode opencode oauth`"),
         }
     }
 }

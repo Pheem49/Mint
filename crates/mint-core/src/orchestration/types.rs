@@ -147,13 +147,21 @@ impl TurnLease {
     }
 
     pub(super) fn fail(&mut self) {
+        self.fail_with_reason("");
+    }
+
+    pub(super) fn fail_with_reason(&mut self, raw_reason: &str) {
         self.persist_activity();
-        let _ = self.memory.end_turn(self.id, "failed");
+        let formatted = format_turn_failure_message(raw_reason);
+        let reason_opt = (!formatted.is_empty()).then_some(formatted.as_str());
+        let _ = self
+            .memory
+            .end_turn_with_reason(self.id, "failed", reason_opt);
         crate::companion::update(
             &self.chat_id,
             self.id,
             mint_companion_protocol::Status::Failed,
-            None,
+            reason_opt.map(str::to_owned),
         );
         self.finished = true;
     }
@@ -205,6 +213,57 @@ pub struct AskUserOption {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
+}
+
+impl AskUserOption {
+    /// Strips leading/trailing `(Recommended)` / `[Recommended]` / `(แนะนำ)`
+    /// markers from an option label so UIs can render a structured badge pill.
+    pub(crate) fn strip_recommended_tag(raw: &str) -> (String, bool) {
+        let trimmed = raw.trim();
+        for pat in [
+            "(Recommended)",
+            "(recommended)",
+            "[Recommended]",
+            "[recommended]",
+            "(แนะนำ)",
+        ] {
+            if let Some(rest) = trimmed.strip_prefix(pat) {
+                let clean = rest
+                    .trim_start_matches(|c: char| {
+                        c.is_whitespace() || c == '-' || c == '—' || c == ':'
+                    })
+                    .trim();
+                if !clean.is_empty() {
+                    return (clean.to_owned(), true);
+                }
+            }
+            if let Some(rest) = trimmed.strip_suffix(pat) {
+                let clean = rest
+                    .trim_end_matches(|c: char| {
+                        c.is_whitespace() || c == '-' || c == '—' || c == ':'
+                    })
+                    .trim();
+                if !clean.is_empty() {
+                    return (clean.to_owned(), true);
+                }
+            }
+        }
+        (trimmed.to_owned(), false)
+    }
+}
+
+/// One question step inside a multi-question [`AgentApproval::AskUser`] wizard.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AskUserQuestion {
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<AskUserOption>,
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default, rename = "multiSelect")]
+    pub multi_select: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,10 +293,6 @@ pub enum AgentApproval {
         path: String,
         content: String,
     },
-    RunPlugin {
-        name: String,
-        instruction: String,
-    },
     McpTool {
         server: String,
         tool: String,
@@ -255,6 +310,10 @@ pub enum AgentApproval {
         header: Option<String>,
         #[serde(default, rename = "multiSelect")]
         multi_select: bool,
+        /// When non-empty (2+ questions), surfaces render a tabbed multi-question
+        /// wizard (Back / Next / Review & Submit) inside a single approval prompt.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<AskUserQuestion>,
     },
     ExitPlanMode {
         plan: String,
@@ -354,6 +413,8 @@ pub enum AgentProgress {
     },
     Thought {
         thought: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
     },
     /// Incremental model reasoning for the currently active agent step. These
     /// events are live-only; consumers replace them with the matching final
@@ -362,6 +423,8 @@ pub enum AgentProgress {
         id: String,
         delta: String,
         elapsed_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
     },
     /// Extended reasoning / chain-of-thought from the model's API thinking
     /// tokens (e.g. Claude `<thinking>`, Gemini Thinking, DeepSeek Reasoner,
@@ -375,6 +438,8 @@ pub enum AgentProgress {
         thought: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         elapsed_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
     },
     /// Lifecycle of native context summarization, including actionable failures.
     ContextCompaction {
@@ -428,6 +493,15 @@ pub enum AgentProgress {
         subagent: String,
         profile: String,
         task: String,
+        #[serde(
+            default,
+            rename = "subagentId",
+            alias = "subagent_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        subagent_id: Option<String>,
+        #[serde(default)]
+        background: bool,
     },
     SubagentFinished {
         subagent: String,
@@ -437,6 +511,13 @@ pub enum AgentProgress {
         steps: u32,
         #[serde(default, alias = "summary_preview", rename = "summaryPreview")]
         summary_preview: String,
+        #[serde(
+            default,
+            rename = "subagentId",
+            alias = "subagent_id",
+            skip_serializing_if = "Option::is_none"
+        )]
+        subagent_id: Option<String>,
     },
 }
 
@@ -447,10 +528,14 @@ impl From<crate::swarm::SwarmEvent> for AgentProgress {
                 label,
                 profile,
                 task,
+                subagent_id,
+                background,
             } => AgentProgress::SubagentStarted {
                 subagent: label,
                 profile,
                 task,
+                subagent_id,
+                background,
             },
             crate::swarm::SwarmEvent::Progress(p) => p,
             crate::swarm::SwarmEvent::Finished {
@@ -459,12 +544,14 @@ impl From<crate::swarm::SwarmEvent> for AgentProgress {
                 elapsed_ms,
                 steps,
                 summary_preview,
+                subagent_id,
             } => AgentProgress::SubagentFinished {
                 subagent: label,
                 status: status.as_str().to_string(),
                 elapsed_ms,
                 steps,
                 summary_preview,
+                subagent_id,
             },
         }
     }
@@ -509,7 +596,7 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
 
     let mut result = Vec::new();
     let mut interrupted_order: Vec<String> = Vec::new();
-    let mut interrupted: std::collections::HashMap<String, (String, Option<u64>)> =
+    let mut interrupted: std::collections::HashMap<String, (String, Option<u64>, Option<String>)> =
         std::collections::HashMap::new();
 
     let latest_progress: std::collections::HashMap<(u8, &str), usize> = progress
@@ -545,6 +632,7 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
                 id,
                 delta,
                 elapsed_ms,
+                subagent,
             } => {
                 if !completed_ids.contains(id) {
                     if !interrupted.contains_key(id) {
@@ -552,11 +640,14 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
                     }
                     interrupted
                         .entry(id.clone())
-                        .and_modify(|(text, elapsed)| {
+                        .and_modify(|(text, elapsed, sub)| {
                             text.push_str(delta);
                             *elapsed = Some(*elapsed_ms);
+                            if sub.is_none() {
+                                *sub = subagent.clone();
+                            }
                         })
-                        .or_insert_with(|| (delta.clone(), Some(*elapsed_ms)));
+                        .or_insert_with(|| (delta.clone(), Some(*elapsed_ms), subagent.clone()));
                 }
             }
             _ => {
@@ -566,11 +657,12 @@ pub fn compact_agent_progress(progress: &[AgentProgress]) -> Vec<AgentProgress> 
     }
 
     for id in interrupted_order {
-        if let Some((thought, elapsed_ms)) = interrupted.remove(&id) {
+        if let Some((thought, elapsed_ms, subagent)) = interrupted.remove(&id) {
             result.push(AgentProgress::ExtendedThinking {
                 id: Some(id),
                 thought,
                 elapsed_ms,
+                subagent,
             });
         }
     }
@@ -645,4 +737,122 @@ pub struct AgentResult {
     /// `↓` half of the turn footer's token counter.
     #[serde(default)]
     pub generated_tokens: u64,
+}
+
+/// Returns `true` when an error message indicates a provider or CLI usage quota /
+/// rate-limit exhaustion (e.g. HTTP 429, `RESOURCE_EXHAUSTED`, five-hour/weekly
+/// subscription limits, or insufficient quota/balance).
+pub fn is_rate_limit_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("rate limit")
+        || lower.contains("rate_limit")
+        || lower.contains("ratelimit")
+        || lower.contains("too many requests")
+        || lower.contains("resource_exhausted")
+        || lower.contains("resource exhausted")
+        || lower.contains("quota")
+        || lower.contains("usage limit")
+        || lower.contains("limit reached")
+        || lower.contains("limit exceeded")
+        || lower.contains("weekly limit")
+        || lower.contains("five hour limit")
+        || lower.contains("5-hour limit")
+        || lower.contains("daily limit")
+        || lower.contains("credit balance")
+        || lower.contains("ran out of balance")
+        || lower.contains("http 429")
+        || lower.contains("status 429")
+        || lower.contains("error 429")
+        || lower.contains("code 429")
+        || lower.contains("(429)")
+        || lower.contains("overloaded")
+}
+
+/// Formats a raw turn/provider error into a concise, user-facing failure notice
+/// stored on failed turns and displayed across CLI, Desktop UI, and Web UI.
+pub fn format_turn_failure_message(raw_error: &str) -> String {
+    let mut cleaned = raw_error.trim();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    loop {
+        if let Some(rest) = cleaned.strip_prefix("agent error:") {
+            cleaned = rest.trim();
+        } else if let Some(rest) = cleaned.strip_prefix("chat error:") {
+            cleaned = rest.trim();
+        } else if let Some(rest) = cleaned.strip_prefix("Error orchestrating agent:") {
+            cleaned = rest.trim();
+        } else if let Some(rest) = cleaned.strip_prefix("Error orchestrating chat:") {
+            cleaned = rest.trim();
+        } else {
+            break;
+        }
+    }
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    let truncated: String = if cleaned.chars().count() > 600 {
+        let head: String = cleaned.chars().take(597).collect();
+        format!("{head}...")
+    } else {
+        cleaned.to_string()
+    };
+
+    if truncated.starts_with("⚠ ") {
+        return truncated;
+    }
+
+    if is_rate_limit_error(&truncated) {
+        return format!("⚠ Usage / Rate Limit Reached: {truncated}");
+    }
+
+    let lower = truncated.to_ascii_lowercase();
+    let is_auth = lower.contains("oauth session expired")
+        || lower.contains("failed to authenticate")
+        || lower.contains("authentication failed")
+        || lower.contains("not logged in")
+        || lower.contains("unauthenticated")
+        || lower.contains("unauthorized")
+        || lower.contains("token expired")
+        || lower.contains("login required")
+        || lower.contains("http 401")
+        || lower.contains("http 403");
+    if is_auth {
+        return format!("⚠ Authentication Required: {truncated}");
+    }
+
+    truncated
+}
+
+#[cfg(test)]
+mod failure_format_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_quota_and_rate_limit_errors_clearly() {
+        assert!(is_rate_limit_error(
+            "CLI 'agy' failed: RESOURCE_EXHAUSTED: Five hour limit reached (resets in 46m)"
+        ));
+        assert!(is_rate_limit_error(
+            "API returned HTTP 429 Too Many Requests"
+        ));
+        assert!(!is_rate_limit_error("Connection refused"));
+
+        let formatted = format_turn_failure_message(
+            "chat error: CLI 'agy' failed: Quota exhausted (resets in 46m)",
+        );
+        assert!(formatted.starts_with("⚠ Usage / Rate Limit Reached:"));
+        assert!(formatted.contains("resets in 46m"));
+    }
+
+    #[test]
+    fn classifies_auth_errors_and_truncates_multibyte_safely() {
+        let auth = format_turn_failure_message("agent error: OAuth session expired");
+        assert!(auth.starts_with("⚠ Authentication Required:"));
+
+        let long_thai = "เกิดข้อผิดพลาดระหว่างการทำงาน".repeat(40);
+        let formatted = format_turn_failure_message(&long_thai);
+        assert!(formatted.ends_with("..."));
+        assert!(formatted.chars().count() <= 600);
+    }
 }

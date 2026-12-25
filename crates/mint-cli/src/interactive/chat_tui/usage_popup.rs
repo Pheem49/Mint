@@ -238,11 +238,11 @@ impl UsagePopupState {
         if report.providers.is_empty() {
             return vec![
                 Line::styled(
-                    "   No connected OAuth or CLI subscription providers detected.",
+                    "   No CLI subscription quota providers detected.",
                     Style::default().fg(MUTED),
                 ),
                 Line::styled(
-                    "   Run `/auth login openai` or `/auth login gemini` to connect.",
+                    "   Install `agy`, `claude`, or `codex` CLI for quota, or press Tab for token & cost analytics.",
                     Style::default().fg(MUTED),
                 ),
             ];
@@ -270,6 +270,70 @@ impl UsagePopupState {
                 ));
                 continue;
             }
+            if let Some(stats) = &card.stats {
+                for w in [&stats.today, &stats.last_7d] {
+                    let cost_str = if w.cost_usd == 0.0 {
+                        "Free".to_string()
+                    } else {
+                        format!("${:.2}", w.cost_usd)
+                    };
+                    out.push(Line::from(vec![
+                        Span::raw("   "),
+                        Span::styled(
+                            truncate_pad(&w.label, 12),
+                            Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            format!(" {:>8} tok", format_tokens(w.total_tokens)),
+                            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            format!("  · {:>2.0}% cache", w.cache_hit_pct),
+                            Style::default().fg(ACCENT),
+                        ),
+                        Span::styled(format!("  · {cost_str}"), Style::default().fg(TEXT)),
+                        Span::styled(
+                            format!("  · {} sessions ({} prompts)", w.sessions, w.prompts),
+                            Style::default().fg(MUTED),
+                        ),
+                    ]));
+                }
+                if !stats.top_models.is_empty() {
+                    out.push(Line::from(vec![
+                        Span::raw("   "),
+                        Span::styled(
+                            "Models (7d)",
+                            Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                    for m in &stats.top_models {
+                        let cost_str = if m.cost_usd == 0.0 {
+                            "Free".to_string()
+                        } else {
+                            format!("${:.2}", m.cost_usd)
+                        };
+                        out.push(Line::from(vec![
+                            Span::raw("     "),
+                            Span::styled(truncate_pad(&m.model, 32), Style::default().fg(TEXT)),
+                            Span::styled(
+                                format!(" {:>8} tok", format_tokens(m.total_tokens)),
+                                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                format!(" · {:>2.0}% cache", m.cache_hit_pct),
+                                Style::default().fg(ACCENT),
+                            ),
+                            Span::styled(
+                                format!(" · {} steps · {cost_str}", m.steps),
+                                Style::default().fg(MUTED),
+                            ),
+                        ]));
+                    }
+                }
+                if card.groups.is_empty() {
+                    continue;
+                }
+            }
             if card.groups.is_empty() {
                 out.push(Line::styled(
                     "   No quota buckets reported.",
@@ -279,13 +343,22 @@ impl UsagePopupState {
             }
 
             for group in &card.groups {
-                out.push(Line::from(vec![
+                let mut group_spans = vec![
                     Span::raw("   "),
                     Span::styled(
                         group.name.clone(),
                         Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
                     ),
-                ]));
+                ];
+                if card.source == "claude_cli" {
+                    if let Some(desc) = &group.description {
+                        group_spans.push(Span::styled(
+                            format!("  · {desc}"),
+                            Style::default().fg(MUTED),
+                        ));
+                    }
+                }
+                out.push(Line::from(group_spans));
                 for bucket in &group.buckets {
                     let frac = bucket.remaining_fraction.clamp(0.0, 1.0);
                     let pct = (frac * 100.0).round() as u32;
@@ -507,6 +580,7 @@ mod tests {
                             detail: None,
                         }],
                     }],
+                    stats: None,
                     error: None,
                 }],
                 fetched_at: 0,

@@ -31,20 +31,38 @@ pub const OPENAI_MODEL_PRESETS: &[&str] = &[
     "gpt-5.5-pro",
 ];
 
-/// Models supported by OpenAI's ChatGPT Subscription / Codex OAuth backend
-/// (`chatgpt.com/backend-api/codex/responses`) and `codex` CLI.
-pub const OPENAI_CODEX_OAUTH_MODELS: &[&str] = &[
+/// Preset models supported by OpenAI's official `codex` CLI bridge.
+pub const OPENAI_CODEX_CLI_MODELS: &[&str] = &[
+    "gpt-6-luna",
+    "gpt-5.6-luna",
     "gpt-5.3-codex",
     "gpt-5.2-codex",
     "gpt-5.1-codex-max",
     "gpt-5.1-codex-mini",
-    "gpt-5.2",
-    "gpt-5.1",
 ];
 
 /// Models supported by Anthropic's Claude Code CLI (`claude -p --model ...`).
 pub const CLAUDE_CLI_MODELS: &[&str] =
     &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"];
+
+/// Fallback preset models for OpenCode CLI (`opencode run --model ...`) when
+/// `opencode models` cannot be queried live.
+pub const OPENCODE_CLI_MODELS: &[&str] = &[
+    "opencode/big-pickle",
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/mimo-v2.6-flash-free",
+];
+
+/// Fallback preset models for OpenCode Zen API (`https://opencode.ai/zen/v1/models`)
+/// when the live catalog cannot be fetched.
+pub const OPENCODE_API_MODELS: &[&str] = &[
+    "big-pickle",
+    "deepseek-v4.1-flash-free",
+    "mimo-v2.6-flash-free",
+    "claude-sonnet-4-5",
+    "gpt-5.4",
+    "gemini-3.5-flash",
+];
 
 pub const OPENROUTER_MODEL_PRESETS: &[&str] = &[
     "openai/gpt-5.6-terra",
@@ -69,7 +87,10 @@ pub const OPENROUTER_POPULAR_MODELS: &[&str] = &[
 
 pub fn is_free_model(model_id: &str) -> bool {
     let lower = model_id.to_ascii_lowercase();
-    lower.ends_with(":free") || lower.contains(":free")
+    lower.ends_with(":free")
+        || lower.contains(":free")
+        || lower.ends_with("-free")
+        || crate::chat::is_opencode_zen_free_model(model_id)
 }
 
 pub fn popular_models_for_provider(provider: &str) -> &'static [&'static str] {
@@ -125,6 +146,7 @@ pub fn provider_display_name(config: &MintConfig, provider: &str) -> String {
     match provider {
         "gemini" => "Gemini".into(),
         "openai" => "OpenAI".into(),
+        "opencode" => "OpenCode".into(),
         "openrouter" => "OpenRouter".into(),
         "deepseek" => "DeepSeek".into(),
         "anthropic" => "Claude".into(),
@@ -147,6 +169,15 @@ pub fn model_options_for_provider(config: &MintConfig, provider: &str) -> Vec<St
         "gemini" => GEMINI_MODEL_PRESETS,
         "anthropic" => ANTHROPIC_MODEL_PRESETS,
         "openai" => OPENAI_MODEL_PRESETS,
+        "opencode" => {
+            if crate::provider_auth::auth_method_for_provider(config, "opencode")
+                == crate::provider_auth::ProviderAuthMethod::ApiKey
+            {
+                OPENCODE_API_MODELS
+            } else {
+                OPENCODE_CLI_MODELS
+            }
+        }
         "openrouter" => OPENROUTER_MODEL_PRESETS,
         "deepseek" => DEEPSEEK_MODEL_PRESETS,
         "huggingface" => HUGGINGFACE_MODEL_PRESETS,
@@ -178,6 +209,7 @@ pub async fn model_options_for_provider_async(config: &MintConfig, provider: &st
         "gemini" => (&config.api_key, None),
         "anthropic" => (&config.anthropic_api_key, None),
         "openai" => (&config.openai_api_key, None),
+        "opencode" => (&config.opencode_api_key, None),
         "openrouter" => (&config.openrouter_api_key, None),
         "deepseek" => (&config.deepseek_api_key, None),
         "local_openai" => ("", Some(config.local_api_base_url.as_str())),
@@ -221,6 +253,13 @@ pub async fn model_options_for_provider_with_auth_async(
         .unwrap_or_else(|| auth_method_for_provider(config, provider));
 
     match (provider, method) {
+        ("gemini", ProviderAuthMethod::OAuth) => {
+            let live_gemini = super::model_fetcher::fetch_gemini_models_oauth().await;
+            if !live_gemini.is_empty() {
+                return live_gemini;
+            }
+            return GEMINI_MODEL_PRESETS.iter().map(|s| s.to_string()).collect();
+        }
         ("gemini", ProviderAuthMethod::Cli) => {
             if resolve_installed_cli_binary("gemini").map(|(bin, _)| bin) == Some("agy") {
                 let agy_models = fetch_agy_models_cached().await;
@@ -230,14 +269,36 @@ pub async fn model_options_for_provider_with_auth_async(
             }
             return GEMINI_MODEL_PRESETS.iter().map(|s| s.to_string()).collect();
         }
-        ("openai", ProviderAuthMethod::OAuth | ProviderAuthMethod::Cli) => {
-            return OPENAI_CODEX_OAUTH_MODELS
+        ("openai", ProviderAuthMethod::Cli) => {
+            let live_codex = fetch_codex_cli_models_cached().await;
+            if !live_codex.is_empty() {
+                return live_codex;
+            }
+            return OPENAI_CODEX_CLI_MODELS
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
         }
         ("anthropic", ProviderAuthMethod::Cli) => {
+            let live_claude = fetch_claude_cli_models_cached().await;
+            if !live_claude.is_empty() {
+                return live_claude;
+            }
             return CLAUDE_CLI_MODELS.iter().map(|s| s.to_string()).collect();
+        }
+        ("opencode", ProviderAuthMethod::ApiKey) => {
+            let live_zen = crate::chat::fetch_opencode_zen_models_cached(api_key).await;
+            if !live_zen.is_empty() {
+                return live_zen;
+            }
+            return OPENCODE_API_MODELS.iter().map(|s| s.to_string()).collect();
+        }
+        ("opencode", _) => {
+            let live_opencode = fetch_opencode_cli_models_cached().await;
+            if !live_opencode.is_empty() {
+                return live_opencode;
+            }
+            return OPENCODE_CLI_MODELS.iter().map(|s| s.to_string()).collect();
         }
         _ => {}
     }
@@ -253,14 +314,293 @@ pub async fn model_options_for_provider_with_auth_async(
     }
 }
 
+/// In-memory TTL cache with async in-flight coalescing (singleflight) for CLI
+/// model probes (`agy`, `codex`, `claude`, `opencode`). Prevents overlapping
+/// subprocess spawns when multiple UI callers warm the same provider at once.
+struct CliModelCache<T> {
+    ttl: std::time::Duration,
+    entry: std::sync::Mutex<Option<(std::time::Instant, T)>>,
+    in_flight: tokio::sync::Mutex<()>,
+}
+
+impl<T: Clone> CliModelCache<T> {
+    fn new(ttl: std::time::Duration) -> Self {
+        Self {
+            ttl,
+            entry: std::sync::Mutex::new(None),
+            in_flight: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    fn get_fresh(&self) -> Option<T> {
+        let guard = self.entry.lock().ok()?;
+        let (ts, value) = guard.as_ref()?;
+        (ts.elapsed() < self.ttl).then(|| value.clone())
+    }
+
+    fn set(&self, value: T) {
+        if let Ok(mut guard) = self.entry.lock() {
+            *guard = Some((std::time::Instant::now(), value));
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut guard) = self.entry.lock() {
+            *guard = None;
+        }
+    }
+
+    fn with_cached<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        let guard = self.entry.lock().ok()?;
+        guard.as_ref().map(|(_, value)| f(value))
+    }
+
+    async fn get_or_fetch<F, Fut>(&self, fetch: F) -> Option<T>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Option<T>>,
+    {
+        if let Some(cached) = self.get_fresh() {
+            return Some(cached);
+        }
+        let _guard = self.in_flight.lock().await;
+        if let Some(cached) = self.get_fresh() {
+            return Some(cached);
+        }
+        let fetched = fetch().await?;
+        self.set(fetched.clone());
+        Some(fetched)
+    }
+}
+
+/// Clears cached model lists (both CLI probe caches and HTTP API caches) for
+/// `provider`, or for all providers when `provider` is empty or `"all"`.
+pub fn invalidate_provider_models_cache(provider: &str) {
+    let normalized = provider.trim().to_ascii_lowercase();
+    let clear_all = normalized.is_empty() || normalized == "all";
+    if clear_all || normalized == "gemini" {
+        AGY_MODELS_CACHE.clear();
+        super::model_fetcher::invalidate_cache("gemini_oauth");
+    }
+    if clear_all || normalized == "openai" {
+        CODEX_CLI_MODELS_CACHE.clear();
+    }
+    if clear_all || normalized == "anthropic" {
+        CLAUDE_CLI_MODELS_CACHE.clear();
+    }
+    if clear_all || normalized == "opencode" {
+        OPENCODE_CLI_MODELS_CACHE.clear();
+        crate::chat::invalidate_opencode_zen_models_cache();
+    }
+    if clear_all {
+        super::model_fetcher::invalidate_all();
+    } else {
+        super::model_fetcher::invalidate_cache(&normalized);
+    }
+}
+
+const CODEX_CLI_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+static CODEX_CLI_MODELS_CACHE: std::sync::LazyLock<CliModelCache<Vec<String>>> =
+    std::sync::LazyLock::new(|| CliModelCache::new(CODEX_CLI_MODELS_CACHE_TTL));
+
+/// Fetches the live list of models supported by the locally installed official
+/// `codex` CLI via its documented `codex app-server` JSON-RPC `model/list`
+/// method (zero tokens consumed, no credential harvesting), cached for 10 minutes.
+pub async fn fetch_codex_cli_models_cached() -> Vec<String> {
+    CODEX_CLI_MODELS_CACHE
+        .get_or_fetch(|| async {
+            let payload = crate::system::codex_app_server::call_codex_rpc(
+                "model/list",
+                serde_json::json!({ "includeHidden": false }),
+            )
+            .await
+            .ok()?;
+            let models = parse_codex_app_server_models_json(&payload);
+            (!models.is_empty()).then_some(models)
+        })
+        .await
+        .unwrap_or_default()
+}
+
+/// Parses a `codex app-server` `model/list` JSON-RPC result payload, supporting
+/// both `result.data` and `result.models` container shapes, filtering hidden /
+/// unsupported entries, sorting by ascending `priority` if present, and deduplicating.
+pub(crate) fn parse_codex_app_server_models_json(val: &serde_json::Value) -> Vec<String> {
+    let entries = val
+        .get("models")
+        .or_else(|| val.get("data"))
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| val.as_array());
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+
+    let mut listed: Vec<(i64, usize, String)> = Vec::new();
+    for (idx, item) in entries.iter().enumerate() {
+        if item.get("hidden").and_then(serde_json::Value::as_bool) == Some(true) {
+            continue;
+        }
+        if item
+            .get("visibility")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case("hide") || v.eq_ignore_ascii_case("hidden"))
+        {
+            continue;
+        }
+        if item
+            .get("supportedInApi")
+            .or_else(|| item.get("supported_in_api"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+        {
+            continue;
+        }
+        let Some(model_id) = item
+            .get("slug")
+            .or_else(|| item.get("model"))
+            .or_else(|| item.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let priority = item
+            .get("priority")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(i64::MAX);
+        listed.push((priority, idx, model_id.to_string()));
+    }
+
+    listed.sort_by_key(|(prio, idx, _)| (*prio, *idx));
+
+    let mut out = Vec::new();
+    for (_, _, model_id) in listed {
+        if !out.contains(&model_id) {
+            out.push(model_id);
+        }
+    }
+    out
+}
+
+const CLAUDE_CLI_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
+static CLAUDE_CLI_MODELS_CACHE: std::sync::LazyLock<CliModelCache<Vec<String>>> =
+    std::sync::LazyLock::new(|| CliModelCache::new(CLAUDE_CLI_MODELS_CACHE_TTL));
+
+/// Fetches the live list of models supported by the locally installed official
+/// `claude` CLI using its documented `stream-json` `initialize` control request
+/// (zero tokens consumed, no credential harvesting), cached for 10 minutes.
+pub async fn fetch_claude_cli_models_cached() -> Vec<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    CLAUDE_CLI_MODELS_CACHE
+        .get_or_fetch(|| async {
+            let (_, binary_path) = crate::provider_auth::resolve_installed_cli_binary("anthropic")?;
+
+            let fetch_task = tokio::task::spawn_blocking(move || {
+                let mut child = Command::new(&binary_path)
+                    .args([
+                        "-p",
+                        "--input-format",
+                        "stream-json",
+                        "--output-format",
+                        "stream-json",
+                        "--verbose",
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()?;
+
+                if let Some(mut stdin) = child.stdin.take() {
+                    let init_msg = b"{\"type\":\"control_request\",\"request_id\":\"mint_models_init\",\"request\":{\"subtype\":\"initialize\"}}\n";
+                    let _ = stdin.write_all(init_msg);
+                    let _ = stdin.flush();
+                }
+
+                let stdout = child.stdout.take()?;
+                let reader = BufReader::new(stdout);
+                let mut found = Vec::new();
+                for line in reader.lines().map_while(Result::ok) {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                        continue;
+                    };
+                    if val.get("type").and_then(serde_json::Value::as_str)
+                        == Some("control_response")
+                    {
+                        found = parse_claude_cli_init_models_json(&val);
+                        break;
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                Some(found)
+            });
+
+            let models = tokio::time::timeout(std::time::Duration::from_secs(6), fetch_task)
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .flatten()
+                .unwrap_or_default();
+
+            (!models.is_empty()).then_some(models)
+        })
+        .await
+        .unwrap_or_default()
+}
+
+/// Parses the `control_response` JSON from `claude -p --input-format stream-json --output-format stream-json`,
+/// extracting deduplicated model IDs (preferring `resolvedModel` over alias `value`) in order.
+pub(crate) fn parse_claude_cli_init_models_json(val: &serde_json::Value) -> Vec<String> {
+    let Some(entries) = val
+        .get("response")
+        .and_then(|r| r.get("response"))
+        .and_then(|r| r.get("models"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for item in entries {
+        let resolved = item
+            .get("resolvedModel")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let value = item
+            .get("value")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default");
+
+        let Some(model_id) = resolved.or(value) else {
+            continue;
+        };
+        if !out.iter().any(|existing: &String| existing == model_id) {
+            out.push(model_id.to_string());
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
 struct AgyModelCatalog {
     base_models: Vec<String>,
     raw_variants: Vec<String>,
 }
 
-static AGY_MODELS_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<Option<(std::time::Instant, AgyModelCatalog)>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+static AGY_MODELS_CACHE: std::sync::LazyLock<CliModelCache<AgyModelCatalog>> =
+    std::sync::LazyLock::new(|| CliModelCache::new(AGY_MODELS_CACHE_TTL));
 
 const AGY_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 const AGY_EFFORT_SUFFIXES: &[&str] = &["-xhigh", "-high", "-medium", "-low"];
@@ -281,45 +621,89 @@ pub(crate) fn strip_agy_effort_suffix(id: &str) -> (&str, Option<&str>) {
 /// Runs `agy models` and caches both the grouped base model IDs (for UI display)
 /// and the raw effort-suffixed variants (for exact CLI invocation) for 10 minutes.
 pub async fn fetch_agy_models_cached() -> Vec<String> {
-    if let Ok(guard) = AGY_MODELS_CACHE.lock() {
-        if let Some((ts, ref catalog)) = *guard {
-            if ts.elapsed() < AGY_MODELS_CACHE_TTL && !catalog.base_models.is_empty() {
-                return catalog.base_models.clone();
-            }
-        }
-    }
-
-    let fetched = tokio::task::spawn_blocking(|| {
-        let output = std::process::Command::new("agy")
-            .arg("models")
-            .output()
+    AGY_MODELS_CACHE
+        .get_or_fetch(|| async {
+            let output = crate::system::cli_probe::run_cli_output_with_timeout(
+                "agy",
+                &["models"],
+                crate::system::cli_probe::CLI_PROBE_TIMEOUT,
+            )
+            .await
             .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let raw_variants = parse_agy_raw_models_output(&stdout);
-        if raw_variants.is_empty() {
-            return None;
-        }
-        let base_models = group_agy_base_models(&raw_variants);
-        Some(AgyModelCatalog {
-            base_models,
-            raw_variants,
-        })
-    })
-    .await
-    .ok()
-    .flatten();
 
-    if let Some(catalog) = fetched {
-        let out = catalog.base_models.clone();
-        if let Ok(mut guard) = AGY_MODELS_CACHE.lock() {
-            *guard = Some((std::time::Instant::now(), catalog));
+            if !output.status.success() {
+                return None;
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let raw_variants = parse_agy_raw_models_output(&stdout);
+            if raw_variants.is_empty() {
+                return None;
+            }
+            let base_models = group_agy_base_models(&raw_variants);
+            Some(AgyModelCatalog {
+                base_models,
+                raw_variants,
+            })
+        })
+        .await
+        .map(|catalog| catalog.base_models)
+        .unwrap_or_default()
+}
+
+const OPENCODE_CLI_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const OPENCODE_CLI_MODELS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+static OPENCODE_CLI_MODELS_CACHE: std::sync::LazyLock<CliModelCache<Vec<String>>> =
+    std::sync::LazyLock::new(|| CliModelCache::new(OPENCODE_CLI_MODELS_CACHE_TTL));
+
+/// Runs `opencode models` (via the resolved `opencode` binary path so Desktop GUI
+/// launches that omit `~/.opencode/bin` from `PATH` still succeed) and caches the
+/// resulting `provider/model` IDs for 10 minutes.
+pub async fn fetch_opencode_cli_models_cached() -> Vec<String> {
+    OPENCODE_CLI_MODELS_CACHE
+        .get_or_fetch(|| async {
+            let (_, binary_path) = crate::provider_auth::resolve_installed_cli_binary("opencode")?;
+            let binary_str = binary_path.to_string_lossy().to_string();
+
+            let output = crate::system::cli_probe::run_cli_output_with_timeout(
+                &binary_str,
+                &["models"],
+                OPENCODE_CLI_MODELS_PROBE_TIMEOUT,
+            )
+            .await
+            .ok()?;
+
+            if !output.status.success() {
+                return None;
+            }
+            let models = parse_opencode_models_output(&String::from_utf8_lossy(&output.stdout));
+            (!models.is_empty()).then_some(models)
+        })
+        .await
+        .unwrap_or_default()
+}
+
+/// Parses stdout from `opencode models`, extracting deduplicated `provider/model`
+/// IDs while skipping empty lines or non-model diagnostic lines.
+pub(crate) fn parse_opencode_models_output(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw_line in raw.lines() {
+        let line = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
+        if line.is_empty() {
+            continue;
         }
-        return out;
+        // `opencode models` emits one `provider/model` identifier per line (no spaces).
+        if line.contains(char::is_whitespace) || !line.contains('/') {
+            continue;
+        }
+        let valid_chars = line.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':' | b'#')
+        });
+        if valid_chars && !out.iter().any(|existing: &String| existing == line) {
+            out.push(line.to_string());
+        }
     }
-    Vec::new()
+    out
 }
 
 /// Parses stdout from `agy models`, stripping spinner `\r` progress lines and
@@ -365,14 +749,14 @@ pub fn is_known_agy_model(model_id: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if let Ok(guard) = AGY_MODELS_CACHE.lock() {
-        if let Some((_, ref catalog)) = *guard {
-            if catalog.base_models.iter().any(|m| m == trimmed)
+    if AGY_MODELS_CACHE
+        .with_cached(|catalog| {
+            catalog.base_models.iter().any(|m| m == trimmed)
                 || catalog.raw_variants.iter().any(|m| m == trimmed)
-            {
-                return true;
-            }
-        }
+        })
+        .unwrap_or(false)
+    {
+        return true;
     }
     trimmed.starts_with("gemini-4-")
         || trimmed.starts_with("gemini-pro-orchestrator")
@@ -417,15 +801,9 @@ pub fn resolve_agy_model_with_effort(
 
     let candidate = format!("{trimmed}-{desired_suffix}");
     if desired_suffix == "xhigh" {
-        let supports_xhigh = if let Ok(guard) = AGY_MODELS_CACHE.lock() {
-            if let Some((_, ref catalog)) = *guard {
-                catalog.raw_variants.iter().any(|v| v == &candidate)
-            } else {
-                trimmed == "gemini-4-neon" || trimmed == "gemini-4-hydrogen"
-            }
-        } else {
-            trimmed == "gemini-4-neon" || trimmed == "gemini-4-hydrogen"
-        };
+        let supports_xhigh = AGY_MODELS_CACHE
+            .with_cached(|catalog| catalog.raw_variants.iter().any(|v| v == &candidate))
+            .unwrap_or_else(|| trimmed == "gemini-4-neon" || trimmed == "gemini-4-hydrogen");
         if !supports_xhigh {
             return Some(format!("{trimmed}-high"));
         }
@@ -503,18 +881,184 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_parse_claude_cli_init_models_json_deduplicates_and_preserves_order() {
+        let payload = serde_json::json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": "mint_models_init",
+                "response": {
+                    "models": [
+                        { "value": "default", "resolvedModel": "claude-opus-5-5" },
+                        { "value": "opus", "resolvedModel": "claude-opus-5-5" },
+                        { "value": "claude-fable-5-1[1m]", "resolvedModel": "claude-fable-5-1" },
+                        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-5" },
+                        { "value": "haiku", "resolvedModel": "claude-haiku-4-5-20251001" }
+                    ]
+                }
+            }
+        });
+
+        let parsed = parse_claude_cli_init_models_json(&payload);
+        assert_eq!(
+            parsed,
+            vec![
+                "claude-opus-5-5",
+                "claude-fable-5-1",
+                "claude-sonnet-5-5",
+                "claude-haiku-4-5-20251001"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_codex_app_server_models_json_supports_models_and_data_shapes() {
+        let models_payload = serde_json::json!({
+            "models": [
+                { "slug": "gpt-secret", "visibility": "hide", "priority": 1 },
+                { "slug": "gpt-5.6-luna", "visibility": "list", "priority": 4 },
+                { "slug": "gpt-6-luna", "visibility": "list", "priority": 2 },
+                { "slug": "gpt-6-luna", "visibility": "list", "priority": 3 },
+                { "slug": "disabled-model", "supportedInApi": false, "priority": 1 }
+            ]
+        });
+        assert_eq!(
+            parse_codex_app_server_models_json(&models_payload),
+            vec!["gpt-6-luna", "gpt-5.6-luna"]
+        );
+
+        let data_payload = serde_json::json!({
+            "data": [
+                { "id": "gpt-5.3-codex", "hidden": false },
+                { "id": "gpt-internal", "hidden": true },
+                { "model": "gpt-5.2-codex" },
+                { "id": "gpt-5.3-codex" }
+            ]
+        });
+        assert_eq!(
+            parse_codex_app_server_models_json(&data_payload),
+            vec!["gpt-5.3-codex", "gpt-5.2-codex"]
+        );
+    }
+
     #[tokio::test]
-    async fn test_auth_method_aware_models_for_oauth_and_cli() {
+    async fn test_auth_method_aware_models_for_cli() {
         let cfg = MintConfig::default();
-        let openai_oauth =
-            model_options_for_provider_with_auth_async(&cfg, "openai", "", None, Some("oauth"))
-                .await;
-        assert!(openai_oauth.contains(&"gpt-5.3-codex".to_string()));
-        assert!(!openai_oauth.contains(&"gpt-5.6-luna".to_string()));
+        let openai_cli =
+            model_options_for_provider_with_auth_async(&cfg, "openai", "", None, Some("cli")).await;
+        assert!(!openai_cli.is_empty());
 
         let claude_cli =
             model_options_for_provider_with_auth_async(&cfg, "anthropic", "", None, Some("cli"))
                 .await;
-        assert!(claude_cli.contains(&"claude-sonnet-4-6".to_string()));
+        assert!(!claude_cli.is_empty());
+        assert!(claude_cli.iter().any(|m| m.starts_with("claude-")));
+
+        let opencode_cli =
+            model_options_for_provider_with_auth_async(&cfg, "opencode", "", None, Some("cli"))
+                .await;
+        assert!(!opencode_cli.is_empty());
+        assert!(opencode_cli.iter().all(|m| m.contains('/')));
+    }
+
+    #[test]
+    fn parses_opencode_models_output_and_detects_free_models() {
+        let sample = "\nINFO starting service...\nopencode/big-pickle\nopencode/deepseek-v4.1-flash-free\nanthropic/claude-sonnet-4-5\nopencode/big-pickle\nnot a model line\n";
+        assert_eq!(
+            parse_opencode_models_output(sample),
+            vec![
+                "opencode/big-pickle",
+                "opencode/deepseek-v4.1-flash-free",
+                "anthropic/claude-sonnet-4-5",
+            ]
+        );
+        assert!(is_free_model("opencode/deepseek-v4.1-flash-free"));
+        assert!(is_free_model("meta-llama/llama-3.3-70b-instruct:free"));
+        assert!(is_free_model("opencode/big-pickle"));
+        assert!(!is_free_model("anthropic/claude-sonnet-4-5"));
+    }
+
+    #[tokio::test]
+    async fn cli_model_cache_coalesces_concurrent_fetches_into_one_probe() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = CliModelCache::new(std::time::Duration::from_secs(60));
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        let c1 = calls.clone();
+        let c2 = calls.clone();
+        let (r1, r2) = tokio::join!(
+            cache.get_or_fetch(move || {
+                let c = c1.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                    Some(vec!["gemini-4-neon".to_string()])
+                }
+            }),
+            cache.get_or_fetch(move || {
+                let c = c2.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                    Some(vec!["gemini-4-neon".to_string()])
+                }
+            })
+        );
+
+        assert_eq!(r1, Some(vec!["gemini-4-neon".to_string()]));
+        assert_eq!(r2, Some(vec!["gemini-4-neon".to_string()]));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "concurrent cold fetches must share a single in-flight probe"
+        );
+    }
+
+    #[tokio::test]
+    async fn cli_model_cache_clear_forces_fresh_fetch() {
+        let cache = CliModelCache::new(std::time::Duration::from_secs(60));
+        let first = cache
+            .get_or_fetch(|| async { Some(vec!["gemini-4-hydrogen".to_string()]) })
+            .await;
+        assert_eq!(first, Some(vec!["gemini-4-hydrogen".to_string()]));
+
+        // Before clear, warm cache returns previous entry without running closure.
+        let cached = cache
+            .get_or_fetch(|| async { Some(vec!["gemini-4-neon".to_string()]) })
+            .await;
+        assert_eq!(cached, Some(vec!["gemini-4-hydrogen".to_string()]));
+
+        // After clear, closure runs and refreshes the cache.
+        cache.clear();
+        let refreshed = cache
+            .get_or_fetch(|| async {
+                Some(vec![
+                    "gemini-4-neon".to_string(),
+                    "gemini-4-hydrogen".to_string(),
+                ])
+            })
+            .await;
+        assert_eq!(
+            refreshed,
+            Some(vec![
+                "gemini-4-neon".to_string(),
+                "gemini-4-hydrogen".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn invalidate_provider_models_cache_clears_agy_cache() {
+        AGY_MODELS_CACHE.set(AgyModelCatalog {
+            base_models: vec!["gemini-4-hydrogen".to_string()],
+            raw_variants: vec!["gemini-4-hydrogen-medium".to_string()],
+        });
+        assert!(AGY_MODELS_CACHE.get_fresh().is_some());
+
+        invalidate_provider_models_cache("gemini");
+        assert!(AGY_MODELS_CACHE.get_fresh().is_none());
     }
 }

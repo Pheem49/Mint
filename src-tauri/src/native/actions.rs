@@ -129,9 +129,6 @@ pub fn integration_status(config: &mint_core::MintConfig) -> Value {
         "mcp": {
             "configuredServers": mcp_servers,
             "execution": "native-stdio"
-        },
-        "plugins": {
-            "migrated": ["desktop-actions", "dev_tools", "docker", "obsidian", "spotify", "system_metrics"]
         }
     })
 }

@@ -66,6 +66,15 @@ pub struct MintConfig {
     /// Authentication method for OpenAI: `"api_key"` | `"oauth"` | `"cli"`.
     #[serde(default = "default_auth_method")]
     pub openai_auth_method: String,
+    /// API key for OpenCode Zen (`OPENCODE_API_KEY`, used when `opencode_auth_method == "api_key"`).
+    #[serde(default)]
+    pub opencode_api_key: String,
+    /// Model selected for OpenCode (`provider/model` in CLI mode, or bare Zen model ID in API Key mode).
+    #[serde(default)]
+    pub opencode_model: String,
+    /// Authentication method for OpenCode: `"cli"` (default) | `"api_key"` (OpenCode Zen).
+    #[serde(default = "default_opencode_auth_method")]
+    pub opencode_auth_method: String,
     pub openrouter_api_key: String,
     pub openrouter_model: String,
     /// Context window of the selected OpenRouter model, in tokens. OpenRouter
@@ -112,7 +121,7 @@ pub struct MintConfig {
     /// Per-model thinking configuration overrides, keyed by model id.
     #[serde(default)]
     pub model_thinking_configs: std::collections::HashMap<String, ModelThinkingConfig>,
-    /// Active image-generation provider: "nanobanana" | "dalle" | "stability" | "ideogram" | "replicate"
+    /// Active image-generation provider: "auto" | "nanobanana" | "dalle" | "stability" | "ideogram" | "replicate" | "bfl" | "agy"
     pub image_gen_provider: String,
     pub dalle_model: String,
     pub stability_api_key: String,
@@ -172,13 +181,17 @@ pub struct MintConfig {
     /// self-evolving-memory behavior it exists for. See
     /// [`crate::orchestration::spawn_auto_memory_update`].
     pub auto_fact_extraction: bool,
-    /// When true and the stored facts overflow their per-turn prompt budget, the
-    /// overflow slot is filled with the facts most similar to the current
-    /// message (on-device embedding) instead of simply the next-newest ones; the
-    /// newest few are always kept regardless. On by default; `/factrecall off`
-    /// disables it (falls back to newest-first). Below the budget it has no
-    /// effect. See [`crate::orchestration::render_memory_facts`].
+    /// Legacy flag kept for backwards config compatibility; fact recall is now
+    /// backed by the Markdown LLM Wiki (`WikiStore`).
     pub semantic_fact_recall: bool,
+    /// Optional custom path to the LLM Wiki directory (e.g., an Obsidian vault).
+    /// When `None` or blank, defaults to `<mint_config_dir>/wiki`.
+    #[serde(default)]
+    pub wiki_path: Option<String>,
+    /// Number of pending `inbox/` notes before auto-compiling them into wiki
+    /// pages during background memory maintenance (default 5).
+    #[serde(default = "default_wiki_inbox_compile_threshold")]
+    pub wiki_inbox_compile_threshold: usize,
     /// User-defined OpenAI-compatible providers.
     pub custom_providers: Vec<CustomProvider>,
     /// Persistent "always allow"/"always deny" rules for agent-loop approvals,
@@ -207,6 +220,10 @@ fn default_auth_method() -> String {
     "api_key".into()
 }
 
+fn default_opencode_auth_method() -> String {
+    "cli".into()
+}
+
 fn default_thinking_effort() -> String {
     "medium".into()
 }
@@ -219,6 +236,12 @@ pub const DEFAULT_AGENT_MAX_STEPS: usize = 40;
 
 fn default_agent_max_steps() -> usize {
     DEFAULT_AGENT_MAX_STEPS
+}
+
+pub const DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD: usize = 5;
+
+fn default_wiki_inbox_compile_threshold() -> usize {
+    DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD
 }
 
 /// Thinking/reasoning configuration for a specific model.
@@ -260,16 +283,16 @@ pub struct CustomProviderHeader {
 }
 
 /// A persistent approval decision for a specific agent-loop tool + subject,
-/// so the same shell command, file path, plugin, or MCP tool doesn't have to
+/// so the same shell command, file path, or MCP tool doesn't have to
 /// be approved interactively every time it recurs.
 ///
 /// `pattern` is matched against a per-tool "subject" string (the exact shell
 /// command for `run_shell`, the file path for `write_file`/`apply_patch`, the
-/// note path for `note_write`, `"{name}: {instruction}"` for `run_plugin`, or
+/// note path for `note_write`, or
 /// `"{server}:{tool}:{arguments}"` for `mcp_tool`) using a simple glob where
 /// `*` matches any run of characters — everything else must match literally.
-/// The instruction/arguments are included so a saved rule never covers a
-/// future call to the same plugin/tool with different, possibly riskier
+/// The arguments are included so a saved rule never covers a
+/// future call to the same tool with different, possibly riskier
 /// input than what the user actually reviewed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -451,6 +474,9 @@ impl Default for MintConfig {
             openai_api_key: String::new(),
             openai_model: "gpt-5.6-luna".into(),
             openai_auth_method: "api_key".into(),
+            opencode_api_key: String::new(),
+            opencode_model: String::new(),
+            opencode_auth_method: "cli".into(),
             openrouter_api_key: String::new(),
             openrouter_model: "openai/gpt-5.6-terra".into(),
             openrouter_num_ctx: 128_000,
@@ -465,7 +491,7 @@ impl Default for MintConfig {
             ollama_model: "llama3:latest".into(),
             ollama_num_ctx: 32_768,
             nanobanana_model: "gemini-3.1-flash-image".into(),
-            image_gen_provider: "nanobanana".into(),
+            image_gen_provider: "auto".into(),
             dalle_model: "gpt-image-1".into(),
             stability_api_key: String::new(),
             stability_model: "ultra".into(),
@@ -504,6 +530,8 @@ impl Default for MintConfig {
             memory_recall: true,
             auto_fact_extraction: true,
             semantic_fact_recall: true,
+            wiki_path: None,
+            wiki_inbox_compile_threshold: DEFAULT_WIKI_INBOX_COMPILE_THRESHOLD,
             custom_providers: Vec::new(),
             permission_rules: Vec::new(),
             avatar_relay_url: "https://relay.projectavatar.io".into(),
@@ -636,9 +664,8 @@ impl MintConfig {
             return ToolCallingMode::JsonPrompt;
         }
         match self.ai_provider.as_str() {
-            "anthropic" | "gemini" | "openai" | "local_openai" | "openrouter" | "deepseek" => {
-                ToolCallingMode::Native
-            }
+            "anthropic" | "gemini" | "openai" | "opencode" | "local_openai" | "openrouter"
+            | "deepseek" => ToolCallingMode::Native,
             p if p.starts_with("custom:") => ToolCallingMode::Native,
             "ollama" => {
                 let model = self.ollama_model.to_ascii_lowercase();
@@ -675,6 +702,8 @@ impl MintConfig {
                 let model = self.openai_model.to_ascii_lowercase();
                 if model.contains("gpt-4.1") {
                     1_000_000
+                } else if model.contains("gpt-6") {
+                    272_000
                 } else if model.contains("gpt-5") {
                     400_000
                 } else if model.contains("o1") || model.contains("o3") || model.contains("o4") {
@@ -697,6 +726,28 @@ impl MintConfig {
             // Huggingface's router proxies many backing models; 128K is a middle
             // guess, not a measurement (likewise for an unknown custom endpoint).
             "huggingface" => 128_000,
+            // OpenCode routes across configured providers (or OpenCode Zen API);
+            // prefer cached Zen metadata when available, otherwise infer conservatively.
+            "opencode" => {
+                if let Some(zen_ctx) =
+                    crate::chat::opencode_zen_context_window(&self.opencode_model)
+                {
+                    return zen_ctx;
+                }
+                let model = self.opencode_model.to_ascii_lowercase();
+                if model.contains("gemini") {
+                    1_000_000
+                } else if model.contains("gpt-5") || model.contains("gpt-6") {
+                    400_000
+                } else if model.contains("claude")
+                    || model.contains("sonnet")
+                    || model.contains("opus")
+                {
+                    200_000
+                } else {
+                    128_000
+                }
+            }
             _ => 128_000,
         }
     }
@@ -705,6 +756,16 @@ impl MintConfig {
         match self.ai_provider.as_str() {
             "anthropic" => &self.anthropic_model,
             "openai" => &self.openai_model,
+            "opencode" => {
+                if self.opencode_model.trim().is_empty()
+                    && crate::provider_auth::auth_method_for_provider(self, "opencode")
+                        == crate::provider_auth::ProviderAuthMethod::ApiKey
+                {
+                    "big-pickle"
+                } else {
+                    &self.opencode_model
+                }
+            }
             "openrouter" => &self.openrouter_model,
             "deepseek" => &self.deepseek_model,
             "huggingface" => &self.hf_model,
@@ -870,7 +931,8 @@ impl MintConfig {
                 || m.contains("haiku-4")
                 || m.contains("claude-4")
                 || m.contains("sonnet-5")
-                || m.contains("opus-5");
+                || m.contains("opus-5")
+                || m.contains("fable-5");
         }
         if p == "openai" || p == "local_openai" {
             let slug = m.rsplit('/').next().unwrap_or(&m);
@@ -880,6 +942,7 @@ impl MintConfig {
                 || m.contains("thinking")
                 || m.contains("reason")
                 || m.contains("gpt-5")
+                || m.contains("gpt-6")
                 || m.contains("r1")
                 || m.contains("qwq");
         }
@@ -895,6 +958,7 @@ impl MintConfig {
                 || m.contains("o3")
                 || m.contains("o4")
                 || m.contains("gpt-5")
+                || m.contains("gpt-6")
                 || m.contains("thinking")
                 || m.contains("reason")
                 || m.contains("r1")
@@ -909,7 +973,8 @@ impl MintConfig {
                 || m.contains("sonnet-4")
                 || m.contains("opus-4")
                 || m.contains("sonnet-5")
-                || m.contains("opus-5");
+                || m.contains("opus-5")
+                || m.contains("fable-5");
         }
         if p == "ollama" {
             return m.contains("r1")
@@ -918,6 +983,37 @@ impl MintConfig {
                 || m.contains("thinking")
                 || m.contains("deepseek");
         }
+        if p == "opencode" {
+            // Empty model means OpenCode CLI's configured default (`--thinking` flag);
+            // otherwise match known native-reasoning model families across OpenCode Zen / CLI.
+            if m.is_empty() {
+                return true;
+            }
+            return m.contains("big-pickle")
+                || m.contains("gemini-2.5")
+                || m.contains("gemini-3")
+                || m.contains("claude-3-7")
+                || m.contains("claude-3.7")
+                || m.contains("claude-4")
+                || m.contains("sonnet-4")
+                || m.contains("opus-4")
+                || m.contains("haiku-4")
+                || m.contains("sonnet-5")
+                || m.contains("opus-5")
+                || m.contains("fable-5")
+                || m.contains("gpt-5")
+                || m.contains("gpt-6")
+                || m.contains("o1")
+                || m.contains("o3")
+                || m.contains("o4")
+                || m.contains("codex")
+                || m.contains("deepseek")
+                || m.contains("r1")
+                || m.contains("qwq")
+                || m.contains("qwen3")
+                || m.contains("thinking")
+                || m.contains("reasoner");
+        }
         false
     }
 
@@ -925,15 +1021,20 @@ impl MintConfig {
     /// (either via native provider API parameters or prompt-based `<think>` CoT fallback).
     /// Only non-text models (image generation, TTS/STT, embeddings) return `false`.
     pub fn is_thinking_supported_for_model(provider: &str, model: &str) -> bool {
+        let p = provider.trim().to_ascii_lowercase();
+        // OpenCode allows an empty model string (meaning OpenCode's own default model).
+        if p == "opencode" && model.trim().is_empty() {
+            return true;
+        }
         if Self::is_non_text_model(model) {
             return false;
         }
-        let p = provider.trim().to_ascii_lowercase();
         matches!(
             p.as_str(),
             "gemini"
                 | "anthropic"
                 | "openai"
+                | "opencode"
                 | "local_openai"
                 | "deepseek"
                 | "openrouter"
@@ -1010,6 +1111,26 @@ impl MintConfig {
         );
     }
 
+    /// Updates the provider-specific model field in place without persisting.
+    pub fn set_model_for_provider(&mut self, provider: &str, model: &str) {
+        let m_trimmed = model.trim();
+        if m_trimmed.is_empty() {
+            return;
+        }
+        match provider {
+            "anthropic" => self.anthropic_model = m_trimmed.to_string(),
+            "openai" => self.openai_model = m_trimmed.to_string(),
+            "opencode" => self.opencode_model = m_trimmed.to_string(),
+            "openrouter" => self.openrouter_model = m_trimmed.to_string(),
+            "deepseek" => self.deepseek_model = m_trimmed.to_string(),
+            "huggingface" => self.hf_model = m_trimmed.to_string(),
+            "local_openai" => self.local_model_name = m_trimmed.to_string(),
+            "ollama" => self.ollama_model = m_trimmed.to_string(),
+            "gemini" => self.gemini_model = m_trimmed.to_string(),
+            _ => {}
+        }
+    }
+
     /// Sets the active provider and model, saves the configuration to disk, and logs a system event interaction.
     pub fn set_active_model(
         &mut self,
@@ -1021,20 +1142,7 @@ impl MintConfig {
 
         self.ai_provider = provider.to_string();
         if let Some(m) = model {
-            let m_trimmed = m.trim();
-            if !m_trimmed.is_empty() {
-                match provider {
-                    "anthropic" => self.anthropic_model = m_trimmed.to_string(),
-                    "openai" => self.openai_model = m_trimmed.to_string(),
-                    "openrouter" => self.openrouter_model = m_trimmed.to_string(),
-                    "deepseek" => self.deepseek_model = m_trimmed.to_string(),
-                    "huggingface" => self.hf_model = m_trimmed.to_string(),
-                    "local_openai" => self.local_model_name = m_trimmed.to_string(),
-                    "ollama" => self.ollama_model = m_trimmed.to_string(),
-                    "gemini" => self.gemini_model = m_trimmed.to_string(),
-                    _ => {}
-                }
-            }
+            self.set_model_for_provider(provider, m);
         }
         save_config(self)?;
 
@@ -1098,6 +1206,9 @@ impl MintConfig {
         }
         if has_value(&self.local_api_base_url) {
             providers.push("local_openai".to_owned());
+        }
+        if crate::provider_auth::provider_is_configured(self, "opencode") {
+            providers.push("opencode".to_owned());
         }
         providers.push("ollama".to_owned());
         // Include all user-defined custom providers that have a base URL configured.
@@ -1280,6 +1391,10 @@ fn load_config_from(path: &Path) -> Result<MintConfig, ConfigError> {
             _ => "dark".to_owned(),
         };
     }
+    // Runs until the marker (one of the defaults below) is saved.
+    if !config.extra.contains_key(IMAGE_AUTO_MARKER) {
+        crate::image_gen::migrate_image_provider_to_auto(&mut config);
+    }
     for (key, value) in runtime_extra_defaults() {
         config.extra.entry(key).or_insert(value);
     }
@@ -1363,8 +1478,11 @@ fn default_sandbox_command() -> &'static str {
     }
 }
 
+const IMAGE_AUTO_MARKER: &str = "imageGenAutoDefault";
+
 fn runtime_extra_defaults() -> BTreeMap<String, Value> {
     serde_json::from_value(serde_json::json!({
+        "imageGenAutoDefault": true,
         "browserExecutable": "",
         "browserViewportWidth": 1440,
         "browserViewportHeight": 900,
@@ -1381,15 +1499,9 @@ fn runtime_extra_defaults() -> BTreeMap<String, Value> {
         "ttsPitch": 1.0,
         "voiceMode": "legacy",
         "geminiLiveModel": "gemini-2.5-flash-native-audio-preview-12-2025",
-        "pluginCalendarEnabled": false,
-        "pluginGmailEnabled": false,
-        "pluginNotionEnabled": false,
-        "pluginSpotifyEnabled": false,
-        "pluginGithubEnabled": false,
         "telegramBotToken": "",
         "enableTelegramBridge": false,
         "discordBotToken": "",
-        "discordApplicationId": "",
         "enableDiscordBridge": false,
         "slackBotToken": "",
         "slackAppToken": "",
@@ -1407,20 +1519,11 @@ fn runtime_extra_defaults() -> BTreeMap<String, Value> {
         "googleSearchCx": "",
         "braveSearchApiKey": "",
         "searxngBaseUrl": "",
-        "googleCalendarClientId": "",
-        "googleCalendarClientSecret": "",
-        "googleCalendarRefreshToken": "",
-        "googleCalendarId": "primary",
         "gmailClientId": "",
         "gmailClientSecret": "",
         "gmailRefreshToken": "",
         "gmailUserId": "me",
-        "notionApiKey": "",
-        "notionDatabaseId": "",
-        "notionPageId": "",
-        "notionTitleProperty": "Name",
         "allowedShellModes": ["readOnly", "test", "mutating", "network"],
-        "allowedNativePlugins": ["dev_tools", "system_metrics", "github"],
         "allowedMcpTools": {},
         "mcpServers": {}
     }))
@@ -1671,7 +1774,7 @@ mod tests {
         };
         assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
 
-        config.openai_auth_method = "oauth".into();
+        config.openai_auth_method = "api_key".into();
         assert_eq!(config.tool_calling_mode(), ToolCallingMode::Native);
 
         config.ai_provider = "gemini".into();
@@ -1688,10 +1791,13 @@ mod tests {
 
     #[test]
     fn default_config_always_exposes_ollama() {
-        assert_eq!(
-            MintConfig::default().available_providers(),
-            vec!["ollama".to_owned()]
-        );
+        let cfg = MintConfig::default();
+        let mut expected = Vec::new();
+        if crate::provider_auth::provider_is_configured(&cfg, "opencode") {
+            expected.push("opencode".to_owned());
+        }
+        expected.push("ollama".to_owned());
+        assert_eq!(cfg.available_providers(), expected);
     }
 
     #[test]
@@ -1704,17 +1810,40 @@ mod tests {
             local_api_base_url: "http://localhost:1234/v1".into(),
             ..MintConfig::default()
         };
-        assert_eq!(
-            config.available_providers(),
-            vec![
-                "openai".to_owned(),
-                "openrouter".to_owned(),
-                "deepseek".to_owned(),
-                "gemini".to_owned(),
-                "local_openai".to_owned(),
-                "ollama".to_owned(),
-            ]
-        );
+        let mut expected = vec![
+            "openai".to_owned(),
+            "openrouter".to_owned(),
+            "deepseek".to_owned(),
+            "gemini".to_owned(),
+            "local_openai".to_owned(),
+        ];
+        if crate::provider_auth::provider_is_configured(&config, "opencode") {
+            expected.push("opencode".to_owned());
+        }
+        expected.push("ollama".to_owned());
+        assert_eq!(config.available_providers(), expected);
+    }
+
+    #[test]
+    fn opencode_config_active_model_thinking_and_tool_mode() {
+        let mut config = MintConfig::default();
+        config.ai_provider = "opencode".into();
+        assert_eq!(config.active_model(), "");
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::JsonPrompt);
+        assert!(config.is_thinking_supported());
+        assert_eq!(config.context_window_tokens(), 128_000);
+
+        config.set_model_for_provider("opencode", "anthropic/claude-sonnet-4-5");
+        assert_eq!(config.active_model(), "anthropic/claude-sonnet-4-5");
+        assert_eq!(config.context_window_tokens(), 200_000);
+
+        config.set_model_for_provider("opencode", "google/gemini-2.5-pro");
+        assert_eq!(config.context_window_tokens(), 1_000_000);
+
+        config.opencode_auth_method = "api_key".into();
+        config.opencode_model.clear();
+        assert_eq!(config.active_model(), "big-pickle");
+        assert_eq!(config.tool_calling_mode(), ToolCallingMode::Native);
     }
 
     #[test]
@@ -1765,10 +1894,6 @@ mod tests {
         assert_eq!(
             config.extra["allowedShellModes"],
             serde_json::json!(["readOnly", "test", "mutating", "network"])
-        );
-        assert_eq!(
-            config.extra["allowedNativePlugins"],
-            serde_json::json!(["dev_tools", "system_metrics", "github"])
         );
         assert_eq!(config.extra["allowedMcpTools"], serde_json::json!({}));
     }

@@ -22,14 +22,19 @@ describe('skill approval', () => {
     expect(html).not.toContain('Always allow for this session')
   })
 
-  it('renders plan review card with markdown body and approve/deny actions', () => {
+  it('renders compact plan review card with Proceed, Open in panel, and 3-way actions', () => {
     const html = renderToStaticMarkup(<ApprovalCard
       pendingApproval={{ approval: { ExitPlanMode: { plan: '## Implementation Steps\n- [ ] Step 1\n- [x] Step 2' } } }}
       onApproval={() => {}}
+      onOpenPlan={() => {}}
     />)
     expect(html).toContain('Plan Review')
-    expect(html).toContain('Approve and proceed')
-    expect(html).toContain('Deny (keep planning)')
+    expect(html).toContain('Implementation Steps')
+    expect(html).toContain('Open in panel')
+    expect(html).toContain('Proceed')
+    expect(html).toContain('Ctrl+↵')
+    expect(html).toContain('Revise with feedback...')
+    expect(html).toContain('Keep plan')
     expect(html).not.toContain('Always allow for this session')
   })
 })

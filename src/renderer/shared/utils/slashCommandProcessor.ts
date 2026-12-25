@@ -64,7 +64,7 @@ export function executeSlashCommand(input: string): SlashCommandExecutionResult 
         handled: true,
         action: 'system_message',
         systemText:
-          '🔗 **n8n** runs at http://localhost:5678 — open it in a browser tab. Wire it as an MCP server (Settings > Plugins) to drive workflows from chat.',
+          '🔗 **n8n** runs at http://localhost:5678 — open it in a browser tab. Wire it as an MCP server (MCP Servers) to drive workflows from chat.',
       }
 
     case '/notebook':
@@ -72,7 +72,7 @@ export function executeSlashCommand(input: string): SlashCommandExecutionResult 
         handled: true,
         action: 'system_message',
         systemText:
-          '📓 **SurfSense** runs at http://localhost:3929 — open it in a browser tab. Wire the `surfsense` MCP server (Settings > Plugins) to run tasks from chat.',
+          '📓 **SurfSense** runs at http://localhost:3929 — open it in a browser tab. Wire the `surfsense` MCP server (MCP Servers) to run tasks from chat.',
       }
 
     case '/avatar':

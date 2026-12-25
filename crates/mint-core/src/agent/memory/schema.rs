@@ -184,6 +184,19 @@ pub(super) fn initialize(
            verification TEXT NOT NULL DEFAULT '',
            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
          );
+         CREATE TABLE IF NOT EXISTS cli_bridge_sessions (
+           provider TEXT NOT NULL,
+           binary TEXT NOT NULL,
+           model TEXT NOT NULL,
+           workspace TEXT NOT NULL,
+           read_only INTEGER NOT NULL,
+           chat_id TEXT NOT NULL,
+           session_id TEXT NOT NULL,
+           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+           PRIMARY KEY (provider, binary, model, workspace, read_only, chat_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_cli_bridge_sessions_chat_id
+           ON cli_bridge_sessions(chat_id);
          CREATE TABLE IF NOT EXISTS facts (
            id INTEGER PRIMARY KEY AUTOINCREMENT,
            scope TEXT NOT NULL DEFAULT 'user',
@@ -231,6 +244,7 @@ pub(super) fn initialize(
          END;",
     )?;
     crate::library::initialize(connection)?;
+    crate::coop::schema::initialize(connection)?;
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS usage_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -345,6 +359,13 @@ pub(super) fn initialize(
     // they existed.
     ensure_column(connection, "facts", "agent_id", "TEXT DEFAULT NULL")?;
     ensure_column(connection, "facts", "embedding", "BLOB")?;
+    // The last turn a CLI session has seen, so a resume can carry the later ones.
+    ensure_column(
+        connection,
+        "cli_bridge_sessions",
+        "synced_interaction_id",
+        "INTEGER DEFAULT NULL",
+    )?;
     // The dedup uniqueness now keys on `agent_id` too, so a subagent's
     // quarantined fact and an identical shared one can coexist. Drop/recreate
     // rather than `IF NOT EXISTS` since the column set changed; it is a pure

@@ -1,6 +1,7 @@
 import { SpeechPlayer } from '../../speech/player'
 import McpToolResults from '../activity/McpToolResults'
 import ViewedImages from '../activity/ViewedImages'
+import { OpenArtifactContext } from '../cards/openArtifactContext'
 import { CollapsiblePasteInput } from './CollapsiblePasteInput'
 import { QuickSetupBanner } from './QuickSetupBanner'
 import { ContextCompactionStatus } from './ContextCompactionStatus'
@@ -12,6 +13,7 @@ import { visibleInteractionsDuringRun } from '../../conversation/syncView'
 import {
   GEMINI_MODELS,
   OPENAI_MODELS,
+  OPENCODE_MODELS,
   ANTHROPIC_MODELS,
   OPENROUTER_MODELS,
   DEEPSEEK_MODELS,
@@ -20,7 +22,7 @@ import {
   OLLAMA_MODELS,
   GEMINI_LIVE_VOICES,
 } from '../../constants/models'
-import { badge, providerLabel, fallbackNotice } from '../../utils/providers'
+import { badge, providerLabel, fallbackNotice, getConfiguredModelForProvider } from '../../utils/providers'
 import { parseWebSearchSources } from '../../utils/agentActivity'
 import { useLatestCallback } from '../../utils/useLatestCallback'
 import SlashChoicePanel from './SlashChoicePanel'
@@ -28,6 +30,7 @@ import SlashSuggestions, { type SlashSuggestionsHandle } from './SlashSuggestion
 import { ChatCodeBlock } from './ChatCodeBlock'
 import { renderApprovalDetails, renderDiff, type ApprovalDetails } from '../../utils/approval'
 import { ApprovalCard } from './ApprovalCard'
+import { extractPendingExitPlan } from '../../utils/planDocument'
 import { FormattedMessage, readableAssistantText, renderSpeakerIcon, renderCopyIcon } from '../../utils/markdown'
 import { ThinkingBlock } from './ThinkingBlock'
 import ChatMessageItem from './ChatMessageItem'
@@ -37,7 +40,6 @@ import ProviderBrandIcon from '../ui/ProviderBrandIcon'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
-import { SubagentInspectorPanel } from '../activity/SubagentInspectorPanel'
 import { VirtualChatHistory, type VirtualChatHistoryHandle } from './VirtualChatHistory'
 import type { ArtifactFile } from '../../utils/artifacts'
 import { resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
@@ -46,7 +48,6 @@ import { shouldShowSessionDivider, formatSessionDividerLabel, createTrimmedImage
 import { useVoiceInput } from '@/voiceInput'
 import VoicePill from './VoicePill'
 import { useGeminiLiveVoice } from '../../utils/useGeminiLiveVoice'
-import GeminiLiveOverlay from './GeminiLiveOverlay'
 import { isSupportedDocument, SUPPORTED_DOCUMENT_ACCEPT } from '../../utils/documentTypes'
 import ModelSelectorPopover from './ModelSelectorPopover'
 import { worktreeTasksPlatform } from '../../platform'
@@ -62,12 +63,21 @@ import { WORKSPACE_PATH_MIME, WORKSPACE_FILE_MIME, WORKSPACE_IMAGE_MIME, isImage
 import QueuedMessagesBanner from './QueuedMessagesBanner'
 import '../../css/thinking-status.css'
 import '../../css/slash-choice.css'
+import { formatDurationText } from '../../utils/agentActivity'
 
-import { catalogPlatform, conversationPlatform, runtimePlatform } from '../../platform'
+import { catalogPlatform, conversationPlatform, runtimePlatform, subagentPlatform } from '../../platform'
+import {
+  applySubagentLiveEvent,
+  emptyLiveSubagentsState,
+  formatSubagentWakeupPrompt,
+  type LiveSubagentsState,
+} from '../../subagents/controller'
 
 const ArtifactPreviewPanel = lazy(() => import('../workspace/ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
 const RewindModal = lazy(() => import('./RewindModal').then(m => ({ default: m.RewindModal })))
 const CodeReviewPage = lazy(() => import('../workspace/CodeReviewPage'))
+const SubagentInspectorPanel = lazy(() => import('../activity/SubagentInspectorPanel').then(m => ({ default: m.SubagentInspectorPanel })))
+const GeminiLiveOverlay = lazy(() => import('./GeminiLiveOverlay'))
 
 export function shouldProbeOllamaModels(status?: RuntimeStatus | null, settingsConfig?: any): boolean {
   return status?.activeProvider === 'ollama' || Boolean(settingsConfig?.ollamaHost || settingsConfig?.ollamaModel)
@@ -84,7 +94,7 @@ export function ThinkingElapsedMeta() {
   }, [])
   return (
     <span className="thinking-status-meta">
-      {` · ${elapsedSeconds}s · Esc to cancel`}
+      {` · ${formatDurationText(elapsedSeconds) || '0s'} · Esc to cancel`}
     </span>
   )
 }
@@ -196,10 +206,12 @@ interface ChatPanelContract {
   slashChoice?: { command: string; title: string; options: { label: string; value: string }[] } | null
   onOpenArtifact?: (artifact: ArtifactFile) => void
   onOpenReview?: (review: Extract<ToolSurface, { kind: 'review' }>) => void
+  onOpenPlan?: (plan: Extract<ToolSurface, { kind: 'plan' }>) => void
   onSelectSlashChoice?: (value: string) => void
   onDismissSlashChoice?: () => void
   subscribeMessage?: (notify: () => void) => () => void
   getMessage?: () => string
+  getStreamedReply?: () => string
   onRemoveQueuedPrompt?: (id: string) => void
   onEditQueuedPrompt?: (id: string) => void
   onClearQueuedPrompts?: () => void
@@ -225,6 +237,7 @@ export type ConversationViewModel = Pick<ChatPanelContract,
 export type ConversationActions = Omit<ChatPanelContract, keyof ConversationViewModel> & {
   subscribeMessage?: (notify: () => void) => () => void
   getMessage?: () => string
+  getStreamedReply?: () => string
 }
 
 const NOOP_SUBSCRIBE = () => () => {}
@@ -273,7 +286,7 @@ export default function ChatPanel({
   sendingImages,
   sendingVideoCount,
   sessionSources,
-  streamedReply,
+  streamedReply: initialStreamedReply,
   streamedResponse,
   agentProgress,
   agentActivitySnapshots,
@@ -326,6 +339,7 @@ export default function ChatPanel({
   slashChoice,
   onOpenArtifact,
   onOpenReview,
+  onOpenPlan,
   onSelectSlashChoice,
   onDismissSlashChoice,
   queuedPrompts = [],
@@ -340,6 +354,7 @@ export default function ChatPanel({
   onReceiveApproval,
   } = { ...conversation, ...actions }
   const message = useComposerDraft(initialMessage, actions.subscribeMessage, actions.getMessage)
+  const streamedReply = useComposerDraft(initialStreamedReply, actions.subscribeMessage, actions.getStreamedReply)
   const onThinkingExpandedChange = useLatestCallback(handleThinkingExpandedChange)
   // The initiating surface already renders a live prompt/reply pair below.
   // Hide its matching persisted turn until the local stream settles, while
@@ -454,6 +469,91 @@ export default function ChatPanel({
     setInspectedSubagent(null)
   }, [chatId])
 
+  // Track live & background subagents independently of the active parent turn
+  const [liveSubagents, setLiveSubagents] = useState<LiveSubagentsState>(emptyLiveSubagentsState)
+
+  useEffect(() => {
+    setLiveSubagents(emptyLiveSubagentsState())
+    if (!chatId) return
+    let cancelled = false
+    void subagentPlatform
+      .subagentsListLive(chatId)
+      .then((sessions) => {
+        if (cancelled) return
+        setLiveSubagents((prev) => ({
+          ...prev,
+          sessions,
+        }))
+      })
+      .catch(() => {})
+    const unsubscribe = subagentPlatform.subscribeLiveSubagents(chatId, (event) => {
+      if (cancelled) return
+      setLiveSubagents((prev) => applySubagentLiveEvent(prev, event))
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [chatId])
+
+  // Hydrate full detail (thinking + tools + message thread) when opening a live subagent tab
+  useEffect(() => {
+    if (!inspectedSubagent) return
+    const target = liveSubagents.sessions.find(
+      (s) =>
+        s.label === inspectedSubagent.subagentName ||
+        s.subagentId === inspectedSubagent.subagentName,
+    )
+    if (!target) return
+    if (liveSubagents.detailsById[target.subagentId]?.progress.length) return
+    let cancelled = false
+    void subagentPlatform
+      .subagentsGetLive(target.subagentId)
+      .then((detail) => {
+        if (cancelled || !detail) return
+        setLiveSubagents((prev) => ({
+          ...prev,
+          detailsById: {
+            ...prev.detailsById,
+            [detail.subagentId]: detail,
+          },
+        }))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [inspectedSubagent, liveSubagents.sessions, liveSubagents.detailsById])
+
+  // Auto-wake parent chat when background subagents finish and parent is idle
+  useEffect(() => {
+    if (sending || liveSubagents.pendingCompletions.length === 0) return
+    const notices = liveSubagents.pendingCompletions
+    setLiveSubagents((prev) => ({ ...prev, pendingCompletions: [] }))
+    const wakeupPrompt = formatSubagentWakeupPrompt(notices)
+    void onSendVoiceMessage(wakeupPrompt).catch(() => {})
+  }, [sending, liveSubagents.pendingCompletions, onSendVoiceMessage])
+
+  const runningBackgroundSubagents = useMemo(
+    () => liveSubagents.sessions.filter((s) => s.status === 'running'),
+    [liveSubagents.sessions],
+  )
+
+  const handleStopSubagent = useCallback(async (subagentId: string) => {
+    await subagentPlatform.subagentsStopLive(subagentId)
+  }, [])
+
+  const handleSendSubagentMessage = useCallback(async (subagentId: string, text: string) => {
+    await subagentPlatform.subagentsMessageLive(subagentId, text)
+    const detail = await subagentPlatform.subagentsGetLive(subagentId).catch(() => null)
+    if (detail) {
+      setLiveSubagents((prev) => ({
+        ...prev,
+        detailsById: { ...prev.detailsById, [detail.subagentId]: detail },
+      }))
+    }
+  }, [])
+
   const openArtifact = useLatestCallback((artifact: ArtifactFile) => {
     setInspectedSubagent(null)
     if (onOpenArtifact) onOpenArtifact(artifact)
@@ -512,6 +612,39 @@ export default function ChatPanel({
     openReview('All conversation changes', getConversationChanges())
   })
 
+  const lastAutoOpenedPlanApprovalRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!onOpenPlan || !pendingApproval) return
+    const extracted = extractPendingExitPlan(pendingApproval)
+    if (!extracted || lastAutoOpenedPlanApprovalRef.current === extracted.key) return
+    lastAutoOpenedPlanApprovalRef.current = extracted.key
+    onOpenPlan({
+      id: 'plan:active',
+      kind: 'plan',
+      title: extracted.doc.title,
+      plan: extracted.doc.body,
+      status: 'pending',
+    })
+  }, [pendingApproval, onOpenPlan])
+
+  const handleApprovalWithPlanStatus = useLatestCallback(
+    (approved: boolean, autoApproveSession?: boolean, answer?: string) => {
+      if (onOpenPlan && pendingApproval) {
+        const extracted = extractPendingExitPlan(pendingApproval)
+        if (extracted) {
+          onOpenPlan({
+            id: 'plan:active',
+            kind: 'plan',
+            title: extracted.doc.title,
+            plan: extracted.doc.body,
+            status: approved ? 'approved' : 'rejected',
+          })
+        }
+      }
+      onApproval(approved, autoApproveSession, answer)
+    },
+  )
+
   useEffect(() => {
     if (!shouldProbeOllamaModels(status, settingsConfig)) return
     let cancelled = false
@@ -564,17 +697,25 @@ export default function ChatPanel({
   const chatContainerRef = useRef<HTMLDivElement | null>(null)
   const virtualHistoryRef = useRef<VirtualChatHistoryHandle | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const [stickyPromptIndex, setStickyPromptIndex] = useState<number | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const isNearBottomRef = useRef(true)
   const scrollFrameRef = useRef<number | null>(null)
+  const scrollUiFrameRef = useRef<number | null>(null)
 
   const handleChatScroll = useCallback(() => {
-    const el = chatContainerRef.current
-    if (!el) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    const nearBottom = distanceFromBottom <= 240
-    setShowScrollToBottom(!nearBottom)
-    isNearBottomRef.current = nearBottom
+    if (scrollUiFrameRef.current !== null) return
+    scrollUiFrameRef.current = window.requestAnimationFrame(() => {
+      scrollUiFrameRef.current = null
+      const el = chatContainerRef.current
+      if (!el) return
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      const nearBottom = distanceFromBottom <= 240
+      setShowScrollToBottom((prev) => (prev === !nearBottom ? prev : !nearBottom))
+      isNearBottomRef.current = nearBottom
+      const topPassed = virtualHistoryRef.current?.getTopPassedIndex() ?? null
+      setStickyPromptIndex((prev) => (prev === topPassed ? prev : topPassed))
+    })
   }, [])
 
   const scheduleScrollToLatest = useCallback(() => {
@@ -596,11 +737,13 @@ export default function ChatPanel({
   useEffect(() => {
     isNearBottomRef.current = true
     setShowScrollToBottom(false)
+    setStickyPromptIndex(null)
     scheduleScrollToLatest()
   }, [chatId, scheduleScrollToLatest])
 
   useEffect(() => () => {
     if (scrollFrameRef.current !== null) window.cancelAnimationFrame(scrollFrameRef.current)
+    if (scrollUiFrameRef.current !== null) window.cancelAnimationFrame(scrollUiFrameRef.current)
   }, [])
 
   useEffect(() => {
@@ -1027,6 +1170,8 @@ export default function ChatPanel({
         return GEMINI_MODELS
       case 'openai':
         return OPENAI_MODELS
+      case 'opencode':
+        return OPENCODE_MODELS
       case 'openrouter':
         return OPENROUTER_MODELS
       case 'deepseek':
@@ -1052,35 +1197,7 @@ export default function ChatPanel({
   const activeProvider = status?.activeProvider ?? ''
   const availableModels = getAvailableModels(activeProvider)
 
-  const getActiveModel = (provider: string) => {
-    if (!settingsConfig) return ''
-    switch (provider) {
-      case 'gemini':
-        return settingsConfig.geminiModel
-      case 'openai':
-        return settingsConfig.openaiModel
-      case 'openrouter':
-        return settingsConfig.openrouterModel
-      case 'deepseek':
-        return settingsConfig.deepseekModel
-      case 'anthropic':
-        return settingsConfig.anthropicModel
-      case 'huggingface':
-        return settingsConfig.hfModel
-      case 'local_openai':
-        return settingsConfig.localModelName
-      case 'ollama':
-        return settingsConfig.ollamaModel
-      default:
-        if (provider.startsWith('custom:')) {
-          const id = provider.replace(/^custom:/, '')
-          const cp = (settingsConfig?.customProviders ?? []).find(p => p.id === id)
-          return (settingsConfig.customModelSelections ?? {})[id] ?? cp?.models[0]?.modelId ?? ''
-        }
-        return ''
-    }
-  }
-  const activeModel = getActiveModel(activeProvider)
+  const activeModel = getConfiguredModelForProvider(activeProvider, settingsConfig)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const slashRef = useRef<SlashSuggestionsHandle>(null)
 
@@ -1161,6 +1278,16 @@ export default function ChatPanel({
 
   const submitOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    const isForceSendShortcut =
+      (event.ctrlKey || event.metaKey || event.altKey) &&
+      queuedPrompts.length > 0 &&
+      !message.trim() &&
+      Boolean(onSteerQueuedPrompt)
+    if (isForceSendShortcut) {
+      event.preventDefault()
+      onSteerQueuedPrompt?.(queuedPrompts[0].id)
+      return
+    }
     event.preventDefault()
     event.currentTarget.form?.requestSubmit()
   }
@@ -1460,6 +1587,89 @@ export default function ChatPanel({
     ? [sendingMessage, sendingVideoMarkers].filter(Boolean).join(' ')
     : [sendingMessage, sendingImageMarkers, sendingVideoMarkers].filter(Boolean).join(' ')
 
+  const stickyPromptText = stickyPromptIndex === null
+    ? ''
+    : stickyPromptIndex < visibleInteractions.length
+      ? (visibleInteractions[stickyPromptIndex]?.userText ?? '').replace(/\s+/g, ' ').trim()
+      : stickyPromptIndex === visibleInteractions.length && sending
+        ? liveUserText.replace(/\s+/g, ' ').trim()
+        : ''
+
+  const renderChatRow = useCallback((index: number) => {
+    const interaction = visibleInteractions[index]
+    return (
+      <Fragment key={interaction.id}>
+        {index > 0 && shouldShowSessionDivider(visibleInteractions[index - 1].createdAt, interaction.createdAt) && (
+          <div className="system-event-divider">
+            <div className="system-event-line" />
+            <div className="system-event-pill">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+              </svg>
+              <span>{formatSessionDividerLabel(interaction.createdAt)}</span>
+            </div>
+            <div className="system-event-line" />
+          </div>
+        )}
+        <ChatMessageItem
+          interaction={interaction}
+          copiedId={copiedId}
+          onEditMessage={handleEditMessage}
+          onResendFrom={onResendFrom}
+          speakingText={speakingText}
+          agentActivitySnapshots={agentActivitySnapshots}
+          openActivityIds={openActivityIds}
+          thinkingExpanded={thinkingExpanded}
+          onThinkingExpandedChange={onThinkingExpandedChange}
+          handleCopyMessage={handleCopyMessage}
+          speak={speak}
+          toggleActivity={toggleActivity}
+          chatId={chatId}
+          workspacePath={workspacePath}
+          onReferenceFile={handleReferenceFile}
+          customProviders={settingsConfig?.customProviders}
+          onOpenArtifact={openArtifact}
+          onOpenReview={openAllConversationReview}
+          onOpenPlan={onOpenPlan}
+          onRewindRequest={handleRewindRequest}
+          onRewindError={handleRewindError}
+          activeSubagentName={
+            inspectedSubagent?.turnId === String(interaction.id)
+              ? inspectedSubagent.subagentName
+              : null
+          }
+          onInspectSubagent={handleInspectSubagent}
+          attachedImages={attachedImagesByInteractionId.get(Number(interaction.id))}
+        />
+      </Fragment>
+    )
+  }, [
+    visibleInteractions,
+    copiedId,
+    handleEditMessage,
+    onResendFrom,
+    speakingText,
+    agentActivitySnapshots,
+    openActivityIds,
+    thinkingExpanded,
+    onThinkingExpandedChange,
+    handleCopyMessage,
+    speak,
+    toggleActivity,
+    chatId,
+    workspacePath,
+    handleReferenceFile,
+    settingsConfig?.customProviders,
+    openArtifact,
+    openAllConversationReview,
+    handleRewindRequest,
+    handleRewindError,
+    inspectedSubagent,
+    handleInspectSubagent,
+    attachedImagesByInteractionId,
+  ])
+
   const liveTurn = sending || pendingApproval ? (
     <>
       {sending && (
@@ -1581,7 +1791,8 @@ export default function ChatPanel({
         <ApprovalCard
           key={pendingApproval.id || JSON.stringify(pendingApproval)}
           pendingApproval={pendingApproval}
-          onApproval={onApproval}
+          onApproval={handleApprovalWithPlanStatus}
+          onOpenPlan={onOpenPlan}
         />
       )}
     </>
@@ -1613,7 +1824,6 @@ export default function ChatPanel({
               right: 0,
               bottom: 0,
               background: 'var(--bg-backdrop)',
-              backdropFilter: 'blur(8px)',
               border: '2px dashed var(--accent)',
               borderRadius: 'var(--radius-xl, 18px)',
               margin: '12px',
@@ -1735,7 +1945,25 @@ export default function ChatPanel({
             </button>
           </div>
         </div>
-      <div className="chat-container" ref={chatContainerRef} onScroll={handleChatScroll} style={{ overflowAnchor: 'none' }}>
+      <div className="chat-scroll-shell">
+        {stickyPromptIndex !== null && stickyPromptText && (
+          <div className="sticky-prompt-dock">
+            <button
+              type="button"
+              className="sticky-prompt-banner"
+              onClick={() => {
+                virtualHistoryRef.current?.scrollToIndex(stickyPromptIndex)
+              }}
+              title="Jump up to this prompt"
+              aria-label="Jump up to this prompt"
+            >
+              <span className="sticky-prompt-text">
+                {stickyPromptText}
+              </span>
+            </button>
+          </div>
+        )}
+        <div className="chat-container" ref={chatContainerRef} onScroll={handleChatScroll} style={{ overflowAnchor: 'none' }}>
         {hasOlder && onLoadOlder && (
           <button type="button" className="load-older-messages" disabled={loadingOlder}
             style={{ display: 'block', margin: '0 auto 20px', padding: '7px 14px', borderRadius: 'var(--radius-md, 10px)',
@@ -1752,55 +1980,7 @@ export default function ChatPanel({
         )}
         <VirtualChatHistory key={chatId} ref={virtualHistoryRef} items={visibleInteractions}
           scrollRef={chatContainerRef} hasOlder={hasOlder}
-          renderRow={(index) => {
-            const interaction = visibleInteractions[index]
-            return (
-              <Fragment key={interaction.id}>
-                {index > 0 && shouldShowSessionDivider(visibleInteractions[index - 1].createdAt, interaction.createdAt) && (
-                  <div className="system-event-divider">
-                    <div className="system-event-line" />
-                    <div className="system-event-pill">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <circle cx="12" cy="12" r="9" />
-                        <polyline points="12 7 12 12 15.5 14" />
-                      </svg>
-                      <span>{formatSessionDividerLabel(interaction.createdAt)}</span>
-                    </div>
-                    <div className="system-event-line" />
-                  </div>
-                )}
-                <ChatMessageItem
-                  interaction={interaction}
-                  copiedId={copiedId}
-                  onEditMessage={handleEditMessage}
-                  onResendFrom={onResendFrom}
-                  speakingText={speakingText}
-                  agentActivitySnapshots={agentActivitySnapshots}
-                  openActivityIds={openActivityIds}
-                  thinkingExpanded={thinkingExpanded}
-                  onThinkingExpandedChange={onThinkingExpandedChange}
-                  handleCopyMessage={handleCopyMessage}
-                  speak={speak}
-                  toggleActivity={toggleActivity}
-                  chatId={chatId}
-                  workspacePath={workspacePath}
-                  onReferenceFile={handleReferenceFile}
-                  customProviders={settingsConfig?.customProviders}
-                  onOpenArtifact={openArtifact}
-                  onOpenReview={openAllConversationReview}
-                  onRewindRequest={handleRewindRequest}
-                  onRewindError={handleRewindError}
-                  activeSubagentName={
-                    inspectedSubagent?.turnId === String(interaction.id)
-                      ? inspectedSubagent.subagentName
-                      : null
-                  }
-                  onInspectSubagent={handleInspectSubagent}
-                  attachedImages={attachedImagesByInteractionId.get(Number(interaction.id))}
-                />
-              </Fragment>
-            )
-          }}
+          renderRow={renderChatRow}
           tail={liveTurn} />
         {showScrollToBottom && (
           <button
@@ -1817,6 +1997,7 @@ export default function ChatPanel({
           </button>
         )}
         <div ref={chatEnd} />
+        </div>
       </div>
 
       <div className="input-area">
@@ -1929,6 +2110,26 @@ export default function ChatPanel({
             if (onPasteImage(event.clipboardData)) event.preventDefault()
           }}
         >
+          {runningBackgroundSubagents.length > 0 && (
+            <div className="subagent-bg-running-bar" role="status">
+              <button
+                type="button"
+                className="subagent-bg-running-btn"
+                onClick={() =>
+                  handleInspectSubagent('live', runningBackgroundSubagents[0].label, 'timeline')
+                }
+              >
+                <span className="subagent-bg-pulse-dot" aria-hidden="true" />
+                <span>
+                  {runningBackgroundSubagents.length}{' '}
+                  {runningBackgroundSubagents.length === 1 ? 'subagent' : 'subagents'} running
+                </span>
+                <span className="subagent-bg-running-names">
+                  ({runningBackgroundSubagents.map((s) => s.label).join(', ')})
+                </span>
+              </button>
+            </div>
+          )}
           {slashChoice && (
             <SlashChoicePanel
               choice={slashChoice}
@@ -2255,39 +2456,41 @@ export default function ChatPanel({
         const useSidePanel = Boolean(tools?.onOpenLive)
         if (useSidePanel && !tools?.livePanelTarget) return null
         const liveNode = (
-          <GeminiLiveOverlay
-            variant={useSidePanel ? 'panel' : 'overlay'}
-            status={
-              geminiLive.errorMessage
-                ? 'error'
-                : !geminiLive.isRecording
-                ? 'connecting'
-                : geminiLive.isPaused
-                ? 'paused'
-                : geminiLive.isSpeaking
-                ? 'speaking'
-                : geminiLive.voiceAwaitingResponse
-                ? 'thinking'
-                : 'listening'
-            }
-            userTranscript={geminiLive.userTranscript}
-            assistantTranscript={geminiLive.assistantTranscript}
-            isPaused={geminiLive.isPaused}
-            analyserRef={geminiLive.analyserRef}
-            onTogglePause={geminiLive.togglePause}
-            onEndCall={() => {
-              geminiLive.setVoiceMode(false)
-              tools?.onCloseLive?.()
-            }}
-            voice={settingsConfig?.geminiLiveVoice || 'Puck'}
-            voices={GEMINI_LIVE_VOICES}
-            pendingApproval={pendingApproval}
-            onApproval={onApproval}
-            onChangeVoice={async (voiceName) => {
-              await onSetGeminiLiveVoice(voiceName)
-              geminiLive.restart()
-            }}
-          />
+          <Suspense fallback={null}>
+            <GeminiLiveOverlay
+              variant={useSidePanel ? 'panel' : 'overlay'}
+              status={
+                geminiLive.errorMessage
+                  ? 'error'
+                  : !geminiLive.isRecording
+                  ? 'connecting'
+                  : geminiLive.isPaused
+                  ? 'paused'
+                  : geminiLive.isSpeaking
+                  ? 'speaking'
+                  : geminiLive.voiceAwaitingResponse
+                  ? 'thinking'
+                  : 'listening'
+              }
+              userTranscript={geminiLive.userTranscript}
+              assistantTranscript={geminiLive.assistantTranscript}
+              isPaused={geminiLive.isPaused}
+              analyserRef={geminiLive.analyserRef}
+              onTogglePause={geminiLive.togglePause}
+              onEndCall={() => {
+                geminiLive.setVoiceMode(false)
+                tools?.onCloseLive?.()
+              }}
+              voice={settingsConfig?.geminiLiveVoice || 'Puck'}
+              voices={GEMINI_LIVE_VOICES}
+              pendingApproval={pendingApproval}
+              onApproval={onApproval}
+              onChangeVoice={async (voiceName) => {
+                await onSetGeminiLiveVoice(voiceName)
+                geminiLive.restart()
+              }}
+            />
+          </Suspense>
         )
         return useSidePanel && tools?.livePanelTarget
           ? createPortal(liveNode, tools.livePanelTarget)
@@ -2348,85 +2551,91 @@ export default function ChatPanel({
   )
 
   return (
-    <div
-      ref={wrapperRef}
-      className={`chat-panel-split-wrapper ${hasSplitPreview ? 'has-preview' : 'no-preview'}`}
-      style={{
-        '--preview-width': `${(splitRatio * 100).toFixed(2)}%`,
-      } as React.CSSProperties}
-    >
-      {sectionContent}
-      {hasSplitPreview && (
-        <>
-          <div
-            className="preview-split-resizer"
-            onMouseDown={handleResizerMouseDown}
-            onDoubleClick={handleResizerDoubleClick}
-            title="Drag to resize · Double-click to reset 50/50"
-          >
-            <div className="preview-split-resizer-grip" />
-          </div>
+    <OpenArtifactContext.Provider value={openArtifact}>
+      <div
+        ref={wrapperRef}
+        className={`chat-panel-split-wrapper ${hasSplitPreview ? 'has-preview' : 'no-preview'}`}
+        style={{
+          '--preview-width': `${(splitRatio * 100).toFixed(2)}%`,
+        } as React.CSSProperties}
+      >
+        {sectionContent}
+        {hasSplitPreview && (
+          <>
+            <div
+              className="preview-split-resizer"
+              onMouseDown={handleResizerMouseDown}
+              onDoubleClick={handleResizerDoubleClick}
+              title="Drag to resize · Double-click to reset 50/50"
+            >
+              <div className="preview-split-resizer-grip" />
+            </div>
+            <Suspense fallback={null}>
+              {inspectedSubagent ? (
+                <SubagentInspectorPanel
+                  progress={inspectedSubagentProgress}
+                  subagentName={inspectedSubagent.subagentName}
+                  initialMode={inspectedSubagent.mode}
+                  onSelectSubagent={(name) =>
+                    setInspectedSubagent((prev) =>
+                      prev ? { ...prev, subagentName: name, mode: 'timeline' } : null,
+                    )
+                  }
+                  onClose={() => setInspectedSubagent(null)}
+                  chatId={chatId}
+                  workspacePath={workspacePath}
+                  onReferenceFile={handleReferenceFile}
+                  onOpenArtifact={openArtifact}
+                  liveSessions={liveSubagents.sessions}
+                  liveDetailsById={liveSubagents.detailsById}
+                  onStopSubagent={handleStopSubagent}
+                  onSendSubagentMessage={handleSendSubagentMessage}
+                />
+              ) : reviewPage ? (
+                <CodeReviewPage
+                  title={reviewPage.title}
+                  changes={reviewPage.changes}
+                  workspacePath={workspacePath}
+                  onBack={() => setReviewPage(null)}
+                />
+              ) : activeArtifact ? (
+                <ArtifactPreviewPanel
+                  artifact={activeArtifact}
+                  onClose={() => setActiveArtifact(null)}
+                  workspacePath={workspacePath}
+                  onArtifactChange={(updated) => setActiveArtifact(updated)}
+                  onRequestCanvasEdit={(req) => {
+                    onSetMessage(
+                      `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,
+                    )
+                    textareaRef.current?.focus()
+                  }}
+                  onFixRuntimeError={(art, errMsg) => {
+                    onSetMessage(
+                      `Fix this runtime error in \`${art.path}\`:\n${errMsg}`,
+                    )
+                    textareaRef.current?.focus()
+                  }}
+                />
+              ) : null}
+            </Suspense>
+          </>
+        )}
+        {rewindModalState.isOpen && (
           <Suspense fallback={null}>
-            {inspectedSubagent ? (
-              <SubagentInspectorPanel
-                progress={inspectedSubagentProgress}
-                subagentName={inspectedSubagent.subagentName}
-                initialMode={inspectedSubagent.mode}
-                onSelectSubagent={(name) =>
-                  setInspectedSubagent((prev) =>
-                    prev ? { ...prev, subagentName: name, mode: 'timeline' } : null,
-                  )
-                }
-                onClose={() => setInspectedSubagent(null)}
-                chatId={chatId}
-                workspacePath={workspacePath}
-                onReferenceFile={handleReferenceFile}
-                onOpenArtifact={openArtifact}
-              />
-            ) : reviewPage ? (
-              <CodeReviewPage
-                title={reviewPage.title}
-                changes={reviewPage.changes}
-                workspacePath={workspacePath}
-                onBack={() => setReviewPage(null)}
-              />
-            ) : activeArtifact ? (
-              <ArtifactPreviewPanel
-                artifact={activeArtifact}
-                onClose={() => setActiveArtifact(null)}
-                workspacePath={workspacePath}
-                onArtifactChange={(updated) => setActiveArtifact(updated)}
-                onRequestCanvasEdit={(req) => {
-                  onSetMessage(
-                    `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,
-                  )
-                  textareaRef.current?.focus()
-                }}
-                onFixRuntimeError={(art, errMsg) => {
-                  onSetMessage(
-                    `Fix this runtime error in \`${art.path}\`:\n${errMsg}`,
-                  )
-                  textareaRef.current?.focus()
-                }}
-              />
-            ) : null}
+            <RewindModal
+              isOpen={rewindModalState.isOpen}
+              onClose={() => setRewindModalState((prev) => ({ ...prev, isOpen: false }))}
+              onConfirm={handleConfirmRewind}
+              checkpoints={rewindModalState.checkpoints}
+              targetCheckpoint={rewindModalState.targetCheckpoint}
+              changes={rewindModalState.changes}
+              workspacePath={workspacePath}
+              isLoading={rewindModalState.isLoading}
+            />
           </Suspense>
-        </>
-      )}
-      {rewindModalState.isOpen && (
-        <Suspense fallback={null}>
-          <RewindModal
-            isOpen={rewindModalState.isOpen}
-            onClose={() => setRewindModalState((prev) => ({ ...prev, isOpen: false }))}
-            onConfirm={handleConfirmRewind}
-            checkpoints={rewindModalState.checkpoints}
-            targetCheckpoint={rewindModalState.targetCheckpoint}
-            changes={rewindModalState.changes}
-            workspacePath={workspacePath}
-            isLoading={rewindModalState.isLoading}
-          />
-        </Suspense>
-      )}
-    </div>
+        )}
+      </div>
+    </OpenArtifactContext.Provider>
   )
 }

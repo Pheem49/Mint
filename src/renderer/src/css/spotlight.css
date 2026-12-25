@@ -3,8 +3,6 @@
     height: auto;
     background: var(--bg-overlay, rgba(15, 23, 42, 0.9));
     color: var(--text-primary);
-    backdrop-filter: var(--glass-blur, blur(20px));
-    -webkit-backdrop-filter: var(--glass-blur, blur(20px));
     border-radius: var(--radius-2xl);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-lg), 0 0 0 1px var(--border-subtle);

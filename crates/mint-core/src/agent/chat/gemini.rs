@@ -20,7 +20,16 @@ async fn send_gemini_post(
     config: &MintConfig,
     url: &str,
     payload: &Value,
+    api_key_override: Option<&str>,
 ) -> Result<reqwest::Response, ChatError> {
+    if let Some(key) = api_key_override {
+        return Ok(client
+            .post(url)
+            .header("x-goog-api-key", key)
+            .json(payload)
+            .send()
+            .await?);
+    }
     match auth_method_for_provider(config, "gemini") {
         ProviderAuthMethod::OAuth => {
             let (resp, _) = send_with_oauth_retry(client, "gemini", |record| {
@@ -59,8 +68,27 @@ pub(super) async fn call_gemini(
         return stream_cli_reply("gemini", config, request, &mut noop).await;
     }
     let model = config.gemini_model.clone();
-    let url =
-        format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+    call_gemini_at(
+        client,
+        config,
+        "https://generativelanguage.googleapis.com/v1beta",
+        None,
+        model,
+        request,
+    )
+    .await
+}
+
+pub(super) async fn call_gemini_at(
+    client: &Client,
+    config: &MintConfig,
+    base_url: &str,
+    api_key_override: Option<&str>,
+    model: String,
+    request: &ChatRequest,
+) -> Result<ProviderReply, ChatError> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/models/{model}:generateContent");
 
     let mut payload = if request.messages.is_some() {
         let mut p = gemini_native_payload(request)?;
@@ -72,17 +100,17 @@ pub(super) async fn call_gemini(
         p["generationConfig"] = gen_cfg;
         p
     } else {
-        gemini_chat_payload(config, request)?
+        gemini_chat_payload_for_model(config, &model, request)?
     };
 
-    let raw_resp = send_gemini_post(client, config, &url, &payload).await?;
+    let raw_resp = send_gemini_post(client, config, &url, &payload, api_key_override).await?;
     let response: Value = if raw_resp.status() == reqwest::StatusCode::BAD_REQUEST
         && payload["generationConfig"].get("thinkingConfig").is_some()
     {
         if let Some(gen_obj) = payload["generationConfig"].as_object_mut() {
             gen_obj.remove("thinkingConfig");
         }
-        send_gemini_post(client, config, &url, &payload)
+        send_gemini_post(client, config, &url, &payload, api_key_override)
             .await?
             .error_for_status()?
             .json()
@@ -106,6 +134,31 @@ where
         return stream_cli_reply("gemini", config, request, on_event).await;
     }
     let model = config.gemini_model.clone();
+    stream_gemini_at(
+        client,
+        config,
+        "https://generativelanguage.googleapis.com/v1beta",
+        None,
+        model,
+        request,
+        on_event,
+    )
+    .await
+}
+
+pub(super) async fn stream_gemini_at<F>(
+    client: &Client,
+    config: &MintConfig,
+    base_url: &str,
+    api_key_override: Option<&str>,
+    model: String,
+    request: &ChatRequest,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let base = base_url.trim_end_matches('/');
     let mut payload = if request.messages.is_some() {
         let mut p = gemini_native_payload(request)?;
         let sys = effective_system_instruction(config, request, "gemini", &model);
@@ -116,19 +169,17 @@ where
         p["generationConfig"] = gen_cfg;
         p
     } else {
-        gemini_chat_payload(config, request)?
+        gemini_chat_payload_for_model(config, &model, request)?
     };
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
-    );
-    let raw_resp = send_gemini_post(client, config, &url, &payload).await?;
+    let url = format!("{base}/models/{model}:streamGenerateContent?alt=sse");
+    let raw_resp = send_gemini_post(client, config, &url, &payload, api_key_override).await?;
     let response = if raw_resp.status() == reqwest::StatusCode::BAD_REQUEST
         && payload["generationConfig"].get("thinkingConfig").is_some()
     {
         if let Some(gen_obj) = payload["generationConfig"].as_object_mut() {
             gen_obj.remove("thinkingConfig");
         }
-        send_gemini_post(client, config, &url, &payload)
+        send_gemini_post(client, config, &url, &payload, api_key_override)
             .await?
             .error_for_status()?
     } else {
@@ -253,13 +304,21 @@ pub(super) fn gemini_native_part(
     })
 }
 
+#[cfg(test)]
 pub(super) fn gemini_chat_payload(
     config: &MintConfig,
     request: &ChatRequest,
 ) -> Result<Value, ChatError> {
+    gemini_chat_payload_for_model(config, &config.gemini_model, request)
+}
+
+pub(super) fn gemini_chat_payload_for_model(
+    config: &MintConfig,
+    model: &str,
+    request: &ChatRequest,
+) -> Result<Value, ChatError> {
     let temp = effective_temperature(config, request);
-    let sys_instruction =
-        effective_system_instruction(config, request, "gemini", &config.gemini_model);
+    let sys_instruction = effective_system_instruction(config, request, "gemini", model);
     let mut payload = json!({
         "systemInstruction": { "parts": [{ "text": sys_instruction }] },
         "contents": [{ "role": "user", "parts": gemini_parts(request)? }]
@@ -274,7 +333,7 @@ pub(super) fn gemini_chat_payload(
     if let Some(max_tok) = request.max_tokens {
         gen_cfg["maxOutputTokens"] = json!(max_tok);
     }
-    gemini_apply_thinking_config(&mut gen_cfg, config, request, &config.gemini_model);
+    gemini_apply_thinking_config(&mut gen_cfg, config, request, model);
     payload["generationConfig"] = gen_cfg;
     Ok(payload)
 }
@@ -308,7 +367,6 @@ pub(super) fn gemini_agent_generation_config(config: &MintConfig) -> Value {
         "read_diagnostics",
         "view_image",
         "note_write",
-        "run_plugin",
         "mcp_tool",
         "run_shell",
         "verify",
@@ -361,8 +419,8 @@ pub(super) fn gemini_agent_generation_config(config: &MintConfig) -> Value {
                         "server": { "type": "STRING", "description": "MCP server name" },
                         "tool": { "type": "STRING", "description": "MCP tool name" },
                         "notePath": { "type": "STRING", "description": "The file path for note writing" },
-                        "name": { "type": "STRING", "description": "Plugin name" },
-                        "instruction": { "type": "STRING", "description": "Instruction to run the plugin" },
+                        "name": { "type": "STRING", "description": "Skill, subagent, or tool item name" },
+                        "instruction": { "type": "STRING", "description": "Instruction for a delegated task or tool" },
                         "patch": {
                             "type": "OBJECT",
                             "properties": {

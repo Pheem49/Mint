@@ -38,6 +38,15 @@ mod dialog_tests {
     }
 
     #[test]
+    fn blank_lines_in_user_prompt_stay_one_painted_row() {
+        for content in ["", "    ", "text", "    indented"] {
+            let rows = highlighted_user_content(Line::raw(content), 40);
+            let layout = TranscriptLayout::new(ratatui::text::Text::from(rows), 40);
+            assert_eq!(layout.height, 1, "content {content:?}");
+        }
+    }
+
+    #[test]
     fn resume_restores_tool_results_thoughts_and_run_summary_without_duplicates() {
         let command = "python3 - <<'EOF'\nprint('complete command')\nEOF";
         let activity = serde_json::json!([
@@ -287,6 +296,7 @@ mod dialog_tests {
         let tui = TuiHandle {
             state: Arc::clone(&state),
             interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(Mutex::new(Vec::new())),
         };
         let mut events = vec![
@@ -327,6 +337,7 @@ mod dialog_tests {
         let tui = TuiHandle {
             state: Arc::clone(&state),
             interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(Mutex::new(Vec::new())),
         };
         let update = mint_core::AgentProgress::ExecutionUpdate {
@@ -423,13 +434,13 @@ mod dialog_tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         let first: String = (0..58).map(|x| buffer[(x, 0)].symbol()).collect();
-        assert!(first.contains("You › ok เข้าใจละ"));
+        assert!(first.contains("› ok เข้าใจละ"));
         assert_eq!(
             buffer[(1, 1)].bg,
             Color::Reset,
             "short messages should occupy one shaded row"
         );
-        assert_eq!(state.plain_transcript_lines(), vec!["You › ok เข้าใจละ", ""]);
+        assert_eq!(state.plain_transcript_lines(), vec!["› ok เข้าใจละ", ""]);
     }
 
     #[test]
@@ -466,8 +477,8 @@ mod dialog_tests {
             let rows: Vec<String> = (0..40)
                 .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
                 .collect();
-            let start = rows.iter().position(|row| row.contains("You ›")).unwrap();
-            let end = rows.iter().position(|row| row.contains("Mint ›")).unwrap();
+            let start = rows.iter().position(|row| row.contains("› hello")).unwrap();
+            let end = rows.iter().position(|row| row.contains("● Reply")).unwrap();
             let padding = if width >= 80 { 2 } else { 1 };
             for y in start..end - 1 {
                 for x in padding..width - padding {
@@ -525,7 +536,7 @@ mod dialog_tests {
         state.selection_head = 1;
         assert_eq!(
             state.selected_text(),
-            format!("You › {}\nข้อความของฉัน", "hello ".repeat(24))
+            format!("› {}\nข้อความของฉัน", "hello ".repeat(24))
         );
     }
 
@@ -1738,17 +1749,225 @@ mod dialog_tests {
     }
 
     #[test]
-    fn queued_message_shows_in_composer_bottom_title() {
+    fn queued_message_shows_in_queue_tray_above_composer() {
         let mut state = ChatViewState::default();
-        state.queued_count = 1;
-        state.queued_preview = Some("run next test".into());
+        state.queued_items = vec!["run next test".into()];
         let rendered = thought_screen(&state, 80, 24).join("\n");
-        assert!(rendered.contains("Queued (1): \"run next test\" · Ctrl+D drop"));
+        assert!(rendered.contains("▸ Queued (1)"));
+        assert!(rendered.contains("[↵ Send now · Ctrl+S]"));
+        assert!(rendered.contains("[✕ Drop · Ctrl+D]"));
+        assert!(rendered.contains("1. run next test"));
 
-        state.queued_count = 2;
-        state.queued_preview = Some("deploy app".into());
+        state.queued_items = vec![
+            "run next test".into(),
+            "deploy app".into(),
+            "check logs".into(),
+            "notify team".into(),
+        ];
         let rendered2 = thought_screen(&state, 80, 24).join("\n");
-        assert!(rendered2.contains("Queued (2): \"deploy app\" · Ctrl+D drop"));
+        assert!(rendered2.contains("▸ Queued (4)"));
+        assert!(rendered2.contains("1. run next test"));
+        assert!(rendered2.contains("2. deploy app"));
+        assert!(rendered2.contains("+2 more queued…"));
+    }
+
+    #[test]
+    fn queue_tray_mouse_clicks_send_now_and_drop() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        handle.seed_queued(vec!["first".into(), "second".into()]);
+
+        let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|frame| {
+                areas = state.lock().unwrap().render(frame);
+            })
+            .unwrap();
+        assert_eq!(areas.queue_tray_targets.len(), 2);
+
+        let drop_rect = areas
+            .queue_tray_targets
+            .iter()
+            .find(|(_, a)| *a == QueueTrayAction::Drop)
+            .map(|(r, _)| *r)
+            .expect("Drop button target");
+        let send_rect = areas
+            .queue_tray_targets
+            .iter()
+            .find(|(_, a)| *a == QueueTrayAction::SendNow)
+            .map(|(r, _)| *r)
+            .expect("SendNow button target");
+
+        // Left-clicking Drop removes "second".
+        {
+            let mut guard = state.lock().unwrap();
+            let handled = handle_queue_tray_mouse(
+                &areas.queue_tray_targets,
+                event::MouseEvent {
+                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                    column: drop_rect.x,
+                    row: drop_rect.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                &handle,
+                &mut guard,
+                false,
+            );
+            assert!(handled);
+            assert_eq!(guard.queued_items, vec!["first".to_string()]);
+        }
+        assert!(!handle.take_force_send());
+
+        // Left-clicking Send now triggers Force Send.
+        {
+            let mut guard = state.lock().unwrap();
+            let handled = handle_queue_tray_mouse(
+                &areas.queue_tray_targets,
+                event::MouseEvent {
+                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                    column: send_rect.x,
+                    row: send_rect.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                &handle,
+                &mut guard,
+                false,
+            );
+            assert!(handled);
+        }
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["first".to_string()]);
+    }
+
+    #[test]
+    fn busy_composer_force_send_interrupts_and_keeps_queue() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        handle.seed_queued(vec!["เสร็จยังอะ".into()]);
+
+        {
+            let mut guard = state.lock().unwrap();
+            assert_eq!(guard.queued_items, vec!["เสร็จยังอะ".to_string()]);
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+                80,
+                false,
+            );
+        }
+
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["เสร็จยังอะ".to_string()]);
+    }
+
+    #[test]
+    fn busy_composer_force_send_with_ctrl_enter_and_empty_alt_enter() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+
+        // Typing text + Ctrl+Enter queues it and triggers force-send immediately.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.replace_composer(0..0, "send this now");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+                80,
+                false,
+            );
+            assert!(guard.composer.is_empty());
+        }
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["send this now".to_string()]);
+
+        // Alt+Enter with non-empty composer still inserts a newline (not force-send).
+        handle.seed_queued(vec!["queued one".into()]);
+        {
+            let mut guard = state.lock().unwrap();
+            guard.replace_composer(0..0, "line1");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+                80,
+                false,
+            );
+            assert_eq!(guard.composer_text(), "line1\n");
+        }
+        assert!(!handle.take_interrupted());
+        assert!(!handle.take_force_send());
+
+        // Alt+Enter with empty composer + queued item triggers force-send.
+        {
+            let mut guard = state.lock().unwrap();
+            let len = guard.composer.len();
+            guard.replace_composer(0..len, "");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+                80,
+                false,
+            );
+        }
+        assert!(handle.take_interrupted());
+        assert!(handle.take_force_send());
+        assert_eq!(handle.take_queued(), vec!["queued one".to_string()]);
+    }
+
+    #[test]
+    fn restore_queued_to_composer_preserves_messages_and_existing_draft() {
+        let mut state = ChatViewState::default();
+        state.replace_composer(0..0, "draft tail");
+        state.restore_queued_to_composer(&["first queued".into(), "second queued".into()]);
+        assert_eq!(
+            state.composer_text(),
+            "first queued\nsecond queued\ndraft tail"
+        );
+    }
+
+    #[test]
+    fn pasting_images_while_busy_preserves_distinct_placeholders_across_queued_prompts() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        {
+            let mut guard = state.lock().unwrap();
+            guard.paste_image_uri("data:image/png;base64,AAA".into());
+            let c1 = guard.cursor;
+            guard.replace_composer(c1..c1, " first");
+            handle_busy_composer_key(
+                &handle,
+                &mut guard,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                80,
+                false,
+            );
+            guard.paste_image_uri("data:image/png;base64,BBB".into());
+            let c2 = guard.cursor;
+            guard.replace_composer(c2..c2, " second");
+            assert_eq!(guard.queued_items, vec!["[Image #1] first".to_string()]);
+            assert_eq!(guard.composer_text(), "[Image #2] second");
+            assert_eq!(
+                guard
+                    .pasted_images
+                    .collect_for_text(&guard.queued_items[0])
+                    .as_deref(),
+                Some("data:image/png;base64,AAA")
+            );
+            assert_eq!(
+                guard
+                    .pasted_images
+                    .collect_for_text(&guard.composer_text())
+                    .as_deref(),
+                Some("data:image/png;base64,BBB")
+            );
+        }
     }
 
     #[test]
@@ -2777,6 +2996,8 @@ mod swarm_panel_tests {
             subagent: "worker".to_string(),
             profile: "explorer".to_string(),
             task: "Investigate database queries".to_string(),
+            subagent_id: Some("chat::subagent::worker::1111".to_string()),
+            background: false,
         };
         state.record_tool_progress(&start_event);
         assert_eq!(state.swarm_agents.len(), 1);
@@ -2828,6 +3049,7 @@ mod swarm_panel_tests {
             elapsed_ms: 4500,
             steps: 3,
             summary_preview: "All queries optimized".to_string(),
+            subagent_id: Some("chat::subagent::worker::1111".to_string()),
         };
         state.record_tool_progress(&finish_event);
         assert_eq!(state.swarm_agents[0].status, SwarmUiStatus::Success);
@@ -3428,6 +3650,8 @@ mod swarm_panel_tests {
                 subagent: "Standards & Codebase-Design Reviewer".to_string(),
                 profile: "research".to_string(),
                 task: "Review changes against AGENTS.md".to_string(),
+                subagent_id: Some("chat::subagent::reviewer::2222".to_string()),
+                background: false,
             })
             .expect("subagent start tool index");
 
@@ -3449,6 +3673,21 @@ mod swarm_panel_tests {
             Some("Analyzed AGENTS.md #L1-20")
         );
 
+        state.record_tool_progress(&mint_core::AgentProgress::ThinkingDelta {
+            id: "sub-t1".to_string(),
+            delta: "Checking write semaphore".to_string(),
+            elapsed_ms: 28000,
+            subagent: Some("Standards & Codebase-Design Reviewer".to_string()),
+        });
+        assert_eq!(
+            state.swarm_agents[0].current_action.as_deref(),
+            Some("Thinking · 28s")
+        );
+        assert!(
+            state.thoughts.is_empty(),
+            "subagent thinking must stay in swarm row without polluting parent thoughts"
+        );
+
         let fin_idx = state
             .record_tool_progress(&mint_core::AgentProgress::SubagentFinished {
                 subagent: "Standards & Codebase-Design Reviewer".to_string(),
@@ -3456,6 +3695,7 @@ mod swarm_panel_tests {
                 elapsed_ms: 4200,
                 steps: 3,
                 summary_preview: "0 Hard Violations found.".to_string(),
+                subagent_id: Some("chat::subagent::reviewer::2222".to_string()),
             })
             .expect("subagent finish tool index");
 
@@ -3465,5 +3705,683 @@ mod swarm_panel_tests {
         let details = state.tools[fin_idx].details();
         assert!(details.contains("Review changes against AGENTS.md"));
         assert!(details.contains("0 Hard Violations found."));
+    }
+
+    #[test]
+    fn skill_popup_renders_in_bottom_drawer_and_scrolls_via_mouse_wheel() {
+        let mut state = ChatViewState::default();
+        state.push_user("$code-review รีวิวโค้ดให้หน่อย".to_string());
+        let (tx, _rx) = mpsc::channel();
+        let skill = mint_core::LearnedSkill {
+            id: 0,
+            name: "code-review".into(),
+            source_path: "/tmp/proj/.agents/skills/code-review/SKILL.md".into(),
+            content: format!(
+                "---\nname: code-review\ndescription: \"Review changes cleanly.\"\n---\n\n# Steps\n\n{}",
+                (1..=35)
+                    .map(|i| format!("- Rule {i}: verify behavior {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+            created_at: String::new(),
+            description: Some("Review changes cleanly.".into()),
+            is_workspace: true,
+        };
+        state.dialog = Some(DialogState::new_skill_popup(
+            skill,
+            "Workspace".into(),
+            Some("รีวิวโค้ดให้หน่อย".into()),
+            Some(std::path::Path::new("/tmp/proj")),
+            tx,
+        ));
+
+        let backend = ratatui::backend::TestBackend::new(90, 28);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let _ = state.render(f);
+            })
+            .unwrap();
+        let summary_screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(summary_screen.contains("code-review"));
+        assert!(summary_screen.contains("[Workspace]"));
+        assert!(summary_screen.contains("Activate skill"));
+        assert!(!summary_screen.contains("Command ›"));
+
+        // Switch to Instructions tab via Tab and verify mouse wheel scrolling works
+        let dialog = state.dialog.as_mut().unwrap();
+        dialog.handle_key(event::KeyEvent::new(
+            event::KeyCode::Tab,
+            event::KeyModifiers::NONE,
+        ));
+        terminal
+            .draw(|f| {
+                let _ = state.render(f);
+            })
+            .unwrap();
+
+        route_mouse_wheel(&mut state, event::MouseEventKind::ScrollDown, None, None);
+        let scroll_after = state
+            .dialog
+            .as_ref()
+            .unwrap()
+            .skill_popup
+            .as_ref()
+            .unwrap()
+            .instructions_scroll;
+        assert!(
+            scroll_after > 0,
+            "mouse wheel should scroll skill instructions"
+        );
+    }
+
+    #[test]
+    fn sticky_and_visible_user_prompt_clicks_jump_up_through_turns() {
+        let mut state = ChatViewState::default();
+        state.push_user("Turn 1: check build".to_string());
+        state.push_assistant(
+            (1..=12)
+                .map(|i| format!("Turn 1 output line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        state.push_user("Turn 2: deploy now?".to_string());
+        state.push_assistant(
+            (1..=25)
+                .map(|i| format!("Turn 2 output line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+
+        let backend = ratatui::backend::TestBackend::new(80, 22);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // 1. At bottom of Turn 2: Turn 2 prompt scrolled past top -> sticky bar appears.
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let sticky = areas
+            .sticky_prompt
+            .expect("expected sticky prompt bar when Turn 2 prompt scrolled off top");
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("› Turn 2: deploy now?"));
+        assert!(screen.contains("↑"));
+
+        // Click sticky bar -> jumps up so Turn 2 prompt is at top of viewport.
+        let click_sticky = ScreenPoint {
+            column: sticky.area.x + 2,
+            row: sticky.area.y,
+        };
+        assert!(activate_prompt_jump(
+            &mut state,
+            Some(sticky),
+            event::MouseEventKind::Down(event::MouseButton::Left),
+            click_sticky,
+        ));
+        assert!(state.scroll_from_bottom > 0);
+
+        // 2. Re-render at Turn 2's top: Turn 2 prompt is now visible and clickable to jump up to Turn 1.
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        assert!(
+            !areas.visible_prompt_jumps.is_empty(),
+            "visible Turn 2 prompt should provide a jump target to Turn 1"
+        );
+        let visible_target = areas.visible_prompt_jumps[0];
+        let prev_scroll_from_bottom = state.scroll_from_bottom;
+        let click_visible = ScreenPoint {
+            column: visible_target.area.x + 2,
+            row: visible_target.area.y,
+        };
+        assert!(activate_visible_prompt_jump(
+            &mut state,
+            &areas.visible_prompt_jumps,
+            click_visible,
+        ));
+        assert!(
+            state.scroll_from_bottom > prev_scroll_from_bottom,
+            "clicking visible Turn 2 prompt must scroll further up toward Turn 1"
+        );
+    }
+
+    #[test]
+    fn banner_scrolls_away_and_footer_shows_muted_shortcuts() {
+        let mut state = ChatViewState::default();
+        state.provider = "Google Gemini".into();
+        state.model = "gemini-3.5-flash-lite".into();
+
+        // Empty transcript: banner is visible at top, footer shows shortcut hint.
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let empty_screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(empty_screen.contains("Active AI: Google Gemini"));
+        assert!(empty_screen.contains("? /help · F7 mods"));
+
+        // Long conversation: banner scrolls out of view instead of pinning at top.
+        state.push_user("Long conversation start".to_string());
+        let long_body = (1..=35)
+            .map(|n| format!("Reply line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        state.push_assistant(long_body);
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let scrolled_screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            !scrolled_screen.contains("Active AI: Google Gemini"),
+            "banner must scroll away when conversation fills the viewport"
+        );
+        assert!(scrolled_screen.contains("Reply line 35"));
+    }
+
+    #[test]
+    fn collapsible_turn_activity_header_toggles_inline_on_click() {
+        let mut state = ChatViewState::default();
+        state.push_user("Check latency".to_string());
+        state.thoughts.push(ThinkingSegment {
+            id: Some("t1".into()),
+            text: "**Checking Google Drive latency**\nInspecting rclone cache flags".into(),
+            elapsed: std::time::Duration::from_millis(6400),
+            elapsed_known: true,
+            updated_at: None,
+        });
+        state.push_notice("Thought · 6.4s (Ctrl+T to view)");
+        state
+            .push_notice("⚠ Switched provider: gemini returned HTTP 503 — continuing with openai.");
+        // Use ANSI-colored summary matching `crate::agent::run_summary_lines`.
+        state.push_notice(
+            "  \x1b[32m✓ Verified\x1b[0m \x1b[2min 6.9s · 0 tools · 0 files changed\x1b[0m",
+        );
+        state.push_assistant("Latency mainly depends on initial metadata fetch.");
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let collapsed: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(collapsed.contains("▸ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
+        assert!(collapsed.contains("● Latency mainly depends on initial metadata fetch."));
+        assert!(
+            !collapsed.contains("Checking Google Drive latency"),
+            "thought body should be hidden while collapsed"
+        );
+        assert_eq!(areas.visible_activity_toggles.len(), 1);
+
+        // Hovering over the ▸ header highlights it in blue while still collapsed.
+        let toggle = areas.visible_activity_toggles[0];
+        state.hovered_activity_group = Some(toggle.group_key);
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let hovered_cell = &terminal.backend().buffer()[(toggle.area.x, toggle.area.y)];
+        assert_eq!(hovered_cell.fg, crate::terminal_theme::BLUE);
+        state.hovered_activity_group = None;
+
+        // Click the ▸ header -> expands inline.
+        let toggle = areas.visible_activity_toggles[0];
+        let click = ScreenPoint {
+            column: toggle.area.x + 2,
+            row: toggle.area.y,
+        };
+        assert!(activate_activity_toggle(
+            &mut state,
+            &areas.visible_activity_toggles,
+            click
+        ));
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let expanded: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(expanded.contains("▾ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
+        assert!(expanded.contains("│ Checking Google Drive latency"));
+        assert!(expanded.contains("Switched provider: gemini returned HTTP 503"));
+        assert!(
+            !expanded.contains("**Checking Google Drive latency**"),
+            "markdown bold markers should be stripped when rendering thought headings"
+        );
+        assert!(expanded.contains("✓ Verified in 6.9s · 0 tools · 0 files changed"));
+
+        // Click again -> collapses back to one line.
+        let toggle = areas.visible_activity_toggles[0];
+        let click = ScreenPoint {
+            column: toggle.area.x + 2,
+            row: toggle.area.y,
+        };
+        assert!(activate_activity_toggle(
+            &mut state,
+            &areas.visible_activity_toggles,
+            click
+        ));
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let recollapsed: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(recollapsed.contains("▸ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
+        assert!(!recollapsed.contains("Checking Google Drive latency"));
+    }
+
+    #[test]
+    fn back_to_bottom_pill_renders_with_opaque_background() {
+        let mut state = ChatViewState::default();
+        state.push_user("Start".to_string());
+        let long_body = (1..=35)
+            .map(|n| format!("Line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        state.push_assistant(long_body);
+        state.scroll_from_bottom = 10;
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut areas = RenderAreas::default();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+        let pill = areas
+            .back_to_bottom
+            .expect("expected back-to-bottom pill when scrolled up");
+        let cell = &terminal.backend().buffer()[(pill.x + 1, pill.y)];
+        assert_eq!(
+            cell.bg,
+            crate::terminal_theme::USER_MESSAGE_BACKGROUND,
+            "pill background must remain opaque in Auto theme"
+        );
+    }
+
+    #[test]
+    fn coop_concurrent_streaming_renders_separate_speaker_entries_and_banner() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(state.clone());
+        handle.set_coop_banner(Some(
+            "Co-op · #general · Lead · 4 agents (/co-op leave to exit)".to_string(),
+        ));
+
+        handle.coop_agent_start(101, "Forge", "Builder", "#22c55e", "gpt-5");
+        handle.coop_agent_start(102, "Scout", "Research", "#f59e0b", "claude-sonnet");
+
+        handle.coop_agent_chunk(101, "Building ");
+        handle.coop_agent_chunk(102, "Researching ");
+        handle.coop_agent_chunk(101, "API routes.");
+        handle.coop_agent_chunk(102, "schema options.");
+
+        handle.coop_agent_finish(
+            101,
+            "Forge",
+            "Builder",
+            "#22c55e",
+            "gpt-5",
+            "Building API routes.",
+            1200,
+            false,
+        );
+        handle.coop_agent_finish(
+            102,
+            "Scout",
+            "Research",
+            "#f59e0b",
+            "claude-sonnet",
+            "Researching schema options.",
+            1500,
+            false,
+        );
+
+        let locked = state.lock().unwrap();
+        assert_eq!(locked.transcript.len(), 2);
+        assert_eq!(
+            locked.transcript[0]
+                .speaker_header
+                .as_ref()
+                .map(|(h, _)| h.as_str()),
+            Some("Forge · Builder · gpt-5")
+        );
+        assert_eq!(locked.transcript[0].text, "Building API routes.");
+        assert_eq!(
+            locked.transcript[1]
+                .speaker_header
+                .as_ref()
+                .map(|(h, _)| h.as_str()),
+            Some("Scout · Research · claude-sonnet")
+        );
+        assert_eq!(locked.transcript[1].text, "Researching schema options.");
+        assert!(locked.active_coop_entries.is_empty());
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                locked.render(f);
+            })
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("Co-op · #general · Lead"));
+        assert!(screen.contains("Forge · Builder · gpt-5"));
+        assert!(screen.contains("Building API routes."));
+        assert!(screen.contains("Scout · Research · claude-sonnet"));
+        assert!(screen.contains("Researching schema options."));
+
+        // Plain transcript lines include the speaker header so selection/copy stays aligned.
+        let plain = locked.plain_transcript_lines();
+        assert_eq!(plain[0], "● Forge · Builder · gpt-5");
+        assert_eq!(plain[1], "Building API routes.");
+    }
+
+    #[test]
+    fn coop_mentions_suggest_teammates_and_all_in_tui_composer() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(state.clone());
+        handle.set_coop_mentions(vec![
+            ("@all".into(), "Ask all teammates".into()),
+            ("@forge".into(), "Forge · Builder".into()),
+            ("@scout".into(), "Scout · Research".into()),
+        ]);
+
+        let mut locked = state.lock().unwrap();
+        locked.set_draft("Hey @fo".into());
+        let matches = locked.suggestions();
+        assert_eq!(matches.first().map(|(tok, _)| tok.as_str()), Some("@forge"));
+
+        locked.set_draft("@".into());
+        let all_matches = locked.suggestions();
+        assert_eq!(
+            all_matches.first().map(|(tok, _)| tok.as_str()),
+            Some("@all")
+        );
+    }
+
+    #[test]
+    fn coop_right_side_team_panel_renders_agents_models_and_click_targets() {
+        use super::coop::{
+            CoopUiAction, action_to_slash_command, resolve_coop_hover, resolve_coop_left_click,
+            resolve_coop_right_click,
+        };
+
+        let mut state_val = ChatViewState::default();
+        state_val.provider = "Google Gemini".into();
+        state_val.model = "gemini-4-hydrogen".into();
+        state_val.workspace = "~/vscode/Project/Cosplay • branch: Rust".into();
+        let state = Arc::new(Mutex::new(state_val));
+        let handle = ChatTui::handle(state.clone());
+
+        handle.set_coop_context(Some(CoopViewContext {
+            room_name: "general".into(),
+            session_title: "Fix auth".into(),
+            is_dm: false,
+            routing_mode: "Lead-led".into(),
+            workspace_label: "~/vscode/Project/Cosplay • branch: Rust".into(),
+            members: vec![
+                CoopMemberBadge {
+                    handle: "gemini".into(),
+                    name: "Gemini".into(),
+                    role: "Team lead".into(),
+                    provider: "gemini".into(),
+                    model: "gemini-4-hydrogen".into(),
+                    effort: Some("Medium".into()),
+                    color_hex: "#4285f4".into(),
+                    is_lead: true,
+                },
+                CoopMemberBadge {
+                    handle: "claude".into(),
+                    name: "Claude".into(),
+                    role: "Builder".into(),
+                    provider: "anthropic".into(),
+                    model: "claude-sonnet-5".into(),
+                    effort: Some("Medium".into()),
+                    color_hex: "#d97757".into(),
+                    is_lead: false,
+                },
+            ],
+        }));
+
+        // Wide terminal: renders right-side Co-op Team card, hides single-agent Active AI header,
+        // exposes OpenCode-style mouse targets, and uses native Mint TUI workspace/branch format.
+        let mut areas = RenderAreas::default();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(108, 28)).unwrap();
+        {
+            let locked = state.lock().unwrap();
+            terminal
+                .draw(|f| {
+                    areas = locked.render(f);
+                })
+                .unwrap();
+        }
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            screen.contains("Co-op Team (2)"),
+            "screen missing right team card: {screen}"
+        );
+        assert!(screen.contains("Fix auth"));
+        assert!(screen.contains("@gemini"));
+        assert!(screen.contains("gemini-4-hydrogen"));
+        assert!(screen.contains("@claude"));
+        assert!(screen.contains("claude-sonnet-5"));
+        assert!(screen.contains("Message #general"));
+        assert!(screen.contains("[Co-op]"));
+        assert!(screen.contains("path: ~/vscode/Project/Cosplay • branch: Rust"));
+        assert!(screen.contains("Switch"));
+        assert!(screen.contains("+ New"));
+        assert!(screen.contains("Leave"));
+        assert!(screen.contains("F4 team"));
+        assert!(
+            !screen.contains("Active AI: Google Gemini"),
+            "single-agent banner must be hidden in Co-op mode"
+        );
+
+        let find_target = |expected: &CoopUiAction| {
+            areas
+                .visible_coop_targets
+                .iter()
+                .find(|t| &t.action == expected)
+                .unwrap_or_else(|| panic!("missing click target for {expected:?}"))
+                .clone()
+        };
+
+        // Clicking `@claude` name row inserts `@claude ` into the composer.
+        let claude_mention = find_target(&CoopUiAction::Mention("claude".into()));
+        let mention_pos = Position::new(claude_mention.area.x, claude_mention.area.y);
+        assert_eq!(
+            resolve_coop_hover(&areas.visible_coop_targets, mention_pos),
+            Some(CoopUiAction::Mention("claude".into()))
+        );
+        assert_eq!(
+            resolve_coop_left_click(&areas.visible_coop_targets, mention_pos),
+            Some(CoopUiAction::Mention("claude".into()))
+        );
+        // Right-clicking anywhere on the `@claude` card opens the agent action menu directly.
+        assert_eq!(
+            resolve_coop_right_click(&areas.visible_coop_targets, mention_pos),
+            Some("claude".into())
+        );
+        {
+            let mut locked = state.lock().unwrap();
+            locked.insert_coop_mention("claude");
+            assert_eq!(locked.composer_text(), "@claude ");
+        }
+
+        // Clicking the model row dispatches 1-click `/co-op model @claude`.
+        let claude_model = find_target(&CoopUiAction::ChangeModel("claude".into()));
+        let model_pos = Position::new(claude_model.area.x, claude_model.area.y);
+        let model_action = resolve_coop_left_click(&areas.visible_coop_targets, model_pos).unwrap();
+        assert_eq!(
+            action_to_slash_command(&model_action),
+            Some("/co-op model @claude".into())
+        );
+        // Right-clicking the model row also opens the agent action menu.
+        assert_eq!(
+            resolve_coop_right_click(&areas.visible_coop_targets, model_pos),
+            Some("claude".into())
+        );
+
+        // Clicking `[⋯]` dispatches `/co-op agent @claude`.
+        let claude_menu = find_target(&CoopUiAction::AgentMenu("claude".into()));
+        let menu_action = resolve_coop_left_click(
+            &areas.visible_coop_targets,
+            Position::new(claude_menu.area.x, claude_menu.area.y),
+        )
+        .unwrap();
+        assert_eq!(
+            action_to_slash_command(&menu_action),
+            Some("/co-op agent @claude".into())
+        );
+
+        // Top bar `#general`, `Fix auth` session pill, `+` new session, `Lead-led`, bottom `[Switch]`, `[+ New]`, `[Leave]`, and `F4 team` all have targets.
+        for (action, expected_cmd) in [
+            (CoopUiAction::SwitchRoom, Some("/co-op")),
+            (CoopUiAction::SwitchSession, Some("/co-op sessions")),
+            (CoopUiAction::NewSession, Some("/co-op new-session")),
+            (CoopUiAction::ToggleMode, Some("/co-op mode")),
+            (CoopUiAction::NewMenu, Some("/co-op new")),
+            (CoopUiAction::LeaveCoop, Some("/co-op leave")),
+            (CoopUiAction::ToggleTeamPanel, None),
+        ] {
+            let target = find_target(&action);
+            let clicked = resolve_coop_left_click(
+                &areas.visible_coop_targets,
+                Position::new(target.area.x, target.area.y),
+            )
+            .unwrap();
+            assert_eq!(clicked, action);
+            assert_eq!(action_to_slash_command(&clicked).as_deref(), expected_cmd);
+        }
+
+        // Narrow terminal (<84 inner width): gracefully hides side panel and falls back to compact top roster strip.
+        let mut narrow_areas = RenderAreas::default();
+        let mut narrow_term = Terminal::new(ratatui::backend::TestBackend::new(76, 22)).unwrap();
+        {
+            let locked = state.lock().unwrap();
+            narrow_term
+                .draw(|f| {
+                    narrow_areas = locked.render(f);
+                })
+                .unwrap();
+        }
+        let narrow_screen: String = narrow_term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            !narrow_screen.contains("Co-op Team (2)"),
+            "side panel should collapse on narrow terminals"
+        );
+        assert!(narrow_screen.contains("@gemini"));
+        assert!(narrow_screen.contains("gemini-4-hydrogen"));
+        assert!(narrow_screen.contains("[Co-op]"));
+    }
+
+    #[test]
+    fn choice_dialog_exposes_mouse_hitboxes_and_confirms_clicked_option() {
+        let mut state = ChatViewState::default();
+        let (tx, _rx) = mpsc::channel();
+        state.dialog = Some(DialogState::new_choice(
+            "Co-op Multi-Agent Workspace",
+            "Pick a channel or manage teammates:",
+            vec![
+                "#general — lead · 3 agents".into(),
+                "@claude · Claude [DM] — Builder · claude-sonnet-5".into(),
+                "+ New Team Channel — Create a multi-agent Co-op channel".into(),
+            ],
+            None,
+            tx,
+        ));
+
+        let mut areas = RenderAreas::default();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(96, 26)).unwrap();
+        terminal
+            .draw(|f| {
+                areas = state.render(f);
+            })
+            .unwrap();
+
+        assert!(areas.dialog_area.is_some());
+        assert_eq!(areas.dialog_option_targets.len(), 3);
+        let (second_rect, second_idx) = areas.dialog_option_targets[1];
+        assert_eq!(second_idx, 1);
+        assert!(second_rect.height >= 1 && second_rect.width >= 10);
+
+        // Confirming the clicked filtered index returns DialogAnswer::Choice(1).
+        let answer = state
+            .dialog
+            .as_mut()
+            .unwrap()
+            .confirm_filtered_index(second_idx);
+        assert_eq!(answer, Some(DialogAnswer::Choice(1)));
     }
 }

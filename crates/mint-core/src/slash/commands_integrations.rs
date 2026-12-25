@@ -36,106 +36,303 @@ pub(super) fn cmd_browser(rest: &str, config: &mut MintConfig) -> SlashResponse 
     }
 }
 
-pub(super) fn cmd_memory(rest: &str) -> SlashResponse {
+pub(super) fn cmd_memory(rest: &str, config: &MintConfig, workspace: &Path) -> SlashResponse {
+    let wiki = match crate::WikiStore::open_from_config(config) {
+        Ok(w) => w,
+        Err(e) => return error(e),
+    };
     let store = match crate::MemoryStore::open_default() {
         Ok(s) => s,
         Err(e) => return error(e),
     };
+    let ws_str = workspace.to_string_lossy().into_owned();
     let (sub, args) = split_sub(rest);
     match sub.as_str() {
-        "get" if !args.is_empty() => match store.get_profile(args) {
-            Ok(Some(value)) => message(format!("`{args}` = {value}")),
-            Ok(None) => message(format!("`{args}` is not set.")),
-            Err(e) => error(e),
+        "get" if !args.is_empty() => match args {
+            "name" => match wiki.read_profile() {
+                Ok(p) if !p.name.trim().is_empty() => message(format!("`name` = {}", p.name)),
+                Ok(_) => message("`name` is not set."),
+                Err(e) => error(e),
+            },
+            "preferences" => match wiki.read_profile() {
+                Ok(p) if !p.preferences.trim().is_empty() => {
+                    message(format!("`preferences` =\n{}", p.preferences))
+                }
+                Ok(_) => message("`preferences` is not set."),
+                Err(e) => error(e),
+            },
+            _ => match store.get_profile(args) {
+                Ok(Some(value)) => message(format!("`{args}` = {value}")),
+                Ok(None) => message(format!("`{args}` is not set.")),
+                Err(e) => error(e),
+            },
         },
         "set" => {
             let (key, value) = split_sub(args);
             if key.is_empty() {
                 return error("Usage: /memory set <key> <value>");
             }
-            match store.set_profile(&key, value) {
-                Ok(()) => message(format!("🧠 Stored `{key}`.")),
-                Err(e) => error(e),
+            match key.as_str() {
+                "name" => {
+                    let cur = wiki.read_profile().unwrap_or_default();
+                    match wiki.write_profile(value, &cur.preferences) {
+                        Ok(_) => message("🧠 Updated `name` in `profile.md`."),
+                        Err(e) => error(e),
+                    }
+                }
+                "preferences" => {
+                    let cur = wiki.read_profile().unwrap_or_default();
+                    match wiki.write_profile(&cur.name, value) {
+                        Ok(_) => message("🧠 Updated `preferences` in `profile.md`."),
+                        Err(e) => error(e),
+                    }
+                }
+                _ => match store.set_profile(&key, value) {
+                    Ok(()) => message(format!("🧠 Stored `{key}`.")),
+                    Err(e) => error(e),
+                },
             }
         }
+        "profile" => match wiki.read_profile() {
+            Ok(p) => {
+                let name = if p.name.is_empty() {
+                    "(unset)"
+                } else {
+                    &p.name
+                };
+                let prefs = if p.preferences.is_empty() {
+                    "_No preferences set yet._"
+                } else {
+                    &p.preferences
+                };
+                message(format!(
+                    "🧠 **Profile (`profile.md`)**\n\n- **Name**: {name}\n\n{prefs}"
+                ))
+            }
+            Err(e) => error(e),
+        },
         "clear" => SlashResponse::Applied {
             markdown: "🧠 Cleared stored interactions for this conversation.".into(),
             effects: vec![SlashEffect::HistoryCleared],
         },
-        "facts" => match store.list_facts(50) {
-            Ok(facts) if facts.is_empty() => {
-                message("🧠 No stored facts yet. Add one with `/remember <text>`.")
-            }
-            Ok(facts) => {
-                let rows = facts
+        "pages" | "facts" => match wiki.list_pages(Some(&ws_str)) {
+            Ok(pages) if pages.is_empty() => message(
+                "🧠 No wiki pages yet. Add a note with `/remember <text>` or open the wiki folder with `/memory open`.",
+            ),
+            Ok(pages) => {
+                let rows = pages
                     .iter()
-                    .map(|f| vec![f.id.to_string(), fact_owner_label(f), f.body.clone()])
+                    .map(|p| {
+                        let scope = if p.is_repo_local {
+                            "repo".to_string()
+                        } else {
+                            p.scope.clone()
+                        };
+                        vec![
+                            format!("`{}`", p.path),
+                            scope,
+                            p.title.clone(),
+                            p.summary.clone(),
+                        ]
+                    })
                     .collect::<Vec<_>>();
-                message(md_table(&["id", "owner", "fact"], &rows))
+                message(md_table(&["path", "scope", "title", "summary"], &rows))
             }
             Err(e) => error(e),
         },
-        "forget" if !args.is_empty() => match store.forget_fact(args) {
-            Ok(0) => message(format!("Nothing matched `{args}`.")),
-            Ok(n) => message(format!("🧠 Forgot {n} fact(s).")),
+        "inbox" => match wiki.list_inbox() {
+            Ok(items) if items.is_empty() => message("📥 Wiki inbox is empty."),
+            Ok(items) => {
+                let rows = items
+                    .iter()
+                    .map(|item| {
+                        let owner = item
+                            .agent_id
+                            .as_deref()
+                            .map(|a| format!("via {a}"))
+                            .unwrap_or_else(|| "main".to_string());
+                        let preview: String = item
+                            .content
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .take(70)
+                            .collect();
+                        vec![format!("`{}`", item.id), owner, preview]
+                    })
+                    .collect::<Vec<_>>();
+                message(md_table(&["id", "owner", "preview"], &rows))
+            }
             Err(e) => error(e),
         },
-        "forget" => error("Usage: /memory forget <id-or-text>"),
-        "promote" if !args.is_empty() => match args.parse::<i64>() {
-            Ok(id) => match store.promote_fact(id) {
-                Ok(true) => message(format!("🧠 Promoted fact {id} to shared memory.")),
-                Ok(false) => message(format!(
-                    "Fact {id} is not a subagent-scoped fact (nothing to promote)."
-                )),
+        "open" => message(format!(
+            "📂 **LLM Wiki folder**: `{}`\n\nOpen this folder directly in Obsidian to browse `index.md`, `profile.md`, and the Graph View.",
+            wiki.root().display()
+        )),
+        "lint" => match wiki.lint_structural(Some(&ws_str)) {
+            Ok(lint) => {
+                let mut out = format!(
+                    "🩺 **Wiki Health Check** — {} page(s), {} pending inbox item(s)\n",
+                    lint.total_pages, lint.pending_inbox
+                );
+                if lint.broken_links.is_empty()
+                    && lint.orphan_pages.is_empty()
+                    && lint.empty_pages.is_empty()
+                {
+                    out.push_str(
+                        "\n✅ No broken `[[wikilinks]]`, orphan pages, or empty pages found.",
+                    );
+                } else {
+                    if !lint.broken_links.is_empty() {
+                        out.push_str("\n**Broken `[[wikilinks]]`:**\n");
+                        for (src, target) in &lint.broken_links {
+                            out.push_str(&format!("- `{src}` -> `[[{target}]]`\n"));
+                        }
+                    }
+                    if !lint.orphan_pages.is_empty() {
+                        out.push_str(&format!(
+                            "\n**Orphan pages:** {}\n",
+                            lint.orphan_pages.join(", ")
+                        ));
+                    }
+                    if !lint.empty_pages.is_empty() {
+                        out.push_str(&format!(
+                            "\n**Empty pages:** {}\n",
+                            lint.empty_pages.join(", ")
+                        ));
+                    }
+                }
+                message(out)
+            }
+            Err(e) => error(e),
+        },
+        "ingest" => {
+            let trimmed = args.trim();
+            if !trimmed.is_empty() && trimmed != "inbox" {
+                let src = Path::new(trimmed);
+                let resolved = if src.is_absolute() {
+                    src.to_path_buf()
+                } else {
+                    workspace.join(src)
+                };
+                match wiki.ingest_raw_file(&resolved) {
+                    Ok(dest) => SlashResponse::ForwardToAgent {
+                        prompt: format!(
+                            "Ingest the raw source file `{}` into my LLM Wiki following SCHEMA.md: summarize key concepts, create/update relevant pages using `memory_write` with [[wikilinks]], and report what was updated.",
+                            dest.display()
+                        ),
+                        agent_mode: true,
+                        plan_mode: false,
+                    },
+                    Err(e) => error(format!("Failed to copy source file into raw/: {e}")),
+                }
+            } else {
+                SlashResponse::ForwardToAgent {
+                    prompt: "Review all pending notes in my LLM Wiki `inbox/` and compile them into structured pages using `memory_write` (cross-linking with [[wikilinks]] and keeping index.md & log.md up to date).".to_string(),
+                    agent_mode: true,
+                    plan_mode: false,
+                }
+            }
+        }
+        "forget" if !args.is_empty() => match wiki.delete_page(args) {
+            Ok(()) => message(format!("🧠 Deleted wiki page `{args}`.")),
+            Err(_) => match store.forget_fact(args) {
+                Ok(0) => message(format!("Nothing matched `{args}`.")),
+                Ok(n) => message(format!("🧠 Forgot {n} legacy fact(s).")),
                 Err(e) => error(e),
             },
-            Err(_) => error("Usage: /memory promote <id>"),
         },
-        "promote" => error("Usage: /memory promote <id>"),
-        "" | "list" => message(
-            "🧠 **Long-term memory** — `/remember <text>` to add a fact · `/memory facts` to list · `/memory forget <id>` · `/memory promote <id>` · `/memory get <key>` · `/memory set <key> <value>` · `/memory clear`.",
-        ),
+        "forget" => error("Usage: /memory forget <page-path>"),
+        "promote" if !args.is_empty() => {
+            let items = wiki.list_inbox().unwrap_or_default();
+            if let Some(target) = items.into_iter().find(|i| i.id == args) {
+                match wiki.append_inbox(
+                    "promote",
+                    None,
+                    target.workspace.as_deref(),
+                    &target.content,
+                ) {
+                    Ok(_) => {
+                        let _ = wiki.delete_inbox_items(&[target.id]);
+                        message(format!(
+                            "🧠 Promoted `{args}` from subagent inbox to main inbox. Run `/memory ingest` to compile."
+                        ))
+                    }
+                    Err(e) => error(e),
+                }
+            } else if let Ok(id) = args.parse::<i64>() {
+                match store.promote_fact(id) {
+                    Ok(true) => message(format!("🧠 Promoted legacy fact {id} to shared memory.")),
+                    Ok(false) => {
+                        message(format!("No inbox item or subagent fact matched `{args}`."))
+                    }
+                    Err(e) => error(e),
+                }
+            } else {
+                message(format!("Inbox item `{args}` not found."))
+            }
+        }
+        "promote" => error("Usage: /memory promote <inbox-id>"),
+        "" | "list" => message(format!(
+            "🧠 **LLM Wiki Memory** (`{}`) — `/remember <text>` to save · `/memory pages` · `/memory inbox` · `/memory ingest [file]` · `/memory lint` · `/memory profile` · `/memory open` · `/memory forget <path>` · `/memory clear`.",
+            wiki.root().display()
+        )),
         _ => error(
-            "Usage: /memory list | facts | forget <id> | promote <id> | clear | get <key> | set <key> <value>",
+            "Usage: /memory pages | inbox | ingest [file] | lint | profile | open | forget <path> | promote <inbox-id> | get <key> | set <key> <value> | clear",
         ),
     }
 }
 
-/// Column shown by `/memory facts`: `via <subagent>` for a quarantined fact,
-/// else `project` / `global` by scope.
-fn fact_owner_label(fact: &crate::Fact) -> String {
-    match &fact.agent_id {
-        Some(name) => format!("via {name}"),
-        None if fact.scope == "project" => "project".into(),
-        None => "global".into(),
-    }
-}
-
-pub(super) fn cmd_remember(rest: &str, workspace: &Path) -> SlashResponse {
+pub(super) fn cmd_remember(rest: &str, config: &MintConfig, workspace: &Path) -> SlashResponse {
     let (first, tail) = split_sub(rest);
-    let (scope, project_path, body) = if first == "here" {
-        (
-            "project",
-            Some(workspace.to_string_lossy().into_owned()),
-            tail,
-        )
+    let (is_project, body) = if first == "here" {
+        (true, tail.trim())
     } else {
-        ("user", None, rest.trim())
+        (false, rest.trim())
     };
     if body.is_empty() {
         return error("Usage: /remember [here] <text>");
     }
-    let store = match crate::MemoryStore::open_default() {
-        Ok(s) => s,
+    let wiki = match crate::WikiStore::open_from_config(config) {
+        Ok(w) => w,
         Err(e) => return error(e),
     };
-    match store.add_fact(scope, project_path.as_deref(), body, None, None) {
-        Ok(Some(_)) => message(if scope == "project" {
-            "🧠 Remembered (this project).".to_string()
+    let ws_str = workspace.to_string_lossy().into_owned();
+    let (rel_path, title, tags, summary) = if is_project {
+        (
+            crate::WikiStore::project_page_path(&ws_str, "notes"),
+            "Project Notes".to_string(),
+            vec!["project".to_string(), "remembered".to_string()],
+            "Explicitly remembered notes for this project".to_string(),
+        )
+    } else {
+        (
+            "pages/remembered.md".to_string(),
+            "Remembered Notes".to_string(),
+            vec!["user".to_string(), "remembered".to_string()],
+            "Explicitly remembered notes and instructions".to_string(),
+        )
+    };
+    let existing_body = wiki
+        .read_page(&rel_path, Some(&ws_str))
+        .map(|p| p.body)
+        .unwrap_or_default();
+    let bullet = format!("- {body}");
+    if existing_body.lines().any(|l| l.trim() == bullet) {
+        return message("🧠 Already remembered in your LLM Wiki.");
+    }
+    let next_body = if existing_body.trim().is_empty() {
+        bullet
+    } else {
+        format!("{}\n{bullet}", existing_body.trim_end())
+    };
+    match wiki.write_page(&rel_path, &title, &tags, &summary, &next_body, "remember") {
+        Ok(page) => message(if is_project {
+            format!("🧠 Remembered in `{}` (this project).", page.path)
         } else {
-            "🧠 Remembered.".to_string()
+            format!("🧠 Remembered in `{}`.", page.path)
         }),
-        Ok(None) => message("🧠 Already remembered."),
         Err(e) => error(e),
     }
 }
@@ -200,6 +397,49 @@ pub(super) fn cmd_cron(rest: &str, workspace: &Path) -> SlashResponse {
                 Err(e) => error(e),
             }
         }
+        "edit" => {
+            let fields: Vec<&str> = args.splitn(5, '|').map(str::trim).collect();
+            let (id, name, schedule, task, ws) = match fields.as_slice() {
+                [id, n, s, t]
+                    if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() =>
+                {
+                    (*id, *n, *s, *t, workspace.to_path_buf())
+                }
+                [id, n, s, t, w]
+                    if !id.is_empty() && !n.is_empty() && !s.is_empty() && !t.is_empty() =>
+                {
+                    let p = if w.is_empty() {
+                        workspace.to_path_buf()
+                    } else {
+                        Path::new(w).to_path_buf()
+                    };
+                    (*id, *n, *s, *t, p)
+                }
+                _ => {
+                    return error(
+                        "Usage: /cron edit <id> | <name> | <schedule> | <task> | [workspace]",
+                    );
+                }
+            };
+            match store.update(
+                id,
+                name.to_string(),
+                schedule.to_string(),
+                task.to_string(),
+                ws,
+            ) {
+                Ok(Some(job)) => SlashResponse::Applied {
+                    markdown: format!(
+                        "⏰ Updated cron job `{}` — next run: {}",
+                        job.id,
+                        local_time(&job.next_run)
+                    ),
+                    effects: vec![],
+                },
+                Ok(None) => error(format!("No cron job with id `{id}`.")),
+                Err(e) => error(e),
+            }
+        }
         "remove" | "rm" if !args.is_empty() => match store.remove(args) {
             Ok(true) => message(format!("🗑️ Removed `{args}`.")),
             Ok(false) => error(format!("No cron job with id `{args}`.")),
@@ -259,6 +499,25 @@ pub(super) fn cmd_link(rest: &str) -> SlashResponse {
             }
             match crate::add_linked_folder(name, Path::new(path), desc) {
                 Ok(()) => message(format!("🔗 Linked folder `{name}`.")),
+                Err(e) => error(e),
+            }
+        }
+        "describe" | "edit" => {
+            let (name, desc) = match args.split_once('|') {
+                Some((n, d)) => (
+                    n.trim(),
+                    Some(d.trim().to_string()).filter(|s| !s.is_empty()),
+                ),
+                None => (args.trim(), None),
+            };
+            if name.is_empty() {
+                return error("Usage: /link describe <name> | <description>");
+            }
+            match crate::update_linked_folder_description(name, desc) {
+                Ok(folder) => match folder.description {
+                    Some(d) => message(format!("Updated description for `{name}`: {d}")),
+                    None => message(format!("Cleared description for `{name}`.")),
+                },
                 Err(e) => error(e),
             }
         }
@@ -552,28 +811,5 @@ pub(super) fn cmd_mcp(rest: &str, config: &mut MintConfig) -> SlashResponse {
         }
 
         _ => error(MCP_USAGE),
-    }
-}
-
-pub(super) fn cmd_plugin(rest: &str, config: &mut MintConfig) -> SlashResponse {
-    let (sub, name) = split_sub(rest);
-    match sub.as_str() {
-        "enable" | "disable" if !name.is_empty() => {
-            if !crate::native_plugins().iter().any(|p| p.name == name) {
-                let known = crate::native_plugins()
-                    .iter()
-                    .map(|p| p.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return error(format!("Unknown native plugin `{name}`. Known: {known}"));
-            }
-            let enable = sub == "enable";
-            crate::set_native_plugin_enabled_in(config, &name, enable);
-            applied(format!(
-                "🔌 {} native plugin `{name}`.",
-                if enable { "Enabled" } else { "Disabled" }
-            ))
-        }
-        _ => error("Usage: /plugin enable|disable <name>"),
     }
 }

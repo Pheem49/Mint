@@ -87,7 +87,11 @@ mod tests {
         assert_eq!(wizard.auth_method_for("gemini"), "oauth");
 
         wizard.cycle_auth_method("openai", 1);
-        assert_eq!(wizard.auth_method_for("openai"), "oauth");
+        assert_eq!(wizard.auth_method_for("openai"), "cli");
+        wizard.cycle_auth_method("openai", 1);
+        assert_eq!(wizard.auth_method_for("openai"), "api_key");
+        wizard.cycle_auth_method("openai", 1);
+        assert_eq!(wizard.auth_method_for("openai"), "cli");
 
         wizard.cycle_auth_method("anthropic", 1);
         assert_eq!(wizard.auth_method_for("anthropic"), "cli");
@@ -99,7 +103,7 @@ mod tests {
         wizard.apply_all_to_config();
         let out = wizard.take_config();
         assert_eq!(out.gemini_auth_method, "oauth");
-        assert_eq!(out.openai_auth_method, "oauth");
+        assert_eq!(out.openai_auth_method, "cli");
         assert_eq!(out.anthropic_auth_method, "cli");
     }
 }

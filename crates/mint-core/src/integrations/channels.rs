@@ -603,8 +603,7 @@ async fn email_loop() -> Result<(), String> {
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
         };
-        let Ok(token) =
-            crate::plugins::google_access_token(&client_id, &client_secret, &refresh_token).await
+        let Ok(token) = google_access_token(&client_id, &client_secret, &refresh_token).await
         else {
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
@@ -690,8 +689,8 @@ async fn email_loop() -> Result<(), String> {
             };
             let raw = URL_SAFE_NO_PAD.encode(format!(
                 "To: {}\r\nSubject: {}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n{}",
-                crate::plugins::sanitize_header(&sender_email),
-                crate::plugins::sanitize_header(&reply_subject),
+                sanitize_header(&sender_email),
+                sanitize_header(&reply_subject),
                 reply
             ));
             let _ = client
@@ -714,6 +713,38 @@ fn extract_email_address(header: &str) -> String {
         return header[start + 1..start + end].trim().to_lowercase();
     }
     header.trim().to_lowercase()
+}
+
+async fn google_access_token(
+    client_id: &str,
+    secret: &str,
+    refresh: &str,
+) -> Result<String, String> {
+    let value: Value = crate::HTTP_CLIENT
+        .clone()
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("client_id", client_id),
+            ("client_secret", secret),
+            ("refresh_token", refresh),
+            ("grant_type", "refresh_token"),
+        ])
+        .send()
+        .await
+        .map_err(request_error)?
+        .error_for_status()
+        .map_err(request_error)?
+        .json()
+        .await
+        .map_err(request_error)?;
+    value["access_token"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "OAuth token response did not include access_token".to_string())
+}
+
+fn sanitize_header(value: &str) -> String {
+    value.replace(['\r', '\n'], " ").trim().to_owned()
 }
 
 pub fn is_action_intent(text: &str) -> bool {

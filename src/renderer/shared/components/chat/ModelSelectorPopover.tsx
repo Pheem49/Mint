@@ -1,10 +1,17 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { Gauge, ChevronRight } from 'lucide-react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import { Gauge, ChevronRight, RefreshCw } from 'lucide-react'
 import { useProviderModels } from '@/hooks/useProviderModels'
 import { catalogPlatform } from '../../platform'
 import { UsagePanel } from './UsagePanel'
-import { providerAuthBadge } from '../../utils/providers'
-import { HF_MODELS, getModelMetadata, hasNativeThinkingSupport, isFreeModel, OPENROUTER_POPULAR_MODELS } from '../../constants/models'
+import {
+  formatEffortDisplay,
+  providerAuthBadge,
+  providerFullDisplayName,
+  resolveModelThinkingConfig,
+} from '../../utils/providers'
+import ProviderBrandIcon from '../ui/ProviderBrandIcon'
+import { HF_MODELS, getModelMetadata, isFreeModel, OPENROUTER_POPULAR_MODELS } from '../../constants/models'
 import type { CustomProviderConfig } from '../../types'
 import anthropicLogo from '@lobehub/icons-static-svg/icons/anthropic.svg?url'
 import deepseekLogo from '@lobehub/icons-static-svg/icons/deepseek-color.svg?url'
@@ -13,6 +20,7 @@ import huggingFaceLogo from '@lobehub/icons-static-svg/icons/huggingface-color.s
 import lmStudioLogo from '@lobehub/icons-static-svg/icons/lmstudio.svg?url'
 import ollamaLogo from '@lobehub/icons-static-svg/icons/ollama.svg?url'
 import openAiLogo from '@lobehub/icons-static-svg/icons/openai.svg?url'
+import openCodeLogo from '@lobehub/icons-static-svg/icons/opencode.svg?url'
 import openRouterLogo from '@lobehub/icons-static-svg/icons/openrouter-color.svg?url'
 
 interface ModelSelectorPopoverProps {
@@ -24,6 +32,14 @@ interface ModelSelectorPopoverProps {
   onSelect: (provider: string, model: string) => void
   disabled?: boolean
   onUpdateSettings?: (config: any) => void
+  /** Render the floating popover via a body portal with viewport-clamped fixed coordinates. */
+  portal?: boolean
+  /** Defer provider model catalog queries until the popover is opened (useful for multi-card lists). */
+  lazyFetch?: boolean
+  /** When false, changing thinking/effort only updates per-model config without overwriting Mint's global chat default. */
+  syncGlobalThinking?: boolean
+  /** Visual style for the trigger button (`default` chat pill, `coop-card` compact member card picker, or `coop-modal` form field). */
+  triggerVariant?: 'default' | 'coop-card' | 'coop-modal'
 }
 
 interface ProviderGroup {
@@ -47,15 +63,6 @@ const Effort_LEVELS = [
   { id: 'extra_high', label: 'Extra High' },
 ] as const
 
-function formatEffortDisplay(effort?: string): string {
-  if (!effort) return 'Medium'
-  const lower = effort.toLowerCase().replace(/[- ]/g, '_')
-  if (lower === 'low') return 'Low'
-  if (lower === 'high') return 'High'
-  if (lower === 'extra_high' || lower === 'extra') return 'Extra High'
-  return 'Medium'
-}
-
 // Brand marks are bundled locally so the selector never depends on a remote image host.
 const providerLogos: Record<string, { src: string; color?: string }> = {
   anthropic: { src: anthropicLogo, color: '#d97757' },
@@ -65,6 +72,7 @@ const providerLogos: Record<string, { src: string; color?: string }> = {
   local_openai: { src: lmStudioLogo, color: '#8b5cf6' },
   ollama: { src: ollamaLogo, color: '#f3f4f6' },
   openai: { src: openAiLogo, color: '#10a37f' },
+  opencode: { src: openCodeLogo, color: '#f8fafc' },
   openrouter: { src: openRouterLogo },
 }
 
@@ -193,6 +201,10 @@ export default function ModelSelectorPopover({
   onSelect,
   disabled = false,
   onUpdateSettings,
+  portal = false,
+  lazyFetch = false,
+  syncGlobalThinking = true,
+  triggerVariant = 'default',
 }: ModelSelectorPopoverProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [mobilePane, setMobilePane] = useState<'models' | 'options'>('models')
@@ -200,6 +212,7 @@ export default function ModelSelectorPopover({
   const [highlightedIndex, setHighlightedIndex] = useState(0)
   const [expandOtherModels, setExpandOtherModels] = useState(false)
   const [showUsagePane, setShowUsagePane] = useState(false)
+  const [portalStyle, setPortalStyle] = useState<React.CSSProperties | undefined>(undefined)
 
   // Local state tracking model thinking overrides for responsive updates
   const [modelThinkingOverrides, setModelThinkingOverrides] = useState<
@@ -218,26 +231,52 @@ export default function ModelSelectorPopover({
   const searchInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  // Dynamic models from hook
-  const { models: dynamicGemini } = useProviderModels('gemini', settingsConfig?.apiKey || '', undefined, settingsConfig?.geminiAuthMethod)
-  const { models: dynamicClaude } = useProviderModels('anthropic', settingsConfig?.anthropicApiKey || '', undefined, settingsConfig?.anthropicAuthMethod)
-  const { models: dynamicOpenAI } = useProviderModels('openai', settingsConfig?.openaiApiKey || '', undefined, settingsConfig?.openaiAuthMethod)
-  const { models: dynamicOpenRouter } = useProviderModels('openrouter', settingsConfig?.openrouterApiKey || '')
-  const { models: dynamicDeepSeek } = useProviderModels('deepseek', settingsConfig?.deepseekApiKey || '')
-  const { models: dynamicLocal } = useProviderModels('local_openai', '', settingsConfig?.localApiBaseUrl || '')
-
-  // Ollama self-fetch fallback
-  const [internalOllamaModels, setInternalOllamaModels] = useState<string[]>([])
-
-  useEffect(() => {
-    if (dynamicOllamaModels && dynamicOllamaModels.length > 0) {
-      setInternalOllamaModels(dynamicOllamaModels)
-      return
+  const effectiveProviders = useMemo(() => {
+    if (!activeProvider || availableProviders.includes(activeProvider)) {
+      return availableProviders
     }
-    let cancelled = false
-    const fetchOllama = async () => {
-      const host = settingsConfig?.ollamaHost || 'http://localhost:11434'
-      const cleanHost = host.endsWith('/') ? host.slice(0, -1) : host
+    return [...availableProviders, activeProvider]
+  }, [availableProviders, activeProvider])
+
+  // Dynamic models from hook — gated on settingsConfig readiness + configured providers
+  // so initial mount never fires duplicate concurrent CLI probes before settings load.
+  const canQueryProvider = (providerId: string) =>
+    Boolean(settingsConfig) &&
+    (!lazyFetch || isOpen) &&
+    (effectiveProviders.includes(providerId) || activeProvider === providerId)
+
+  const geminiModels = useProviderModels('gemini', settingsConfig?.apiKey || '', undefined, settingsConfig?.geminiAuthMethod, { enabled: canQueryProvider('gemini') })
+  const claudeModels = useProviderModels('anthropic', settingsConfig?.anthropicApiKey || '', undefined, settingsConfig?.anthropicAuthMethod, { enabled: canQueryProvider('anthropic') })
+  const openAIModels = useProviderModels('openai', settingsConfig?.openaiApiKey || '', undefined, settingsConfig?.openaiAuthMethod, { enabled: canQueryProvider('openai') })
+  const openCodeModels = useProviderModels('opencode', settingsConfig?.opencodeApiKey || '', undefined, settingsConfig?.opencodeAuthMethod || 'cli', { enabled: canQueryProvider('opencode') })
+  const openRouterModels = useProviderModels('openrouter', settingsConfig?.openrouterApiKey || '', undefined, undefined, { enabled: canQueryProvider('openrouter') })
+  const deepSeekModels = useProviderModels('deepseek', settingsConfig?.deepseekApiKey || '', undefined, undefined, { enabled: canQueryProvider('deepseek') })
+  const localModels = useProviderModels('local_openai', '', settingsConfig?.localApiBaseUrl || '', undefined, { enabled: canQueryProvider('local_openai') })
+
+  const providerHooks = [
+    geminiModels,
+    claudeModels,
+    openAIModels,
+    openCodeModels,
+    openRouterModels,
+    deepSeekModels,
+    localModels,
+  ]
+  const providerHooksRef = useRef(providerHooks)
+  providerHooksRef.current = providerHooks
+
+  // Ollama self-fetch & explicit refresh
+  const [internalOllamaModels, setInternalOllamaModels] = useState<string[]>([])
+  const [ollamaRefreshing, setOllamaRefreshing] = useState(false)
+  const ollamaReqIdRef = useRef(0)
+  const ollamaEnabled = canQueryProvider('ollama')
+
+  const fetchOllamaModels = useCallback(async () => {
+    const reqId = ++ollamaReqIdRef.current
+    setOllamaRefreshing(true)
+    const host = settingsConfig?.ollamaHost || 'http://localhost:11434'
+    const cleanHost = host.endsWith('/') ? host.slice(0, -1) : host
+    try {
       try {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 2000)
@@ -245,7 +284,7 @@ export default function ModelSelectorPopover({
         clearTimeout(timer)
         if (res.ok) {
           const data = await res.json()
-          if (!cancelled && data && Array.isArray(data.models) && data.models.length > 0) {
+          if (reqId === ollamaReqIdRef.current && data && Array.isArray(data.models) && data.models.length > 0) {
             setInternalOllamaModels(data.models.map((m: any) => m.name))
             return
           }
@@ -253,22 +292,52 @@ export default function ModelSelectorPopover({
       } catch {}
 
       try {
-        const live = await catalogPlatform.fetchProviderModels('ollama', '')
-        if (!cancelled && live && live.length > 0) {
+        const live = await catalogPlatform.fetchProviderModels('ollama', '', undefined, undefined, true)
+        if (reqId === ollamaReqIdRef.current && live && live.length > 0) {
           setInternalOllamaModels(live)
           return
         }
       } catch {}
 
-      if (!cancelled && settingsConfig?.ollamaModel) {
-        setInternalOllamaModels([settingsConfig.ollamaModel])
+      if (reqId === ollamaReqIdRef.current && settingsConfig?.ollamaModel) {
+        setInternalOllamaModels((prev) => (prev.length > 0 ? prev : [settingsConfig.ollamaModel]))
+      }
+    } finally {
+      if (reqId === ollamaReqIdRef.current) {
+        setOllamaRefreshing(false)
       }
     }
-    fetchOllama()
-    return () => {
-      cancelled = true
+  }, [settingsConfig?.ollamaHost, settingsConfig?.ollamaModel])
+
+  useEffect(() => {
+    if (dynamicOllamaModels && dynamicOllamaModels.length > 0) {
+      setInternalOllamaModels(dynamicOllamaModels)
+      return
     }
-  }, [dynamicOllamaModels, settingsConfig?.ollamaHost, settingsConfig?.ollamaModel])
+    if (!ollamaEnabled) return
+    void fetchOllamaModels()
+    return () => {
+      ollamaReqIdRef.current += 1
+    }
+  }, [dynamicOllamaModels, ollamaEnabled, fetchOllamaModels])
+
+  const isRefreshingModels = ollamaRefreshing || providerHooks.some((h) => h.loading)
+
+  const handleRefreshAllModels = useCallback(() => {
+    const tasks: Array<Promise<void>> = providerHooksRef.current.map((h) => h.refresh(true))
+    if (ollamaEnabled) {
+      tasks.push(fetchOllamaModels())
+    }
+    void Promise.all(tasks)
+  }, [ollamaEnabled, fetchOllamaModels])
+
+  const dynamicGemini = geminiModels.models
+  const dynamicClaude = claudeModels.models
+  const dynamicOpenAI = openAIModels.models
+  const dynamicOpenCode = openCodeModels.models
+  const dynamicOpenRouter = openRouterModels.models
+  const dynamicDeepSeek = deepSeekModels.models
+  const dynamicLocal = localModels.models
 
   // Assemble Provider Groups
   const providerGroups = useMemo<ProviderGroup[]>(() => {
@@ -287,22 +356,26 @@ export default function ModelSelectorPopover({
       })
     }
 
-    if (availableProviders.includes('gemini')) {
+    if (effectiveProviders.includes('gemini')) {
       const badge = providerAuthBadge('gemini', settingsConfig)
       addGroup('gemini', 'gemini', badge ? `Google Gemini · ${badge.fullLabel}` : 'Google Gemini', dynamicGemini)
     }
-    if (availableProviders.includes('anthropic')) {
+    if (effectiveProviders.includes('anthropic')) {
       const badge = providerAuthBadge('anthropic', settingsConfig)
       addGroup('anthropic', 'anthropic', badge ? `Anthropic Claude · ${badge.fullLabel}` : 'Anthropic Claude', dynamicClaude)
     }
-    if (availableProviders.includes('openai')) {
+    if (effectiveProviders.includes('openai')) {
       const badge = providerAuthBadge('openai', settingsConfig)
       addGroup('openai', 'openai', badge ? `OpenAI · ${badge.fullLabel}` : 'OpenAI', dynamicOpenAI)
     }
-    if (availableProviders.includes('deepseek')) {
+    if (effectiveProviders.includes('opencode')) {
+      const badge = providerAuthBadge('opencode', settingsConfig)
+      addGroup('opencode', 'opencode', badge ? `OpenCode · ${badge.fullLabel}` : 'OpenCode', dynamicOpenCode)
+    }
+    if (effectiveProviders.includes('deepseek')) {
       addGroup('deepseek', 'deepseek', 'DeepSeek', dynamicDeepSeek)
     }
-    if (availableProviders.includes('openrouter')) {
+    if (effectiveProviders.includes('openrouter')) {
       const popularSet = new Set<string>(OPENROUTER_POPULAR_MODELS)
       const popularModels: string[] = []
       for (const pop of OPENROUTER_POPULAR_MODELS) {
@@ -321,17 +394,17 @@ export default function ModelSelectorPopover({
         addGroup('openrouter', 'openrouter', 'OpenRouter', dynamicOpenRouter)
       }
     }
-    if (availableProviders.includes('huggingface')) {
+    if (effectiveProviders.includes('huggingface')) {
       addGroup('huggingface', 'huggingface', 'Hugging Face', [...HF_MODELS])
     }
-    if (availableProviders.includes('local_openai')) {
+    if (effectiveProviders.includes('local_openai')) {
       addGroup('local_openai', 'local_openai', 'LM Studio / Local', dynamicLocal)
     }
-    if (availableProviders.includes('ollama')) {
-      const ollamaList = (dynamicOllamaModels && dynamicOllamaModels.length > 0)
-        ? dynamicOllamaModels
-        : (internalOllamaModels.length > 0
-            ? internalOllamaModels
+    if (effectiveProviders.includes('ollama')) {
+      const ollamaList = internalOllamaModels.length > 0
+        ? internalOllamaModels
+        : (dynamicOllamaModels && dynamicOllamaModels.length > 0
+            ? dynamicOllamaModels
             : (settingsConfig?.ollamaModel ? [settingsConfig.ollamaModel] : []))
       addGroup('ollama', 'ollama', 'Ollama', ollamaList)
     }
@@ -339,7 +412,7 @@ export default function ModelSelectorPopover({
     const customProviders: CustomProviderConfig[] = settingsConfig?.customProviders || []
     for (const cp of customProviders) {
       const pid = `custom:${cp.id}`
-      if (availableProviders.includes(pid)) {
+      if (effectiveProviders.includes(pid)) {
         const cModels = (cp.models || []).map((m: any) => m.modelId).filter(Boolean)
         addGroup(pid, pid, cp.displayName || cp.id, cModels, cp.logoDataUrl)
       }
@@ -347,10 +420,11 @@ export default function ModelSelectorPopover({
 
     return list
   }, [
-    availableProviders,
+    effectiveProviders,
     dynamicGemini,
     dynamicClaude,
     dynamicOpenAI,
+    dynamicOpenCode,
     dynamicDeepSeek,
     dynamicOpenRouter,
     dynamicLocal,
@@ -433,32 +507,8 @@ export default function ModelSelectorPopover({
 
   // Helper to resolve a model's thinking status
   const getThinkingConfig = useCallback((model: string, provider: string) => {
-    const meta = getModelMetadata(model, provider)
-    const hasNative = hasNativeThinkingSupport(model, provider)
-    if (!meta.supportsThinking) {
-      return {
-        supported: false,
-        hasNative: false,
-        enabled: false,
-        effort: 'medium',
-      }
-    }
-    const override = modelThinkingOverrides[model]
-    if (override) {
-      return {
-        supported: true,
-        hasNative,
-        enabled: override.enabled ?? true,
-        effort: (override.effort || 'medium').toLowerCase(),
-      }
-    }
-    return {
-      supported: true,
-      hasNative,
-      enabled: hasNative ? (settingsConfig?.thinkingEnabled ?? true) : false,
-      effort: (settingsConfig?.thinkingEffort || 'medium').toLowerCase(),
-    }
-  }, [modelThinkingOverrides, settingsConfig?.thinkingEnabled, settingsConfig?.thinkingEffort])
+    return resolveModelThinkingConfig(model, provider, settingsConfig, modelThinkingOverrides)
+  }, [modelThinkingOverrides, settingsConfig])
 
   // Persist thinking change
   const persistThinking = async (model: string, enabled: boolean, effort: string) => {
@@ -473,7 +523,7 @@ export default function ModelSelectorPopover({
       modelThinkingConfigs: updatedOverrides,
     }
 
-    if (model === activeModel) {
+    if (syncGlobalThinking && model === activeModel) {
       updatedConfig.thinkingEnabled = enabled
       updatedConfig.thinkingEffort = effort
     }
@@ -491,6 +541,61 @@ export default function ModelSelectorPopover({
       }
     }
   }
+
+  // Compute viewport-clamped fixed coordinates when rendering via a portal
+  useLayoutEffect(() => {
+    if (!isOpen || !portal) {
+      setPortalStyle(undefined)
+      return
+    }
+    const updatePosition = () => {
+      const trigger = triggerRef.current
+      if (!trigger) return
+      const rect = trigger.getBoundingClientRect()
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const margin = 12
+      const popWidth = Math.min(620, vw - margin * 2)
+      const popHeight = Math.min(410, vh - margin * 2)
+
+      // Prefer opening aligned with the trigger's right edge if near the right half, else left edge
+      let left = rect.left + popWidth > vw - margin ? rect.right - popWidth : rect.left
+      left = Math.max(margin, Math.min(left, vw - popWidth - margin))
+
+      // Prefer opening below when there is room, else above, clamped within viewport
+      let top = rect.bottom + 8
+      if (top + popHeight > vh - margin) {
+        const aboveTop = rect.top - popHeight - 8
+        top = aboveTop >= margin ? aboveTop : Math.max(margin, vh - popHeight - margin)
+      }
+
+      setPortalStyle({
+        position: 'fixed',
+        top: `${Math.round(top)}px`,
+        left: `${Math.round(left)}px`,
+        bottom: 'auto',
+        right: 'auto',
+        width: `${Math.round(popWidth)}px`,
+        maxHeight: `${Math.round(popHeight)}px`,
+        zIndex: 1450,
+      })
+    }
+
+    const handleScroll = (e: Event) => {
+      if (popoverRef.current && e.target instanceof Node && popoverRef.current.contains(e.target)) {
+        return
+      }
+      updatePosition()
+    }
+
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', handleScroll, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
+  }, [isOpen, portal])
 
   // Click Outside to Close
   useEffect(() => {
@@ -512,11 +617,12 @@ export default function ModelSelectorPopover({
     return () => window.removeEventListener('mousedown', handleClickOutside)
   }, [isOpen])
 
-  // Auto-focus search on open
+  // Auto-focus search on open and refresh stale provider catalogs in background
   useEffect(() => {
     if (isOpen) {
       setSearch('')
       setMobilePane('models')
+      void Promise.all(providerHooksRef.current.map((h) => h.refreshIfStale()))
       setTimeout(() => {
         if (!window.matchMedia('(max-width: 760px)').matches) searchInputRef.current?.focus()
       }, 50)
@@ -601,69 +707,27 @@ export default function ModelSelectorPopover({
   let itemCounter = 0
 
   const activeAuthBadge = providerAuthBadge(activeProvider, settingsConfig)
+  const activeProviderFullName = providerFullDisplayName(activeProvider, settingsConfig)
+  const activeProviderSubtitle = activeAuthBadge
+    ? `${activeProviderFullName} · ${activeAuthBadge.fullLabel}`
+    : activeProviderFullName
 
-  return (
-    <div className="model-selector-container">
-      {/* ─── Trigger Button in Chat Bar ─── */}
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`model-selector-trigger ${isOpen ? 'active' : ''}`}
-        onClick={() => setIsOpen(!isOpen)}
-        disabled={disabled}
-        title={`Model: ${activeModel || 'None'} (${activeProvider}${activeAuthBadge ? ` · ${activeAuthBadge.fullLabel}` : ''})`}
-        aria-haspopup="listbox"
-        aria-expanded={isOpen}
-      >
-        <span className="model-selector-trigger-icon">
-          {customLogoForProvider(activeProvider)
-            ? <img className="provider-brand-logo" src={customLogoForProvider(activeProvider)} alt="" aria-hidden="true" />
-            : <ProviderIcon provider={activeProvider} />}
-        </span>
-        <span className="model-selector-trigger-name">{activeModelDisplay}</span>
-        {(activeAuthBadge || activeThinking.enabled) && (
-          <span className="model-selector-trigger-meta">
-            {activeAuthBadge && (
-              <span
-                className="model-selector-trigger-auth"
-                title={`Authentication: ${activeAuthBadge.fullLabel}`}
-              >
-                {activeAuthBadge.shortLabel}
-              </span>
-            )}
-            {activeThinking.enabled && (
-              <span className="model-selector-trigger-effort">
-                {formatEffortDisplay(activeThinking.effort)}
-              </span>
-            )}
-          </span>
-        )}
-        <svg
-          className={`model-selector-trigger-chevron ${isOpen ? 'open' : ''}`}
-          width="11"
-          height="11"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      </button>
-
-      {/* ─── Spotlight 2-Column Master-Detail Floating Popover ─── */}
-      {isOpen && (
-        <div ref={popoverRef} className={`model-spotlight-popover mobile-pane-${mobilePane}`} onKeyDown={handleKeyDown}>
-          <div className="model-spotlight-mobile-tabs" role="tablist" aria-label="Model selector view">
-            <button type="button" role="tab" aria-selected={mobilePane === 'models'} onClick={() => setMobilePane('models')}>Models</button>
-            <button type="button" role="tab" aria-selected={mobilePane === 'options'} onClick={() => setMobilePane('options')}>Options</button>
-          </div>
-          {/* ─── Left Column: Model List ─── */}
-          <div className="model-spotlight-left-pane">
-            {/* Search Header */}
-            <div className="model-spotlight-search-bar">
+  const popoverNode = isOpen ? (
+    <div
+      ref={popoverRef}
+      className={`model-spotlight-popover mobile-pane-${mobilePane} ${portal ? 'is-portal' : ''}`}
+      style={portal ? portalStyle : undefined}
+      onMouseDown={portal ? (e) => e.stopPropagation() : undefined}
+      onKeyDown={handleKeyDown}
+    >
+      <div className="model-spotlight-mobile-tabs" role="tablist" aria-label="Model selector view">
+        <button type="button" role="tab" aria-selected={mobilePane === 'models'} onClick={() => setMobilePane('models')}>Models</button>
+        <button type="button" role="tab" aria-selected={mobilePane === 'options'} onClick={() => setMobilePane('options')}>Options</button>
+      </div>
+      {/* ─── Left Column: Model List ─── */}
+      <div className="model-spotlight-left-pane">
+        {/* Search Header */}
+        <div className="model-spotlight-search-bar">
               <svg
                 className="search-icon"
                 width="13"
@@ -700,6 +764,16 @@ export default function ModelSelectorPopover({
                   </svg>
                 </button>
               )}
+              <button
+                type="button"
+                className="model-refresh-btn"
+                onClick={handleRefreshAllModels}
+                disabled={isRefreshingModels}
+                title={isRefreshingModels ? 'Refreshing available models...' : 'Refresh available models'}
+                aria-label="Refresh available models"
+              >
+                <RefreshCw size={12} className={isRefreshingModels ? 'is-spinning' : undefined} />
+              </button>
             </div>
 
             {/* Grouped Model List */}
@@ -999,7 +1073,97 @@ export default function ModelSelectorPopover({
             )}
           </div>
         </div>
+  ) : null
+
+  const chevronSvg = (
+    <svg
+      className={`model-selector-trigger-chevron ${isOpen ? 'open' : ''}`}
+      width="11"
+      height="11"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  )
+
+  return (
+    <div className={`model-selector-container ${triggerVariant !== 'default' ? `variant-${triggerVariant}` : ''}`}>
+      {triggerVariant === 'coop-card' || triggerVariant === 'coop-modal' ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          className={`coop-model-picker-trigger variant-${triggerVariant} ${isOpen ? 'active' : ''}`}
+          onClick={() => setIsOpen(!isOpen)}
+          disabled={disabled}
+          title={`${activeProviderSubtitle} · ${activeModel || 'None'}${activeThinking.enabled ? ` · ${formatEffortDisplay(activeThinking.effort)}` : ''}`}
+          aria-haspopup="listbox"
+          aria-expanded={isOpen}
+        >
+          <span className="coop-model-picker-logo">
+            <ProviderBrandIcon
+              provider={activeProvider}
+              model={activeModel}
+              customProviders={settingsConfig?.customProviders}
+              size={triggerVariant === 'coop-modal' ? 16 : 14}
+            />
+          </span>
+          <span className="coop-model-picker-text">
+            <span className="coop-model-picker-top">
+              <span className="coop-model-picker-name">{activeModelDisplay}</span>
+              {activeThinking.enabled && (
+                <span className="coop-effort-chip">
+                  {formatEffortDisplay(activeThinking.effort)}
+                </span>
+              )}
+            </span>
+            <span className="coop-model-picker-sub">{activeProviderSubtitle}</span>
+          </span>
+          {chevronSvg}
+        </button>
+      ) : (
+        <button
+          ref={triggerRef}
+          type="button"
+          className={`model-selector-trigger ${isOpen ? 'active' : ''}`}
+          onClick={() => setIsOpen(!isOpen)}
+          disabled={disabled}
+          title={`Model: ${activeModel || 'None'} (${activeProvider}${activeAuthBadge ? ` · ${activeAuthBadge.fullLabel}` : ''})`}
+          aria-haspopup="listbox"
+          aria-expanded={isOpen}
+        >
+          <span className="model-selector-trigger-icon">
+            {customLogoForProvider(activeProvider)
+              ? <img className="provider-brand-logo" src={customLogoForProvider(activeProvider)} alt="" aria-hidden="true" />
+              : <ProviderIcon provider={activeProvider} />}
+          </span>
+          <span className="model-selector-trigger-name">{activeModelDisplay}</span>
+          {(activeAuthBadge || activeThinking.enabled) && (
+            <span className="model-selector-trigger-meta">
+              {activeAuthBadge && (
+                <span
+                  className="model-selector-trigger-auth"
+                  title={`Authentication: ${activeAuthBadge.fullLabel}`}
+                >
+                  {activeAuthBadge.shortLabel}
+                </span>
+              )}
+              {activeThinking.enabled && (
+                <span className="model-selector-trigger-effort">
+                  {formatEffortDisplay(activeThinking.effort)}
+                </span>
+              )}
+            </span>
+          )}
+          {chevronSvg}
+        </button>
       )}
+
+      {popoverNode && (portal && typeof document !== 'undefined' ? createPortal(popoverNode, document.body) : popoverNode)}
     </div>
   )
 }

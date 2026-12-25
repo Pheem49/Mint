@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::api_error::{ApiError, EnsureSuccess};
 use crate::{MintConfig, PictureEntry};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -31,6 +32,8 @@ pub enum VideoGenError {
     MissingApiKey,
     #[error("API request failed: {0}")]
     Request(#[from] reqwest::Error),
+    #[error("API request failed: {0}")]
+    Api(#[from] ApiError),
     #[error("unexpected response structure: {0}")]
     UnexpectedResponse(String),
     #[error("video generation timed out")]
@@ -146,7 +149,8 @@ pub async fn generate_video(
             .header("x-goog-api-key", &api_key)
             .send()
             .await?
-            .error_for_status()?
+            .ensure_success()
+            .await?
             .json()
             .await?;
 
@@ -209,7 +213,8 @@ pub async fn generate_video(
         .header("x-goog-api-key", &api_key)
         .send()
         .await?
-        .error_for_status()?
+        .ensure_success()
+        .await?
         .bytes()
         .await?
         .to_vec();

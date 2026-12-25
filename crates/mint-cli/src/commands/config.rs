@@ -87,12 +87,8 @@ pub fn handle_config(command: ConfigCommand) -> Result<()> {
                         "slack": configured(&config, &["slackBotToken", "slackAppToken"]),
                         "line": configured(&config, &["lineChannelAccessToken", "lineChannelSecret"]),
                         "whatsappCloud": configured(&config, &["whatsappCloudAccessToken", "whatsappPhoneNumberId", "whatsappVerifyToken"]),
+                        "email": configured(&config, &["gmailClientId", "gmailClientSecret", "gmailRefreshToken"]),
                     },
-                    "plugins": {
-                        "gmail": configured(&config, &["gmailClientId", "gmailClientSecret", "gmailRefreshToken"]),
-                        "googleCalendar": configured(&config, &["googleCalendarClientId", "googleCalendarClientSecret", "googleCalendarRefreshToken"]),
-                        "notion": configured(&config, &["notionApiKey"]),
-                    }
                 }))?
             );
         }
@@ -153,9 +149,7 @@ pub enum AuthCommand {
     },
     /// Force-refresh the stored OAuth token for a provider.
     Refresh { provider: String },
-    /// Import an existing local CLI OAuth session (~/.codex/auth.json).
-    Import { provider: String },
-    /// Switch a provider's auth method (api_key | oauth | cli).
+    /// Switch a provider's auth method (api_key | cli; oauth for Gemini BYO Google Cloud).
     Mode { provider: String, method: String },
     /// Disconnect (and best-effort revoke) a stored Mint OAuth session for a provider.
     Logout { provider: String },
@@ -182,7 +176,6 @@ pub async fn handle_auth(command: Option<AuthCommand>) -> Result<()> {
             callback_url_or_code,
         } => format!("/auth complete {session_id} {callback_url_or_code}"),
         AuthCommand::Refresh { provider } => format!("/auth refresh {provider}"),
-        AuthCommand::Import { provider } => format!("/auth import {provider}"),
         AuthCommand::Mode { provider, method } => format!("/auth mode {provider} {method}"),
         AuthCommand::Logout { provider } => format!("/auth logout {provider}"),
         AuthCommand::Test { provider } => format!("/auth test {provider}"),

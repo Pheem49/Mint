@@ -50,6 +50,7 @@ export default function AgentsTab({
     setProvider(newProvider)
     if (newProvider === 'gemini') setModel(config.geminiModel || providerModels.gemini[0] || '')
     else if (newProvider === 'openai') setModel(config.openaiModel || providerModels.openai[0] || '')
+    else if (newProvider === 'opencode') setModel(config.opencodeModel || providerModels.opencode?.[0] || '')
     else if (newProvider === 'openrouter') setModel(config.openrouterModel || providerModels.openrouter[0] || '')
     else if (newProvider === 'deepseek') setModel(config.deepseekModel || providerModels.deepseek[0] || '')
     else if (newProvider === 'anthropic') setModel(config.anthropicModel || providerModels.anthropic[0] || '')
@@ -165,8 +166,16 @@ export default function AgentsTab({
   // Available providers for agent routing
   const availableProviders = [
     { value: 'gemini', label: 'Google Gemini', hasKey: true },
-    { value: 'openai', label: 'OpenAI', hasKey: !!config.openaiApiKey },
-    { value: 'anthropic', label: 'Anthropic Claude', hasKey: !!config.anthropicApiKey },
+    { value: 'openai', label: 'OpenAI', hasKey: !!config.openaiApiKey || config.openaiAuthMethod === 'cli' },
+    { value: 'anthropic', label: 'Anthropic Claude', hasKey: !!config.anthropicApiKey || config.anthropicAuthMethod === 'cli' },
+    {
+      value: 'opencode',
+      label: 'OpenCode',
+      hasKey:
+        (config.opencodeAuthMethod || 'cli') === 'api_key'
+          ? !!config.opencodeApiKey
+          : ((providerModels.opencode?.length ?? 0) > 0 || !!config.opencodeModel),
+    },
     { value: 'openrouter', label: 'OpenRouter', hasKey: !!config.openrouterApiKey },
     { value: 'deepseek', label: 'DeepSeek', hasKey: !!config.deepseekApiKey },
     { value: 'huggingface', label: 'Hugging Face', hasKey: !!config.hfApiKey },
@@ -191,6 +200,9 @@ export default function AgentsTab({
   } else if (provider === 'openai') {
     modelList = providerModels.openai
     defaultGeneralModel = config.openaiModel
+  } else if (provider === 'opencode') {
+    modelList = providerModels.opencode ?? []
+    defaultGeneralModel = config.opencodeModel
   } else if (provider === 'openrouter') {
     modelList = providerModels.openrouter
     defaultGeneralModel = config.openrouterModel

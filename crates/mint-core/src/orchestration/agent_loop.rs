@@ -72,6 +72,27 @@ fn record_external_cli_tool(
     });
 }
 
+tokio::task_local! {
+    static CURRENT_SYSTEM_PROMPT_OVERRIDE: Option<String>;
+}
+
+/// Scopes an extra system-prompt instruction (e.g. a Co-op agent persona) for
+/// the duration of `future` so `orchestrate_agent_loop` appends it directly to
+/// `active_system_prompt` without altering its public signature.
+pub async fn scope_system_prompt_override<F: std::future::Future>(
+    prompt: Option<String>,
+    future: F,
+) -> F::Output {
+    CURRENT_SYSTEM_PROMPT_OVERRIDE.scope(prompt, future).await
+}
+
+fn current_system_prompt_override() -> Option<String> {
+    CURRENT_SYSTEM_PROMPT_OVERRIDE
+        .try_with(|p| p.clone())
+        .ok()
+        .flatten()
+}
+
 /// Returns a boxed `dyn Future` trait object rather than being a plain
 /// `async fn` (whose return type would otherwise be an opaque, compiler-
 /// inferred type). This is required, not just a style choice: `execute_tool`
@@ -211,6 +232,9 @@ where
         // multi-agent collaboration can substitute) — matches how `system_prompt`
         // itself is only rebuilt on plan-mode transitions, not every step.
         let system_prompt_native = config.tool_calling_mode() == ToolCallingMode::Native;
+        let mut pending_cli_resume_prompt: Option<String> = (!system_prompt_native
+            && !resolved_task.trim().is_empty())
+        .then(|| format_followup_turn_cli_resume_prompt(&resolved_task, &root));
         let mut system_prompt = construct_system_prompt(
             config,
             &memory,
@@ -378,6 +402,14 @@ where
                     agent_instruction
                 ));
             }
+            if let Some(scoped_prompt) = current_system_prompt_override()
+                && !scoped_prompt.trim().is_empty()
+            {
+                active_system_prompt.push_str(&format!(
+                    "\n\nYour Co-op Persona & Instructions:\n{}",
+                    scoped_prompt.trim()
+                ));
+            }
 
             let tool_mode = active_config.tool_calling_mode();
             // Keep `active_system_prompt` byte-for-byte static in Native mode so the
@@ -404,9 +436,10 @@ where
                 }
             }
             // A finish can still be rejected after the provider finishes
-            // streaming when edited files have not been verified. Don't show
-            // that provisional summary to the user as if the run were done.
-            let allow_final_stream = reliability::completion("verified", "").is_ok();
+            // streaming when edited files have not been verified, and in
+            // plan_mode plain-text plan replies are promoted to `exit_plan_mode`
+            // (which renders the Proposed Plan card instead of raw Mint text).
+            let allow_final_stream = !plan_mode && reliability::completion("verified", "").is_ok();
 
             if tool_mode == ToolCallingMode::JsonPrompt
                 && active_config.ai_provider == "ollama"
@@ -421,6 +454,7 @@ where
                      agent runs.",
                         active_config.ollama_model
                     ),
+                    subagent: None,
                 });
             }
 
@@ -470,7 +504,7 @@ where
                             );
                         }
                     };
-                    run_control::run(stream_chat_with_network_retry(
+                    crate::chat::forward_cli_permissions(&mut approve, run_control::run(stream_chat_with_network_retry(
                         &active_config,
                         &ChatRequest {
                             message: String::new(),
@@ -482,7 +516,7 @@ where
                             document_attachment: None,
                             workspace_path: Some(root.to_string_lossy().into_owned()),
                             agent_id: None,
-                            plan_mode: false,
+                            plan_mode,
                             pinned_mcp_server: None,
                             messages: Some(native_messages.clone()),
                             tools: Some(tool_catalog(
@@ -501,7 +535,7 @@ where
                         false,
                         allow_final_stream,
                         &mut emit_stream_chunk,
-                    ))
+                    )))
                     .await?
                 }
             } else {
@@ -531,7 +565,7 @@ where
                             );
                         }
                     };
-                    run_control::run(stream_chat_with_network_retry(
+                    crate::chat::forward_cli_permissions(&mut approve, run_control::run(stream_chat_with_network_retry(
                         &active_config,
                         &ChatRequest {
                             message: observation.clone(),
@@ -543,11 +577,12 @@ where
                             document_attachment: None,
                             workspace_path: Some(root.to_string_lossy().into_owned()),
                             agent_id: None,
-                            plan_mode: false,
+                            plan_mode,
                             pinned_mcp_server: None,
                             messages: None,
                             tools: None,
                             temperature: active_config.temperature,
+                            cli_resume_prompt: pending_cli_resume_prompt.take(),
                             ..Default::default()
                         },
                         &thought_id,
@@ -557,7 +592,7 @@ where
                         true,
                         allow_final_stream,
                         &mut emit_stream_chunk,
-                    ))
+                    )))
                     .await?
                 }
             };
@@ -579,9 +614,10 @@ where
                 if let Some(reason) = &response.fallback_reason {
                     progress(AgentProgress::Thought {
                         thought: format!(
-                            "⚠️ Switched provider: {reason} — continuing with {}.",
+                            "⚠ Switched provider: {reason} — continuing with {}.",
                             response.provider
                         ),
+                        subagent: None,
                     });
                 }
             }
@@ -615,6 +651,7 @@ where
                 trajectory.push(format_trajectory_step(step, "", "mod_authoring_recovery", instruction));
                 progress(AgentProgress::Thought {
                     thought: "Mod preparation reached the provider output limit; continuing with the authoring tools.".into(),
+                    subagent: None,
                 });
                 continue 'steps;
             }
@@ -708,7 +745,7 @@ where
                                 document_attachment: None,
                                 workspace_path: None,
                                 agent_id: None,
-                                plan_mode: false,
+                                plan_mode,
                                 pinned_mcp_server: None,
                                 messages: None,
                                 tools: None,
@@ -749,6 +786,7 @@ where
                     id: Some(thought_id.clone()),
                     thought: t.trim().to_owned(),
                     elapsed_ms: Some(thought_started.elapsed().as_millis() as u64),
+                    subagent: None,
                 });
                 extended_emitted = true;
             }
@@ -785,8 +823,13 @@ where
                 invalid_tool_calls.observe_completed(&completed);
                 step_tool_results.extend(completed);
             } else {
-                for (call_id, decision) in decisions {
+                for (call_id, mut decision) in decisions {
                     if run_control::cancelled() { turn.interrupt(); return Err(OrchestrationError::Agent("Agent turn canceled by user".into())); }
+                    let promoted_plan_exit = promote_plan_mode_finish_if_needed(
+                        plan_mode,
+                        provider_truncated_response(response.stop_reason.as_deref()),
+                        &mut decision,
+                    );
                     let d_thought = decision.thought.trim();
                     if !fast_mode && !d_thought.is_empty() {
                         let already_extended = extended_emitted
@@ -797,10 +840,12 @@ where
                                     id: Some(thought_id.clone()),
                                     thought: d_thought.to_owned(),
                                     elapsed_ms: Some(thought_started.elapsed().as_millis() as u64),
+                                    subagent: None,
                                 });
                             } else {
                                 progress(AgentProgress::Thought {
                                     thought: d_thought.to_owned(),
+                                    subagent: None,
                                 });
                             }
                         }
@@ -817,6 +862,7 @@ where
                                 id: Some(thought_id.clone()),
                                 thought: th,
                                 elapsed_ms: Some(thought_started.elapsed().as_millis() as u64),
+                                subagent: None,
                             });
                         }
                         let mut summary = cleaned_summary.trim().to_owned();
@@ -830,6 +876,11 @@ where
                                 &decision.action,
                                 err_msg,
                             ));
+                            if tool_mode == ToolCallingMode::JsonPrompt {
+                                pending_cli_resume_prompt = Some(format!(
+                                    "Your finish action was rejected:\n{err_msg}\n\nPlease address this and return the next JSON action."
+                                ));
+                            }
                             rebuild_observation(task, &root, &trajectory, &mut observation);
                             reject_native_finish(
                                 tool_mode,
@@ -847,6 +898,11 @@ where
                             Ok(status) => status,
                             Err(error) => {
                                 trajectory.push(format_trajectory_step(step, &decision.thought, &decision.action, &error));
+                                if tool_mode == ToolCallingMode::JsonPrompt {
+                                    pending_cli_resume_prompt = Some(format!(
+                                        "Your finish action was rejected:\n{error}\n\nPlease address this and return the next JSON action."
+                                    ));
+                                }
                                 rebuild_observation(task, &root, &trajectory, &mut observation);
                                 reject_native_finish(tool_mode, &mut native_messages, &response.text, &error);
                                 continue 'steps;
@@ -998,7 +1054,10 @@ where
                             &decision.input,config,chat_id,&mut mcp_review,&mut approve,&mut progress,
                         ).await? {
                             if preparation.status == crate::mcp_result::ToolStatus::Cancelled || run_control::cancelled() {
-                                progress(AgentProgress::Thought{thought:preparation.text.clone()});
+                                progress(AgentProgress::Thought {
+                                    thought: preparation.text.clone(),
+                                    subagent: None,
+                                });
                                 turn.interrupt();return Err(OrchestrationError::Agent(preparation.text));
                             }
                             trajectory.push(format_trajectory_step(step,&decision.thought,&decision.action,&preparation.text));
@@ -1080,6 +1139,7 @@ where
                                             reason.as_str()
                                         }
                                     ),
+                                    subagent: None,
                                 });
                                 "Plan mode is now ON. Investigate read-only (list_files, read_file, search_code, etc.) and once you have a clear implementation plan, call exit_plan_mode with the full plan; the user will approve or reject it.".to_string()
                             }
@@ -1097,32 +1157,102 @@ where
                     } else if decision.action == "exit_plan_mode" {
                         let plan_text = decision.input.plan.trim().to_owned();
                         match approve(&AgentApproval::ExitPlanMode {
-                    plan: plan_text.clone(),
-                }) {
-                    Ok(ApprovalOutcome::Approved) => {
-                        plan_mode = false;
-                        system_prompt = construct_system_prompt(
-                            config,
-                            &memory,
-                            chat_id,
-                            plan_mode,
-                            system_prompt_native,
-                            user_name,
-                            pinned_mcp_server,
-                        );
-                        "Plan approved by the user. Plan mode is now OFF — write_file, apply_patch, run_shell, and other previously blocked tools are now available. Proceed with implementing the plan.".to_string()
-                    }
-                    Ok(ApprovalOutcome::Denied) => {
-                        "The user rejected this plan. Plan mode is still ON. Continue investigating or revise the plan, then call exit_plan_mode again when ready.".to_string()
-                    }
-                    Ok(ApprovalOutcome::Intercepted(feedback)) => {
-                        format!(
-                            "The user did not approve the plan yet and left this feedback: {}\n\nPlan mode is still ON. Revise the plan accordingly and call exit_plan_mode again when ready.",
-                            feedback
-                        )
-                    }
-                    Err(error) => format!("Error requesting plan approval: {}", error),
-                }
+                            plan: plan_text.clone(),
+                        }) {
+                            Ok(ApprovalOutcome::Approved) => {
+                                plan_mode = false;
+                                system_prompt = construct_system_prompt(
+                                    config,
+                                    &memory,
+                                    chat_id,
+                                    plan_mode,
+                                    system_prompt_native,
+                                    user_name,
+                                    pinned_mcp_server,
+                                );
+                                if tool_mode == ToolCallingMode::Native {
+                                    "Plan approved by the user. Plan mode is now OFF — write_file, apply_patch, run_shell, and other previously blocked tools are now available. Proceed with implementing the plan.".to_string()
+                                } else {
+                                    format!(
+                                        "Plan approved by the user. Plan mode is now OFF — write_file, apply_patch, run_shell, and other previously blocked tools are now available. Implement the approved plan below now:\n\n{plan_text}"
+                                    )
+                                }
+                            }
+                            Ok(ApprovalOutcome::Denied) => {
+                                if promoted_plan_exit {
+                                    let kept_notice = "Plan kept for review. Plan mode remains active.";
+                                    progress(AgentProgress::ToolEnd {
+                                        elapsed_ms: None,
+                                        call_id: Some(activity_call_id),
+                                        status: Some(crate::integrations::mcp_result::ToolStatus::Success),
+                                        action: decision.action.clone(),
+                                        input: tool_progress_input(&root, &decision),
+                                        result: kept_notice.to_string(),
+                                        subagent: None,
+                                    });
+                                    let summary = "Plan presented above. Plan mode is still active — reply with edits or run `/plan off` when ready.".to_string();
+                                    on_chunk(summary.clone());
+                                    trajectory_run.finish(
+                                        "VERIFIED".to_string(),
+                                        turn_total_tokens,
+                                        started_at.elapsed().as_secs_f64(),
+                                        files_created.iter().cloned().collect(),
+                                        files_modified.iter().cloned().collect(),
+                                    );
+                                    let run_summary = RunTelemetrySummary {
+                                        run_id: run_id.clone(),
+                                        task: task.to_string(),
+                                        outcome: "VERIFIED".to_string(),
+                                        total_tokens: turn_total_tokens as usize,
+                                        tool_calls_count: executed_tools.len(),
+                                        files_changed: files_created
+                                            .iter()
+                                            .chain(files_modified.iter())
+                                            .cloned()
+                                            .collect(),
+                                        files_created: files_created.into_iter().collect(),
+                                        duration_secs: started_at.elapsed().as_secs_f64(),
+                                        tool_timeline: executed_tools.clone(),
+                                        retries_count: executed_tools.iter().filter(|t| t.retried).count(),
+                                        trajectory: Some(trajectory_run),
+                                    };
+                                    let _ = execute_mod_requests(&root, chat_id, config, plan_mode, &mut approve, &mut progress, None).await;
+                                    progress(AgentProgress::RunCompleted { summary: run_summary });
+                                    turn.complete_with_summary(
+                                        &summary,
+                                        &final_provider,
+                                        &final_model,
+                                        final_fallback.as_deref(),
+                                    )?;
+                                    return Ok(AgentResult {
+                                        provider: final_provider,
+                                        model: final_model,
+                                        summary,
+                                        verification: String::new(),
+                                        completion_status: "verified".to_string(),
+                                        fallback: final_fallback,
+                                        fallback_reason: final_fallback_reason,
+                                        total_tokens: turn_total_tokens,
+                                        input_tokens: last_input_tokens,
+                                        generated_tokens: turn_generated_tokens,
+                                    });
+                                }
+                                "The user rejected this plan. Plan mode is still ON. Continue investigating or revise the plan, then call exit_plan_mode again when ready.".to_string()
+                            }
+                            Ok(ApprovalOutcome::Intercepted(feedback)) => {
+                                if tool_mode == ToolCallingMode::Native {
+                                    format!(
+                                        "The user did not approve the plan yet and left this feedback: {}\n\nPlan mode is still ON. Revise the plan accordingly and call exit_plan_mode again when ready.",
+                                        feedback
+                                    )
+                                } else {
+                                    format!(
+                                        "Previous proposed plan:\n{plan_text}\n\nThe user did not approve the plan yet and left this feedback: {feedback}\n\nPlan mode is still ON. Revise the plan accordingly and present the updated plan."
+                                    )
+                                }
+                            }
+                            Err(error) => format!("Error requesting plan approval: {}", error),
+                        }
                     } else if plan_mode && !plan_mode_allows(&decision.action, &decision.input) {
                         format!(
                             "Blocked: '{}' is not available in plan mode (read-only investigation only). Call exit_plan_mode with your proposed plan once you are ready to implement it; the user will approve or reject it.",
@@ -1152,6 +1282,7 @@ where
                                 action_succeeded = false;
                                 progress(AgentProgress::Thought {
                                     thought: format!("[Stuck-Loop Guard] Intercepted repeated call to '{action}': {reason}"),
+                                    subagent: None,
                                 });
                                 instruction.clone()
                             }
@@ -1417,6 +1548,11 @@ where
                     });
 
                     consecutive_finish_rejections = 0;
+                    if decision.action == "ask_user" && success {
+                        pending_cli_resume_prompt = Some(format!(
+                            "The user responded to your question(s):\n{final_result}\n\nPlease continue with the task using the user's answer(s)."
+                        ));
+                    }
                     step_tool_results.push(ToolResultEntry {
                         call_id, action:decision.action.clone(), input:serde_json::to_value(&decision.input).unwrap_or(Value::Null),
                         text:final_result, status:outcome_status.unwrap_or(if success {crate::mcp_result::ToolStatus::Success}else{crate::mcp_result::ToolStatus::Failed}),
@@ -1441,12 +1577,18 @@ where
             match repeated_failures.observe(step, &mut step_tool_results) {
                 Ok(warnings) => {
                     for warning in warnings {
-                        progress(AgentProgress::Thought { thought: warning.clone() });
+                        progress(AgentProgress::Thought {
+                            thought: warning.clone(),
+                            subagent: None,
+                        });
                         trajectory.push(format!("Step {step} loop warning: {warning}"));
                     }
                 }
                 Err(error) => {
-                    progress(AgentProgress::Thought { thought: error.to_string() });
+                    progress(AgentProgress::Thought {
+                        thought: error.to_string(),
+                        subagent: None,
+                    });
                     return Err(error);
                 }
             }
@@ -1500,6 +1642,13 @@ where
                 }
             }
 
+            if tool_mode == ToolCallingMode::JsonPrompt
+                && pending_cli_resume_prompt.is_none()
+                && !step_tool_results.is_empty()
+            {
+                pending_cli_resume_prompt =
+                    Some(format_step_cli_resume_prompt(step, &step_tool_results));
+            }
             rebuild_observation(task, &root, &trajectory, &mut observation);
         }
 
@@ -1507,6 +1656,7 @@ where
             thought: format!(
                 "[Step Limit Reached] Reached maximum allowed steps ({max_steps}). Synthesizing final findings for user..."
             ),
+            subagent: None,
         });
 
         let (wrapup_config, _, _, _) = resolve_agent_config(config, agent_id, &trajectory);
@@ -1545,7 +1695,8 @@ where
                 document_attachment: None,
                 workspace_path: Some(root.to_string_lossy().into_owned()),
                 agent_id: None,
-                plan_mode: false,
+                // CLI providers have native tools; a summary must not run them.
+plan_mode: true,
                 pinned_mcp_server: None,
                 messages: Some(final_native),
                 tools: None,
@@ -1578,7 +1729,8 @@ where
                 document_attachment: None,
                 workspace_path: Some(root.to_string_lossy().into_owned()),
                 agent_id: None,
-                plan_mode: false,
+                // CLI providers have native tools; a summary must not run them.
+plan_mode: true,
                 pinned_mcp_server: None,
                 messages: None,
                 tools: None,
@@ -1658,11 +1810,13 @@ where
             generated_tokens: turn_generated_tokens,
         });
         })).await;
-            if agent_result.is_err() && !turn.finished {
+            if let Err(ref error) = agent_result
+                && !turn.finished
+            {
                 if run_control::cancelled() {
                     turn.interrupt();
                 } else {
-                    turn.fail();
+                    turn.fail_with_reason(&error.to_string());
                 }
             }
             let mut mod_turn_end = mod_usage.finish();
@@ -1732,10 +1886,49 @@ pub(super) async fn dispatch_swarm(
     config: &MintConfig,
     parent_chat_id: &str,
     tasks: Vec<crate::swarm::SwarmTask>,
+    background: bool,
     approve_cb: &mut (dyn FnMut(&AgentApproval) -> Result<ApprovalOutcome, String> + Send),
     progress: &mut (dyn FnMut(AgentProgress) + Send),
 ) -> Result<String, OrchestrationError> {
     let (is_plan_mode, _) = crate::mods::turn_policy(root, parent_chat_id);
+
+    if background {
+        let spawned = crate::swarm::SUBAGENT_MANAGER.spawn_background_batch(
+            parent_chat_id,
+            root,
+            config,
+            tasks,
+            is_plan_mode,
+        );
+        if spawned.is_empty() {
+            return Err(OrchestrationError::Agent(
+                "dispatch_agents(background=true) had no valid tasks to spawn".into(),
+            ));
+        }
+        let mut lines = Vec::new();
+        for snap in &spawned {
+            progress(AgentProgress::SubagentStarted {
+                subagent: snap.label.clone(),
+                profile: snap.profile.clone(),
+                task: snap.task.clone(),
+                subagent_id: Some(snap.subagent_id.clone()),
+                background: true,
+            });
+            lines.push(format!(
+                "- Started background subagent '{}' (subagentId: `{}`, profile: {})",
+                snap.label, snap.subagent_id, snap.profile
+            ));
+        }
+        return Ok(format!(
+            "Launched {} background subagent(s):\n{}\n\n\
+             They are running asynchronously in the background. You may report status to the user now; \
+             completed subagents will automatically report back when finished, or use `manage_subagent` \
+             to check/steer/stop them individually.",
+            spawned.len(),
+            lines.join("\n")
+        ));
+    }
+
     let effective_cap = crate::swarm::effective_max_parallel(Some(config.swarm_max_parallel));
     let profiles = |name: &str| crate::subagents::find_subagent(name, Some(root));
     let ctx = crate::swarm::BatchCtx {
@@ -1756,17 +1949,8 @@ pub(super) async fn dispatch_swarm(
                 sub_config.ai_provider = provider.clone();
             }
             if let Some(model) = &run.model {
-                match sub_config.ai_provider.as_str() {
-                    "anthropic" => sub_config.anthropic_model = model.clone(),
-                    "openai" => sub_config.openai_model = model.clone(),
-                    "openrouter" => sub_config.openrouter_model = model.clone(),
-                    "deepseek" => sub_config.deepseek_model = model.clone(),
-                    "huggingface" => sub_config.hf_model = model.clone(),
-                    "local_openai" => sub_config.local_model_name = model.clone(),
-                    "ollama" => sub_config.ollama_model = model.clone(),
-                    "gemini" => sub_config.gemini_model = model.clone(),
-                    _ => {}
-                }
+                let provider = sub_config.ai_provider.clone();
+                sub_config.set_model_for_provider(&provider, model);
             }
 
             let allows_run_shell = run.permissions.allows("run_shell");
@@ -1793,50 +1977,30 @@ pub(super) async fn dispatch_swarm(
             );
             let run_chat_id = run.chat_id.clone();
             let permissions = run.permissions.clone();
+            let started = std::time::Instant::now();
+
+            crate::swarm::SUBAGENT_MANAGER.register_sync_session(
+                run_chat_id.clone(),
+                parent_chat_id.to_string(),
+                subagent_label.clone(),
+                run.profile.clone(),
+                run.instruction.clone(),
+                run.system_prompt.clone(),
+                root.to_path_buf(),
+                permissions.clone(),
+                run.provider.clone(),
+                run.model.clone(),
+                run.sandbox.clone(),
+            );
 
             let steps_counter = std::sync::atomic::AtomicU32::new(1);
+            let mgr_chat_id = run_chat_id.clone();
             let mut nested_progress = |event: AgentProgress| {
                 if matches!(event, AgentProgress::ToolStart { .. }) {
                     steps_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
-                let tagged = match event {
-                    AgentProgress::ToolStart {
-                        action,
-                        input,
-                        call_id,
-                        ..
-                    } => AgentProgress::ToolStart {
-                        call_id,
-                        action,
-                        input,
-                        subagent: Some(subagent_label.clone()),
-                    },
-                    AgentProgress::ToolEnd {
-                        elapsed_ms,
-                        action,
-                        input,
-                        result,
-                        call_id,
-                        status,
-                        ..
-                    } => AgentProgress::ToolEnd {
-                        elapsed_ms,
-                        call_id,
-                        status,
-                        action,
-                        input,
-                        result,
-                        subagent: Some(subagent_label.clone()),
-                    },
-                    AgentProgress::ContextCompaction {
-                        status, message, ..
-                    } => AgentProgress::ContextCompaction {
-                        status,
-                        message,
-                        subagent: Some(subagent_label.clone()),
-                    },
-                    other => other,
-                };
+                let tagged = crate::swarm::tag_subagent_progress(event, &subagent_label);
+                crate::swarm::SUBAGENT_MANAGER.record_progress(&mgr_chat_id, tagged.clone());
                 emitter.progress(tagged);
             };
 
@@ -1856,7 +2020,7 @@ pub(super) async fn dispatch_swarm(
                 None,
                 None,
                 None,
-                true,
+                false, // enable extended thinking so subagent Thinking streams live!
                 false,
                 &mut nested_approve,
                 &mut nested_progress,
@@ -1869,12 +2033,40 @@ pub(super) async fn dispatch_swarm(
                 crate::docker_sandbox::stop_session(&run_chat_id);
             }
 
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let steps = steps_counter.load(std::sync::atomic::Ordering::Relaxed);
             match res {
-                Ok(agent_result) => Ok(crate::swarm::RunnerOutput {
-                    text: agent_result.summary,
-                    steps: steps_counter.load(std::sync::atomic::Ordering::Relaxed),
-                }),
-                Err(err) => Err(err.to_string()),
+                Ok(agent_result) => {
+                    crate::swarm::SUBAGENT_MANAGER.finish_sync_session(
+                        &run_chat_id,
+                        crate::swarm::AgentStatus::Completed,
+                        elapsed_ms,
+                        steps,
+                        &agent_result.summary,
+                    );
+                    Ok(crate::swarm::RunnerOutput {
+                        text: agent_result.summary,
+                        steps,
+                    })
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let status = if msg.to_ascii_lowercase().contains("canceled")
+                        || msg.to_ascii_lowercase().contains("cancelled")
+                    {
+                        crate::swarm::AgentStatus::Cancelled
+                    } else {
+                        crate::swarm::AgentStatus::Failed
+                    };
+                    crate::swarm::SUBAGENT_MANAGER.finish_sync_session(
+                        &run_chat_id,
+                        status,
+                        elapsed_ms,
+                        steps,
+                        &msg,
+                    );
+                    Err(msg)
+                }
             }
         })
     };
@@ -1886,4 +2078,182 @@ pub(super) async fn dispatch_swarm(
 
     let outcomes = crate::swarm::run_batch(&ctx, tasks, runner, &mut on_event).await;
     Ok(crate::swarm::format_batch_result(&outcomes))
+}
+
+/// Promotes a plain-text `finish` reply produced while `plan_mode` is active
+/// (such as from CLI bridges like `agy`, `claude`, `codex`, or `opencode` that
+/// don't expose Mint's `exit_plan_mode` tool) into an `exit_plan_mode` decision
+/// so all UIs render the `Proposed Plan` card and the Approve / Feedback / Keep
+/// prompt. Skips promotion when the provider cut the reply off at its
+/// output-length limit so incomplete responses keep their truncation notice
+/// instead of being presented as a complete plan for approval.
+fn promote_plan_mode_finish_if_needed(
+    plan_mode: bool,
+    provider_truncated: bool,
+    decision: &mut AgentDecision,
+) -> bool {
+    if !plan_mode || provider_truncated || decision.action != "finish" {
+        return false;
+    }
+    let (inline_thought, cleaned) = crate::chat::extract_think_tag(decision.input.summary.trim());
+    let plan = cleaned.trim();
+    if plan.is_empty() {
+        return false;
+    }
+    if decision.thought.trim().is_empty()
+        && let Some(th) = inline_thought
+    {
+        decision.thought = th;
+    }
+    decision.action = "exit_plan_mode".to_string();
+    decision.input.plan = plan.to_string();
+    decision.input.summary.clear();
+    true
+}
+
+#[cfg(test)]
+mod plan_mode_promotion_tests {
+    use super::*;
+
+    #[test]
+    fn promotes_non_empty_finish_to_exit_plan_mode_only_when_plan_mode_active() {
+        let mut decision = AgentDecision {
+            thought: String::new(),
+            action: "finish".into(),
+            input: AgentInput {
+                summary: "## Plan\n1. Update SEO\n2. Verify build".into(),
+                ..AgentInput::default()
+            },
+        };
+        assert!(!promote_plan_mode_finish_if_needed(
+            false,
+            false,
+            &mut decision
+        ));
+        assert_eq!(decision.action, "finish");
+
+        assert!(promote_plan_mode_finish_if_needed(
+            true,
+            false,
+            &mut decision
+        ));
+        assert_eq!(decision.action, "exit_plan_mode");
+        assert_eq!(
+            decision.input.plan,
+            "## Plan\n1. Update SEO\n2. Verify build"
+        );
+        assert!(decision.input.summary.is_empty());
+    }
+
+    #[test]
+    fn does_not_promote_truncated_finish_in_plan_mode() {
+        let mut decision = AgentDecision {
+            thought: String::new(),
+            action: "finish".into(),
+            input: AgentInput {
+                summary: "An incomplete draft...\n\n[System note: output-length limit]".into(),
+                ..AgentInput::default()
+            },
+        };
+        assert!(!promote_plan_mode_finish_if_needed(
+            true,
+            true,
+            &mut decision
+        ));
+        assert_eq!(decision.action, "finish");
+        assert!(decision.input.summary.contains("output-length limit"));
+        assert!(decision.input.plan.is_empty());
+    }
+
+    #[test]
+    fn does_not_promote_empty_finish_or_non_finish_actions() {
+        let mut empty_finish = AgentDecision {
+            thought: String::new(),
+            action: "finish".into(),
+            input: AgentInput::default(),
+        };
+        assert!(!promote_plan_mode_finish_if_needed(
+            true,
+            false,
+            &mut empty_finish
+        ));
+        assert_eq!(empty_finish.action, "finish");
+
+        let mut read_action = AgentDecision {
+            thought: String::new(),
+            action: "read_file".into(),
+            input: AgentInput {
+                path: "Cargo.toml".into(),
+                ..AgentInput::default()
+            },
+        };
+        assert!(!promote_plan_mode_finish_if_needed(
+            true,
+            false,
+            &mut read_action
+        ));
+        assert_eq!(read_action.action, "read_file");
+    }
+
+    #[test]
+    fn formats_incremental_step_and_followup_cli_resume_prompts() {
+        let followup = format_followup_turn_cli_resume_prompt(
+            "Add edit icons to title and description",
+            Path::new("/tmp/proj"),
+        );
+        assert!(followup.contains("Add edit icons to title and description"));
+        assert!(followup.contains("plain Markdown"));
+        assert!(!followup.contains("Return exactly one JSON object"));
+
+        let results = vec![
+            ToolResultEntry {
+                call_id: "call_1".into(),
+                action: "read_file".into(),
+                input: serde_json::json!({"path": "app.js"}),
+                text: "1: console.log('hi')".into(),
+                status: crate::mcp_result::ToolStatus::Success,
+            },
+            ToolResultEntry {
+                call_id: "call_2".into(),
+                action: "search_code".into(),
+                input: serde_json::json!({"query": "desc-edit"}),
+                text: "app.css:2540: .desc-edit".into(),
+                status: crate::mcp_result::ToolStatus::Success,
+            },
+        ];
+        let step_prompt = format_step_cli_resume_prompt(3, &results);
+        assert!(step_prompt.contains("Step 3 tool result(s)"));
+        assert!(step_prompt.contains("Action: read_file"));
+        assert!(step_prompt.contains("Action: search_code"));
+        assert!(step_prompt.contains("plain Markdown"));
+        assert!(!step_prompt.contains("Return exactly one JSON object"));
+    }
+}
+
+/// Concise follow-up prompt used when resuming an existing native CLI session
+/// across consecutive user turns in the same chat.
+fn format_followup_turn_cli_resume_prompt(task: &str, root: &Path) -> String {
+    format!(
+        "New user message in this conversation (Workspace: {}):\n{}\n\n\
+         Continue using the files and context already in this session — avoid re-reading files \
+         unless they may have changed. Use your own native tools as needed and reply directly in \
+         plain Markdown (or emit a Mint JSON action only for Mint-only tools like ask_user).",
+        root.display(),
+        task.trim()
+    )
+}
+
+/// Concise incremental prompt used when resuming an existing native CLI session
+/// between consecutive agent-loop steps, sending only the new tool output(s).
+fn format_step_cli_resume_prompt(step: usize, results: &[ToolResultEntry]) -> String {
+    let mut out = format!("Step {step} tool result(s):\n");
+    for entry in results {
+        out.push_str(&format!("\n- Action: {}\n{}\n", entry.action, entry.text));
+    }
+    out.push_str(
+        "\nProceed using these results and the context already in this session. \
+         Use your own native tools as needed and reply directly in plain Markdown when done \
+         (or emit a Mint JSON action only for Mint-only tools like ask_user).",
+    );
+    out
 }

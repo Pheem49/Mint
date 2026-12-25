@@ -307,23 +307,6 @@ pub(in crate::orchestration) async fn execute(
     progress: &mut (dyn FnMut(AgentProgress) + Send),
 ) -> Result<String, OrchestrationError> {
     match action {
-        "run_plugin" => {
-            let name = required(&input.name, "name")?;
-            let instruction = required(&input.instruction, "instruction")?;
-            let approved = approve_cb(&AgentApproval::RunPlugin {
-                name: name.to_owned(),
-                instruction: instruction.to_owned(),
-            })
-            .map_err(OrchestrationError::Agent)?;
-
-            match approved {
-                ApprovalOutcome::Approved => Ok(execute_native_plugin(config, name, instruction)
-                    .await
-                    .map_err(|e| OrchestrationError::Agent(e.to_string()))?),
-                ApprovalOutcome::Denied => Ok(format!("User denied plugin execution: {}", name)),
-                ApprovalOutcome::Intercepted(obs) => Ok(obs),
-            }
-        }
         "dispatch_agents" | "dispatch_subagent" => {
             let tasks: Vec<crate::swarm::SwarmTask> = if !input.tasks.is_empty() {
                 input.tasks.iter().cloned().map(Into::into).collect()
@@ -342,7 +325,101 @@ pub(in crate::orchestration) async fn execute(
                     "dispatch_agents requires at least one task with an 'instruction'".into(),
                 ));
             };
-            dispatch_swarm(root, config, chat_id, tasks, approve_cb, progress).await
+            dispatch_swarm(
+                root,
+                config,
+                chat_id,
+                tasks,
+                input.background,
+                approve_cb,
+                progress,
+            )
+            .await
+        }
+        "manage_subagent" => {
+            let op = input.operation.trim().to_ascii_lowercase();
+            let target = if !input.subagent_id.trim().is_empty() {
+                input.subagent_id.trim()
+            } else {
+                input.name.trim()
+            };
+            match op.as_str() {
+                "status" | "list" | "" => {
+                    let list = crate::swarm::SUBAGENT_MANAGER.list_for_chat(chat_id);
+                    if list.is_empty() {
+                        Ok("No active or recent subagents in this chat.".into())
+                    } else {
+                        let lines: Vec<String> = list
+                            .iter()
+                            .map(|s| {
+                                format!(
+                                    "- {} [{}] (id: {}, profile: {}, elapsed: {}ms, queued: {}): {}",
+                                    s.label,
+                                    s.status,
+                                    s.subagent_id,
+                                    s.profile,
+                                    s.elapsed_ms,
+                                    s.queued_count,
+                                    if s.summary_preview.is_empty() {
+                                        s.task.chars().take(120).collect::<String>()
+                                    } else {
+                                        s.summary_preview.clone()
+                                    }
+                                )
+                            })
+                            .collect();
+                        Ok(lines.join("\n"))
+                    }
+                }
+                "stop" | "cancel" => {
+                    if target.is_empty() {
+                        return Err(OrchestrationError::Agent(
+                            "manage_subagent(stop) requires 'subagentId'".into(),
+                        ));
+                    }
+                    let resolved_id = crate::swarm::SUBAGENT_MANAGER
+                        .find_by_label_or_id(chat_id, target)
+                        .map(|d| d.snapshot.subagent_id)
+                        .unwrap_or_else(|| target.to_string());
+                    let stopped = crate::swarm::SUBAGENT_MANAGER.stop(&resolved_id);
+                    Ok(if stopped {
+                        format!("Stopped subagent '{target}' ({resolved_id}).")
+                    } else {
+                        format!("Subagent '{target}' was not running.")
+                    })
+                }
+                "message" | "send" => {
+                    if target.is_empty() {
+                        return Err(OrchestrationError::Agent(
+                            "manage_subagent(message) requires 'subagentId'".into(),
+                        ));
+                    }
+                    let msg = if !input.message.trim().is_empty() {
+                        input.message.trim()
+                    } else {
+                        input.instruction.trim()
+                    };
+                    if msg.is_empty() {
+                        return Err(OrchestrationError::Agent(
+                            "manage_subagent(message) requires 'message'".into(),
+                        ));
+                    }
+                    let resolved_id = crate::swarm::SUBAGENT_MANAGER
+                        .find_by_label_or_id(chat_id, target)
+                        .map(|d| d.snapshot.subagent_id)
+                        .unwrap_or_else(|| target.to_string());
+                    let snap = crate::swarm::SUBAGENT_MANAGER
+                        .send_message(&resolved_id, "parent", msg, config)
+                        .map_err(OrchestrationError::Agent)?;
+                    Ok(format!(
+                        "Delivered message to subagent '{}' ({}) — status: {}, queued: {}.",
+                        snap.label, snap.subagent_id, snap.status, snap.queued_count
+                    ))
+                }
+                other => Err(OrchestrationError::Agent(format!(
+                    "Unknown manage_subagent operation '{other}'. Expected 'status', 'message', or 'stop'."
+                ))),
+            }
         }
         "mcp_tool" | "mcp_list_tools" => execute_mcp_outcome(
             action,

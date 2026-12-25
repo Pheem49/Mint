@@ -6,16 +6,22 @@ use crate::MintConfig;
 
 mod anthropic;
 mod cli_bridge;
+mod cli_subagents;
 mod custom;
 mod gemini;
 mod ollama;
 mod openai;
+mod openai_responses;
+mod opencode;
 mod streaming;
 
 #[cfg(test)]
 mod tests;
 
 use anthropic::*;
+pub(crate) use cli_bridge::{
+    clear_cli_session_for_chat, forward_cli_permissions, generate_agy_image,
+};
 use custom::*;
 pub(crate) use gemini::gemini_sanitize_schema;
 use gemini::*;
@@ -25,6 +31,13 @@ pub use ollama::{
     parse_parameter_size_millions,
 };
 use openai::*;
+pub use opencode::{
+    OPENCODE_ZEN_DEFAULT_MODEL, OPENCODE_ZEN_MODELS_URL, OpenCodeZenModelInfo, OpenCodeZenProtocol,
+    fetch_opencode_zen_models_cached, invalidate_opencode_zen_models_cache,
+    is_opencode_zen_free_model, normalize_opencode_zen_model_id, opencode_zen_context_window,
+    resolve_opencode_zen_route,
+};
+use opencode::{call_opencode, stream_opencode_reply};
 
 /// Provider-neutral pieces produced while a model response is still arriving.
 /// Callers never need to know which vendor-specific field carried the data.
@@ -48,6 +61,7 @@ pub enum ChatStreamEvent {
         call_id: String,
         action: String,
         input: Value,
+        subagent: Option<String>,
     },
     /// A tool finished executing inside an external CLI agent subprocess.
     ExternalToolEnd {
@@ -57,6 +71,22 @@ pub enum ChatStreamEvent {
         result: String,
         success: bool,
         elapsed_ms: Option<u64>,
+        subagent: Option<String>,
+    },
+    /// A subagent was spawned by an external CLI agent subprocess (e.g. `agy`
+    /// `invoke_subagent` or `claude` `Agent`/`Task`).
+    ExternalSubagentStarted {
+        subagent: String,
+        profile: String,
+        task: String,
+    },
+    /// A subagent spawned by an external CLI agent subprocess finished.
+    ExternalSubagentFinished {
+        subagent: String,
+        status: String,
+        elapsed_ms: u64,
+        steps: u32,
+        summary_preview: String,
     },
     /// A per-step reasoning summary emitted by an external CLI agent subprocess
     /// so UIs interleave `Thought · Xs` between tool calls.
@@ -64,6 +94,19 @@ pub enum ChatStreamEvent {
         id: String,
         thought: String,
         elapsed_ms: Option<u64>,
+    },
+    /// An intermediate status/progress message emitted by an external CLI agent
+    /// between tool calls (e.g. `agy` narrating what it is about to do next),
+    /// surfaced inline in the activity timeline instead of glued onto the final reply.
+    ExternalStatusNote {
+        text: String,
+    },
+    /// Context compaction lifecycle emitted by an external CLI subprocess
+    /// (`claude`, `codex`, `agy`, `opencode`) so Mint UIs show the native
+    /// `Compacting context` indicator.
+    ContextCompaction {
+        status: String,
+        message: String,
     },
 }
 
@@ -76,6 +119,14 @@ pub enum ChatStreamEvent {
 /// relative order.
 fn fallback_provider_order(config: &MintConfig) -> Vec<String> {
     let mut providers = config.available_providers();
+    // Never silently fall back to an auto-discovered external `opencode` CLI
+    // subprocess unless the user explicitly configured an OpenCode model.
+    if crate::provider_auth::auth_method_for_provider(config, "opencode")
+        == crate::provider_auth::ProviderAuthMethod::Cli
+        && config.opencode_model.trim().is_empty()
+    {
+        providers.retain(|p| p != "opencode");
+    }
     if let Some(pos) = providers.iter().position(|p| p == "gemini") {
         let gemini = providers.remove(pos);
         providers.insert(0, gemini);
@@ -120,6 +171,125 @@ pub async fn send_chat_with_fallback(
     send_chat(config, request).await.map(|r| (r, None))
 }
 
+/// Resolves ordered candidate [`MintConfig`]s for Mint-internal background LLM
+/// calls (memory/profile/fact extraction, skill reflection, and compaction
+/// summarization).
+///
+/// - When the active provider is non-CLI, returns `[config.clone()]` unchanged.
+/// - When the active provider uses a local agentic CLI (`agy`, `claude`, `codex`,
+///   `opencode`, etc.), NEVER routes back to a CLI provider (each cold CLI call
+///   incurs ~18–20k tokens of CLI system-prompt overhead). Instead, prefers
+///   configured API-key providers (`gemini`, `deepseek`, `openrouter`, `openai`,
+///   `anthropic`, `opencode`, `huggingface`, `custom:<id>`) first — avoiding
+///   connection timeouts when local servers aren't running — and falls back to
+///   configured local models (`local_openai`, `ollama`), forcing dual-auth
+///   providers onto `"api_key"` mode.
+pub(crate) fn background_utility_provider_order(config: &MintConfig) -> Vec<MintConfig> {
+    if crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+        != crate::provider_auth::ProviderAuthMethod::Cli
+    {
+        return vec![config.clone()];
+    }
+
+    let mut candidates = Vec::new();
+    let push_api = |out: &mut Vec<MintConfig>, provider: &str| {
+        let mut alt = config_for_provider(config, provider);
+        match provider {
+            "gemini" => alt.gemini_auth_method = "api_key".to_string(),
+            "openai" => alt.openai_auth_method = "api_key".to_string(),
+            "anthropic" => alt.anthropic_auth_method = "api_key".to_string(),
+            "opencode" => alt.opencode_auth_method = "api_key".to_string(),
+            _ => {}
+        }
+        // Double-check the resolved candidate is never CLI.
+        if crate::provider_auth::auth_method_for_provider(&alt, &alt.ai_provider)
+            != crate::provider_auth::ProviderAuthMethod::Cli
+        {
+            out.push(alt);
+        }
+    };
+
+    // 1. Configured API-key providers first (fast & always-on, avoids local timeouts).
+    if !config.api_key.trim().is_empty() {
+        push_api(&mut candidates, "gemini");
+    }
+    if !config.deepseek_api_key.trim().is_empty() {
+        push_api(&mut candidates, "deepseek");
+    }
+    if !config.openrouter_api_key.trim().is_empty() {
+        push_api(&mut candidates, "openrouter");
+    }
+    if !config.openai_api_key.trim().is_empty() {
+        push_api(&mut candidates, "openai");
+    }
+    if !config.anthropic_api_key.trim().is_empty() {
+        push_api(&mut candidates, "anthropic");
+    }
+    if !config.opencode_api_key.trim().is_empty() {
+        push_api(&mut candidates, "opencode");
+    }
+    if !config.hf_api_key.trim().is_empty() {
+        push_api(&mut candidates, "huggingface");
+    }
+    for cp in &config.custom_providers {
+        if !cp.base_url.trim().is_empty() {
+            push_api(&mut candidates, &format!("custom:{}", cp.id));
+        }
+    }
+
+    // 2. Local models as fallback (when configured and no API key succeeded).
+    if !config.local_api_base_url.trim().is_empty() {
+        push_api(&mut candidates, "local_openai");
+    }
+    if !config.ollama_host.trim().is_empty() {
+        push_api(&mut candidates, "ollama");
+    }
+
+    candidates
+}
+
+/// Executes a Mint-internal background utility LLM call (memory/profile/fact
+/// extraction, skill reflection, compaction summarization).
+///
+/// When the active provider is CLI-based, routes exclusively through
+/// [`background_utility_provider_order`] (configured API keys first, then local
+/// models) via [`send_chat`] so it never falls back into a cold CLI subprocess.
+/// Returns `Ok(None)` when no non-CLI provider is available or all candidates
+/// fail.
+pub async fn send_background_chat(
+    config: &MintConfig,
+    request: &ChatRequest,
+) -> Result<Option<(ChatResponse, Option<String>)>, ChatError> {
+    if crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+        != crate::provider_auth::ProviderAuthMethod::Cli
+    {
+        return send_chat(config, request).await.map(|r| Some((r, None)));
+    }
+
+    let candidates = background_utility_provider_order(config);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+
+    let mut last_error: Option<(String, ChatError)> = None;
+    for alt in candidates {
+        let provider_name = alt.ai_provider.clone();
+        match send_chat(&alt, request).await {
+            Ok(response) => return Ok(Some((response, Some(provider_name)))),
+            Err(err) => {
+                last_error = Some((provider_name, err));
+            }
+        }
+    }
+
+    if let Some((provider, err)) = last_error {
+        crate::log_background_warning(format!(
+            "Background utility call skipped: no non-CLI fallback succeeded (last tried '{provider}': {err})"
+        ));
+    }
+    Ok(None)
+}
+
 /// Short, human-readable explanation for why `send_chat_with_fallback` swapped
 /// away from `provider` — `None` for an ordinary transient failure, so routine
 /// hiccups don't get an extra notice while specific, actionable ones do.
@@ -162,7 +332,10 @@ where
         Ok(r) => return Ok((r, None)),
         Err(e) if !is_recoverable(&e) => return Err(e),
         Err(e) => {
-            eprintln!("Ollama stream chat failed, falling back: {:?}", e);
+            crate::log_background_warning(format!(
+                "Ollama stream chat failed, falling back: {:?}",
+                e
+            ));
             e
         }
     };
@@ -291,6 +464,11 @@ pub struct ChatRequest {
     /// Optional per-request maximum output tokens (`max_tokens` / `num_predict`).
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Optional concise follow-up prompt used by CLI bridges when resuming an
+    /// active CLI session (e.g. immediately after `ask_user`), avoiding re-sending
+    /// the entire system prompt + history and preserving the CLI's KV cache.
+    #[serde(default)]
+    pub cli_resume_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -626,6 +804,7 @@ pub async fn send_chat(
         "ollama" => call_ollama(&client, config, request).await?,
         "anthropic" => call_anthropic(&client, config, request).await?,
         "huggingface" => call_huggingface(&client, config, request).await?,
+        "opencode" => call_opencode(&client, config, request).await?,
         p if p.starts_with("custom:") => call_custom_provider(&client, config, request).await?,
         other => return Err(ChatError::UnsupportedProvider(other.into())),
     };
@@ -727,6 +906,7 @@ where
         "ollama" => stream_ollama_reply(&client, config, request, &mut on_event).await?,
         "anthropic" => stream_anthropic_reply(&client, config, request, &mut on_event).await?,
         "huggingface" => stream_huggingface_reply(&client, config, request, &mut on_event).await?,
+        "opencode" => stream_opencode_reply(&client, config, request, &mut on_event).await?,
         p if p.starts_with("custom:") => {
             stream_custom_provider_reply(&client, config, request, &mut on_event).await?
         }
@@ -843,12 +1023,14 @@ pub(super) fn require_supported_attachments(
         // `anthropic_message_content`). Unlike literal `"openai"` above, these are
         // separate services/proxies that aren't confirmed to speak the same
         // `input_audio` schema, so audio/video stay unsupported for them.
-        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic"
+        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic" | "opencode"
             if has_audio || has_video =>
         {
             Err(ChatError::UnsupportedAttachments(provider.into()))
         }
-        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic" => Ok(()),
+        "local_openai" | "openrouter" | "deepseek" | "huggingface" | "anthropic" | "opencode" => {
+            Ok(())
+        }
         // Custom providers route through `call_custom_provider`, which also uses
         // `openai_chat_payload`, so images are supported the same way; audio/video
         // are not implemented for them yet.

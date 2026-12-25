@@ -1,15 +1,17 @@
 //! Interactive bottom-drawer popup for `/memory` and `/skill` in the Full-Screen TUI.
 //!
-//! Styled to match `/resume`, `/usage`, `/auth`, and `/models` with 3 tabs:
-//! `Facts`, `Skills`, and `Settings` (Auto-Memory toggles), plus live search,
-//! fact forgetting/promotion, and instant config persistence.
+//! Styled to match `/resume`, `/usage`, `/auth`, and `/models` with 4 tabs:
+//! `Wiki`, `Inbox`, `Skills`, and `Settings` (Auto-Memory & Wiki path), plus live
+//! search, page preview/deletion, inbox promotion, structural lint, and instant
+//! config persistence.
 
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mint_core::MintConfig;
-use mint_core::memory::{Fact, MemoryStore};
+use mint_core::memory::MemoryStore;
 use mint_core::skill_inventory::{AvailableSkill, SkillLocation, list_available_skills};
+use mint_core::wiki::{WikiInboxItem, WikiPageSummary, WikiStore};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -18,7 +20,8 @@ use crate::terminal_theme::{ACCENT, BLUE, MUTED, SELECTION_BACKGROUND, SELECTION
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryPopupTab {
-    Facts,
+    Wiki,
+    Inbox,
     Skills,
     Settings,
 }
@@ -28,8 +31,11 @@ pub(crate) struct MemoryPopupState {
     pub tab: MemoryPopupTab,
     pub config: MintConfig,
     pub workspace_dir: PathBuf,
-    pub facts: Vec<Fact>,
+    pub wiki_root: String,
+    pub pages: Vec<WikiPageSummary>,
+    pub inbox: Vec<WikiInboxItem>,
     pub skills: Vec<AvailableSkill>,
+    pub preview: Option<(String, String)>,
     pub filter: Vec<char>,
     pub selected: usize,
     pub feedback: Option<(bool, String)>,
@@ -41,8 +47,11 @@ impl MemoryPopupState {
             tab,
             config,
             workspace_dir,
-            facts: Vec::new(),
+            wiki_root: String::new(),
+            pages: Vec::new(),
+            inbox: Vec::new(),
             skills: Vec::new(),
+            preview: None,
             filter: Vec::new(),
             selected: 0,
             feedback: None,
@@ -52,32 +61,58 @@ impl MemoryPopupState {
     }
 
     pub fn reload_data(&mut self) {
-        if let Ok(memory) = MemoryStore::open_default() {
-            if let Ok(facts) = memory.list_facts(100) {
-                self.facts = facts;
+        let ws = self.workspace_dir.to_string_lossy().into_owned();
+        if let Ok(wiki) = WikiStore::open_from_config(&self.config) {
+            self.wiki_root = wiki.root().display().to_string();
+            if let Ok(pages) = wiki.list_pages(Some(&ws)) {
+                self.pages = pages;
             }
-            if let Ok(skills) = list_available_skills(&memory, Some(&self.workspace_dir)) {
-                self.skills = skills;
+            if let Ok(inbox) = wiki.list_inbox() {
+                self.inbox = inbox;
             }
+        }
+        if let Ok(memory) = MemoryStore::open_default()
+            && let Ok(skills) = list_available_skills(&memory, Some(&self.workspace_dir))
+        {
+            self.skills = skills;
         }
         self.clamp_selection();
     }
 
-    fn filtered_fact_indices(&self) -> Vec<usize> {
+    fn filtered_page_indices(&self) -> Vec<usize> {
         if self.filter.is_empty() {
-            return (0..self.facts.len()).collect();
+            return (0..self.pages.len()).collect();
         }
-        let needle: String = self.filter.iter().collect::<String>().to_ascii_lowercase();
-        self.facts
+        let needle: String = self.filter.iter().collect::<String>().to_lowercase();
+        self.pages
             .iter()
             .enumerate()
-            .filter(|(_, f)| {
-                f.body.to_ascii_lowercase().contains(&needle)
-                    || f.scope.to_ascii_lowercase().contains(&needle)
-                    || f.agent_id
+            .filter(|(_, p)| {
+                p.title.to_lowercase().contains(&needle)
+                    || p.path.to_lowercase().contains(&needle)
+                    || p.summary.to_lowercase().contains(&needle)
+                    || p.tags.iter().any(|t| t.to_lowercase().contains(&needle))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn filtered_inbox_indices(&self) -> Vec<usize> {
+        if self.filter.is_empty() {
+            return (0..self.inbox.len()).collect();
+        }
+        let needle: String = self.filter.iter().collect::<String>().to_lowercase();
+        self.inbox
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.content.to_lowercase().contains(&needle)
+                    || item.id.to_lowercase().contains(&needle)
+                    || item
+                        .agent_id
                         .as_deref()
                         .unwrap_or("")
-                        .to_ascii_lowercase()
+                        .to_lowercase()
                         .contains(&needle)
             })
             .map(|(i, _)| i)
@@ -88,13 +123,13 @@ impl MemoryPopupState {
         if self.filter.is_empty() {
             return (0..self.skills.len()).collect();
         }
-        let needle: String = self.filter.iter().collect::<String>().to_ascii_lowercase();
+        let needle: String = self.filter.iter().collect::<String>().to_lowercase();
         self.skills
             .iter()
             .enumerate()
             .filter(|(_, s)| {
-                s.skill.name.to_ascii_lowercase().contains(&needle)
-                    || s.skill.source_path.to_ascii_lowercase().contains(&needle)
+                s.skill.name.to_lowercase().contains(&needle)
+                    || s.skill.source_path.to_lowercase().contains(&needle)
             })
             .map(|(i, _)| i)
             .collect()
@@ -102,9 +137,10 @@ impl MemoryPopupState {
 
     fn current_list_len(&self) -> usize {
         match self.tab {
-            MemoryPopupTab::Facts => self.filtered_fact_indices().len(),
+            MemoryPopupTab::Wiki => self.filtered_page_indices().len(),
+            MemoryPopupTab::Inbox => self.filtered_inbox_indices().len(),
             MemoryPopupTab::Skills => self.filtered_skill_indices().len(),
-            MemoryPopupTab::Settings => 4,
+            MemoryPopupTab::Settings => 3,
         }
     }
 
@@ -119,7 +155,8 @@ impl MemoryPopupState {
 
     fn switch_tab(&mut self, delta: isize) {
         let order = [
-            MemoryPopupTab::Facts,
+            MemoryPopupTab::Wiki,
+            MemoryPopupTab::Inbox,
             MemoryPopupTab::Skills,
             MemoryPopupTab::Settings,
         ];
@@ -127,6 +164,7 @@ impl MemoryPopupState {
         let next = (idx + delta).rem_euclid(order.len() as isize) as usize;
         self.tab = order[next];
         self.filter.clear();
+        self.preview = None;
         self.selected = 0;
         self.feedback = None;
     }
@@ -135,17 +173,13 @@ impl MemoryPopupState {
         let label = match self.selected {
             0 => {
                 self.config.memory_recall = !self.config.memory_recall;
-                ("Memory Recall", self.config.memory_recall)
+                ("Past-Chat Recall", self.config.memory_recall)
             }
             1 => {
                 self.config.auto_fact_extraction = !self.config.auto_fact_extraction;
-                ("Auto Fact Extraction", self.config.auto_fact_extraction)
+                ("Auto Wiki Capture", self.config.auto_fact_extraction)
             }
             2 => {
-                self.config.semantic_fact_recall = !self.config.semantic_fact_recall;
-                ("Semantic Fact Recall", self.config.semantic_fact_recall)
-            }
-            3 => {
                 self.config.auto_skill_writing = !self.config.auto_skill_writing;
                 ("Auto Skill Writing", self.config.auto_skill_writing)
             }
@@ -168,58 +202,164 @@ impl MemoryPopupState {
         }
     }
 
-    fn forget_selected_fact(&mut self) {
-        let indices = self.filtered_fact_indices();
-        let Some(&fact_idx) = indices.get(self.selected) else {
+    fn open_selected_page_preview(&mut self) {
+        let indices = self.filtered_page_indices();
+        let Some(&idx) = indices.get(self.selected) else {
             return;
         };
-        let Some(fact) = self.facts.get(fact_idx) else {
+        let Some(page_summary) = self.pages.get(idx) else {
             return;
         };
-        let id = fact.id;
-        match MemoryStore::open_default().and_then(|m| m.forget_fact(&id.to_string())) {
-            Ok(n) if n > 0 => {
-                self.reload_data();
-                self.feedback = Some((true, format!("Forgot fact #{id}.")));
-            }
-            Ok(_) => {
-                self.feedback = Some((false, format!("Fact #{id} was not found.")));
+        let ws = self.workspace_dir.to_string_lossy().into_owned();
+        match WikiStore::open_from_config(&self.config)
+            .and_then(|w| w.read_page(&page_summary.path, Some(&ws)))
+        {
+            Ok(page) => {
+                self.preview = Some((page.path, page.body));
             }
             Err(e) => {
-                self.feedback = Some((false, format!("Memory error: {e}")));
+                self.feedback = Some((false, format!("Failed to read page: {e}")));
             }
         }
     }
 
-    fn promote_selected_fact(&mut self) {
-        let indices = self.filtered_fact_indices();
-        let Some(&fact_idx) = indices.get(self.selected) else {
+    fn delete_selected_page(&mut self) {
+        let indices = self.filtered_page_indices();
+        let Some(&idx) = indices.get(self.selected) else {
             return;
         };
-        let Some(fact) = self.facts.get(fact_idx) else {
+        let Some(page) = self.pages.get(idx) else {
             return;
         };
-        let id = fact.id;
-        match MemoryStore::open_default().and_then(|m| m.promote_fact(id)) {
-            Ok(true) => {
+        if page.is_repo_local {
+            self.feedback = Some((
+                false,
+                "Repo-local .mint/wiki pages cannot be deleted here.".into(),
+            ));
+            return;
+        }
+        let path = page.path.clone();
+        match WikiStore::open_from_config(&self.config).and_then(|w| w.delete_page(&path)) {
+            Ok(()) => {
                 self.reload_data();
-                self.feedback = Some((true, format!("Promoted fact #{id} to shared memory.")));
+                self.feedback = Some((true, format!("Deleted `{path}`.")));
             }
-            Ok(false) => {
+            Err(e) => {
+                self.feedback = Some((false, format!("Wiki error: {e}")));
+            }
+        }
+    }
+
+    fn promote_selected_inbox(&mut self) {
+        let indices = self.filtered_inbox_indices();
+        let Some(&idx) = indices.get(self.selected) else {
+            return;
+        };
+        let Some(item) = self.inbox.get(idx).cloned() else {
+            return;
+        };
+        match WikiStore::open_from_config(&self.config) {
+            Ok(wiki) => {
+                if let Err(e) =
+                    wiki.append_inbox("promote", None, item.workspace.as_deref(), &item.content)
+                {
+                    self.feedback = Some((false, format!("Promote failed: {e}")));
+                    return;
+                }
+                let _ = wiki.delete_inbox_items(&[item.id.clone()]);
+                self.reload_data();
                 self.feedback = Some((
-                    false,
-                    format!("Fact #{id} is already in shared memory (not subagent-scoped)."),
+                    true,
+                    format!(
+                        "Promoted `{}` to main inbox (run /memory ingest to compile).",
+                        item.id
+                    ),
                 ));
             }
             Err(e) => {
-                self.feedback = Some((false, format!("Memory error: {e}")));
+                self.feedback = Some((false, format!("Wiki error: {e}")));
             }
+        }
+    }
+
+    fn delete_selected_inbox(&mut self) {
+        let indices = self.filtered_inbox_indices();
+        let Some(&idx) = indices.get(self.selected) else {
+            return;
+        };
+        let Some(item) = self.inbox.get(idx) else {
+            return;
+        };
+        let id = item.id.clone();
+        match WikiStore::open_from_config(&self.config)
+            .and_then(|w| w.delete_inbox_items(std::slice::from_ref(&id)))
+        {
+            Ok(_) => {
+                self.reload_data();
+                self.feedback = Some((true, format!("Discarded inbox item `{id}`.")));
+            }
+            Err(e) => {
+                self.feedback = Some((false, format!("Wiki error: {e}")));
+            }
+        }
+    }
+
+    fn run_structural_lint(&mut self) {
+        let ws = self.workspace_dir.to_string_lossy().into_owned();
+        match WikiStore::open_from_config(&self.config).and_then(|w| w.lint_structural(Some(&ws))) {
+            Ok(lint) => {
+                if lint.broken_links.is_empty()
+                    && lint.orphan_pages.is_empty()
+                    && lint.empty_pages.is_empty()
+                {
+                    self.feedback = Some((
+                        true,
+                        format!(
+                            "Lint OK: {} page(s), {} inbox item(s), 0 broken links.",
+                            lint.total_pages, lint.pending_inbox
+                        ),
+                    ));
+                } else {
+                    self.feedback = Some((
+                        false,
+                        format!(
+                            "Lint: {} broken link(s), {} orphan(s), {} empty page(s).",
+                            lint.broken_links.len(),
+                            lint.orphan_pages.len(),
+                            lint.empty_pages.len()
+                        ),
+                    ));
+                }
+            }
+            Err(e) => {
+                self.feedback = Some((false, format!("Lint failed: {e}")));
+            }
+        }
+    }
+
+    fn open_wiki_folder(&mut self) {
+        if let Ok(wiki) = WikiStore::open_from_config(&self.config) {
+            let path = wiki.root().to_path_buf();
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("open").arg(&path).spawn();
+            #[cfg(target_os = "linux")]
+            let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+            #[cfg(target_os = "windows")]
+            let _ = std::process::Command::new("explorer").arg(&path).spawn();
+            self.feedback = Some((true, format!("Wiki folder: {}", path.display())));
         }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<DialogAnswer> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        if self.preview.is_some() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                self.preview = None;
+            }
+            return None;
+        }
 
         match key.code {
             KeyCode::Esc => {
@@ -269,25 +409,45 @@ impl MemoryPopupState {
                 }
                 None
             }
+            KeyCode::Enter if self.tab == MemoryPopupTab::Wiki => {
+                self.open_selected_page_preview();
+                None
+            }
             KeyCode::Char(' ') | KeyCode::Enter if self.tab == MemoryPopupTab::Settings => {
                 self.toggle_selected_setting();
                 None
             }
-            KeyCode::Delete if self.tab == MemoryPopupTab::Facts => {
-                self.forget_selected_fact();
+            KeyCode::Delete if self.tab == MemoryPopupTab::Wiki => {
+                self.delete_selected_page();
                 None
             }
-            KeyCode::Char('d') if ctrl && self.tab == MemoryPopupTab::Facts => {
-                self.forget_selected_fact();
+            KeyCode::Char('d') if ctrl && self.tab == MemoryPopupTab::Wiki => {
+                self.delete_selected_page();
                 None
             }
-            KeyCode::Char('p') if ctrl && self.tab == MemoryPopupTab::Facts => {
-                self.promote_selected_fact();
+            KeyCode::Delete if self.tab == MemoryPopupTab::Inbox => {
+                self.delete_selected_inbox();
+                None
+            }
+            KeyCode::Char('d') if ctrl && self.tab == MemoryPopupTab::Inbox => {
+                self.delete_selected_inbox();
+                None
+            }
+            KeyCode::Char('p') if ctrl && self.tab == MemoryPopupTab::Inbox => {
+                self.promote_selected_inbox();
+                None
+            }
+            KeyCode::Char('l') if ctrl => {
+                self.run_structural_lint();
+                None
+            }
+            KeyCode::Char('o') if ctrl => {
+                self.open_wiki_folder();
                 None
             }
             KeyCode::Char('r') if ctrl => {
                 self.reload_data();
-                self.feedback = Some((true, "Reloaded memory & skills.".into()));
+                self.feedback = Some((true, "Reloaded LLM Wiki & skills.".into()));
                 None
             }
             KeyCode::Backspace if self.tab != MemoryPopupTab::Settings => {
@@ -306,9 +466,12 @@ impl MemoryPopupState {
     }
 
     pub fn desired_height(&self, max_allowed: u16) -> u16 {
-        let rows = self.current_list_len().clamp(1, 10);
-        // border(1) + title(1) + tab bar(1) + search/spacer(2) + rows + feedback(2) + footer(2)
-        let total = (10 + rows) as u16;
+        let rows = if self.preview.is_some() {
+            10
+        } else {
+            self.current_list_len().clamp(1, 10)
+        };
+        let total = (11 + rows) as u16;
         total.min(max_allowed.max(10))
     }
 
@@ -319,14 +482,15 @@ impl MemoryPopupState {
 
         // Row 1: Title + count
         let count_str = match self.tab {
-            MemoryPopupTab::Facts => format!("  ({} facts)", self.facts.len()),
+            MemoryPopupTab::Wiki => format!("  ({} pages)", self.pages.len()),
+            MemoryPopupTab::Inbox => format!("  ({} pending)", self.inbox.len()),
             MemoryPopupTab::Skills => format!("  ({} skills)", self.skills.len()),
-            MemoryPopupTab::Settings => "  (Auto-Memory)".to_string(),
+            MemoryPopupTab::Settings => "  (LLM Wiki & Auto-Memory)".to_string(),
         };
         lines.push(Line::from(vec![
             Span::raw(" "),
             Span::styled(
-                "Memory & Skills",
+                "LLM Wiki & Skills",
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ),
             Span::styled(count_str, Style::default().fg(MUTED)),
@@ -335,14 +499,33 @@ impl MemoryPopupState {
         // Row 2: Tab pills
         lines.push(Line::from(vec![
             Span::styled(" View: ", Style::default().fg(MUTED)),
-            pill("Facts", self.tab == MemoryPopupTab::Facts),
+            pill("Wiki", self.tab == MemoryPopupTab::Wiki),
+            Span::raw(" "),
+            pill("Inbox", self.tab == MemoryPopupTab::Inbox),
             Span::raw(" "),
             pill("Skills", self.tab == MemoryPopupTab::Skills),
             Span::raw(" "),
             pill("Settings", self.tab == MemoryPopupTab::Settings),
         ]));
 
-        // Row 3: Search bar (for Facts & Skills)
+        if let Some((ref path, ref body)) = self.preview {
+            lines.push(Line::styled(
+                format!(" Preview: {path}  (Enter/Esc to close)"),
+                Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+            ));
+            lines.push(Line::raw(""));
+            let cap = height.saturating_sub(7).max(3) as usize;
+            let max_w = (width as usize).saturating_sub(4).max(20);
+            for line in body.lines().take(cap) {
+                lines.push(Line::styled(
+                    format!("  {}", truncate_one_line(line, max_w)),
+                    Style::default().fg(TEXT),
+                ));
+            }
+            return lines;
+        }
+
+        // Row 3: Search bar
         if self.tab != MemoryPopupTab::Settings {
             let filter_text: String = self.filter.iter().collect();
             if filter_text.is_empty() {
@@ -357,6 +540,11 @@ impl MemoryPopupState {
                     Span::styled("█", Style::default().fg(TEXT)),
                 ]));
             }
+        } else if !self.wiki_root.is_empty() {
+            lines.push(Line::styled(
+                format!(" Folder: {}", self.wiki_root),
+                Style::default().fg(MUTED),
+            ));
         }
         lines.push(Line::raw(""));
 
@@ -366,35 +554,42 @@ impl MemoryPopupState {
         } else {
             0
         };
-        let max_body = (width as usize).saturating_sub(24).max(20);
+        let max_body = (width as usize).saturating_sub(28).max(20);
 
         match self.tab {
-            MemoryPopupTab::Facts => {
-                let indices = self.filtered_fact_indices();
+            MemoryPopupTab::Wiki => {
+                let indices = self.filtered_page_indices();
                 if indices.is_empty() {
                     lines.push(Line::styled(
-                        if self.facts.is_empty() {
-                            "   No stored facts yet. Add one with `/remember <text>`."
+                        if self.pages.is_empty() {
+                            "   No wiki pages yet. Use `/remember <text>` or `/memory ingest`."
                         } else {
-                            "   No facts match your search."
+                            "   No wiki pages match your search."
                         },
                         Style::default().fg(MUTED),
                     ));
                 } else {
-                    for (row_idx, &fact_idx) in indices
+                    for (row_idx, &page_idx) in indices
                         .iter()
                         .enumerate()
                         .skip(scroll_start)
                         .take(list_capacity)
                     {
-                        let fact = &self.facts[fact_idx];
+                        let page = &self.pages[page_idx];
                         let is_sel = row_idx == selected;
-                        let scope_tag = match &fact.agent_id {
-                            Some(name) => format!("via {name}"),
-                            None if fact.scope == "project" => "project".to_string(),
-                            None => "global".to_string(),
+                        let scope_tag = if page.is_repo_local {
+                            "repo"
+                        } else if page.scope == "project" {
+                            "project"
+                        } else {
+                            "wiki"
                         };
-                        let body = truncate_one_line(&fact.body, max_body);
+                        let label = if page.summary.is_empty() {
+                            page.path.clone()
+                        } else {
+                            format!("{} — {}", page.title, page.summary)
+                        };
+                        let body = truncate_one_line(&label, max_body);
                         if is_sel {
                             let st = Style::default()
                                 .fg(SELECTION_TEXT)
@@ -402,18 +597,62 @@ impl MemoryPopupState {
                                 .add_modifier(Modifier::BOLD);
                             lines.push(Line::from(vec![
                                 Span::styled(" › ", st),
-                                Span::styled(format!("#{:<4} ", fact.id), st),
-                                Span::styled(format!("[{scope_tag}] "), st),
+                                Span::styled(format!("[{scope_tag:<7}] "), st),
                                 Span::styled(body, st),
                             ]));
                         } else {
                             lines.push(Line::from(vec![
                                 Span::raw("   "),
                                 Span::styled(
-                                    format!("#{:<4} ", fact.id),
-                                    Style::default().fg(MUTED),
+                                    format!("[{scope_tag:<7}] "),
+                                    Style::default().fg(BLUE),
                                 ),
-                                Span::styled(format!("[{scope_tag}] "), Style::default().fg(BLUE)),
+                                Span::styled(body, Style::default().fg(TEXT)),
+                            ]));
+                        }
+                    }
+                }
+            }
+            MemoryPopupTab::Inbox => {
+                let indices = self.filtered_inbox_indices();
+                if indices.is_empty() {
+                    lines.push(Line::styled(
+                        if self.inbox.is_empty() {
+                            "   Wiki inbox is empty. Auto-captured notes & subagent drafts appear here."
+                        } else {
+                            "   No inbox items match your search."
+                        },
+                        Style::default().fg(MUTED),
+                    ));
+                } else {
+                    for (row_idx, &inbox_idx) in indices
+                        .iter()
+                        .enumerate()
+                        .skip(scroll_start)
+                        .take(list_capacity)
+                    {
+                        let item = &self.inbox[inbox_idx];
+                        let is_sel = row_idx == selected;
+                        let owner = item
+                            .agent_id
+                            .as_deref()
+                            .map(|a| format!("via {a}"))
+                            .unwrap_or_else(|| "main".to_string());
+                        let body = truncate_one_line(&item.content, max_body);
+                        if is_sel {
+                            let st = Style::default()
+                                .fg(SELECTION_TEXT)
+                                .bg(SELECTION_BACKGROUND)
+                                .add_modifier(Modifier::BOLD);
+                            lines.push(Line::from(vec![
+                                Span::styled(" › ", st),
+                                Span::styled(format!("[{owner:<10}] "), st),
+                                Span::styled(body, st),
+                            ]));
+                        } else {
+                            lines.push(Line::from(vec![
+                                Span::raw("   "),
+                                Span::styled(format!("[{owner:<10}] "), Style::default().fg(BLUE)),
                                 Span::styled(body, Style::default().fg(TEXT)),
                             ]));
                         }
@@ -477,19 +716,14 @@ impl MemoryPopupState {
             MemoryPopupTab::Settings => {
                 let items = [
                     (
-                        "Memory Recall",
+                        "Past-Chat Recall",
                         self.config.memory_recall,
-                        "Inject relevant past interactions automatically",
+                        "Inject relevant past interactions via FTS5",
                     ),
                     (
-                        "Auto Fact Extraction",
+                        "Auto Wiki Capture",
                         self.config.auto_fact_extraction,
-                        "Extract durable facts from conversations",
-                    ),
-                    (
-                        "Semantic Fact Recall",
-                        self.config.semantic_fact_recall,
-                        "Retrieve stored facts using semantic similarity",
+                        "Capture durable notes to wiki inbox & auto-compile",
                     ),
                     (
                         "Auto Skill Writing",
@@ -508,7 +742,7 @@ impl MemoryPopupState {
                         lines.push(Line::from(vec![
                             Span::styled(" › ", st),
                             Span::styled(format!("{badge}  "), st),
-                            Span::styled(format!("{name:<22} "), st),
+                            Span::styled(format!("{name:<20} "), st),
                             Span::styled(*desc, st),
                         ]));
                     } else {
@@ -516,7 +750,7 @@ impl MemoryPopupState {
                         lines.push(Line::from(vec![
                             Span::raw("   "),
                             Span::styled(format!("{badge}  "), Style::default().fg(badge_color)),
-                            Span::styled(format!("{name:<22} "), Style::default().fg(TEXT)),
+                            Span::styled(format!("{name:<20} "), Style::default().fg(TEXT)),
                             Span::styled(*desc, Style::default().fg(MUTED)),
                         ]));
                     }
@@ -537,13 +771,18 @@ impl MemoryPopupState {
 
         // Footer hints
         let hint = match self.tab {
-            MemoryPopupTab::Facts => {
-                " Tab view · ↑/↓ navigate · Ctrl+D forget · Ctrl+P promote · Type to search · Esc close"
+            MemoryPopupTab::Wiki => {
+                " Tab view · Enter preview · Ctrl+D delete · Ctrl+L lint · Ctrl+O open · Esc close"
+            }
+            MemoryPopupTab::Inbox => {
+                " Tab view · Ctrl+P promote · Ctrl+D discard · Ctrl+O open · Esc close"
             }
             MemoryPopupTab::Skills => {
                 " Tab view · ↑/↓ navigate · Ctrl+R reload · Type to search · Esc close"
             }
-            MemoryPopupTab::Settings => " Tab view · ↑/↓ navigate · Space/Enter toggle · Esc close",
+            MemoryPopupTab::Settings => {
+                " Tab view · Space/Enter toggle · Ctrl+O open wiki folder · Esc close"
+            }
         };
         lines.push(Line::styled(hint, Style::default().fg(MUTED)));
 
@@ -584,19 +823,22 @@ mod tests {
     #[test]
     fn memory_popup_switches_tabs_and_filters() {
         let mut popup = MemoryPopupState {
-            tab: MemoryPopupTab::Facts,
+            tab: MemoryPopupTab::Wiki,
             config: MintConfig::default(),
             workspace_dir: PathBuf::from("."),
-            facts: vec![Fact {
-                id: 7,
-                scope: "global".into(),
-                project_path: None,
-                agent_id: None,
-                body: "Prefers concise Thai responses".into(),
-                created_at: "2026-12-05T00:00:00Z".into(),
-                updated_at: "2026-12-05T00:00:00Z".into(),
+            wiki_root: "/tmp/wiki".into(),
+            pages: vec![WikiPageSummary {
+                path: "pages/preferences.md".into(),
+                title: "Preferences".into(),
+                summary: "Prefers concise Thai responses".into(),
+                scope: "user".into(),
+                tags: vec!["preference".into()],
+                updated_at: "2026-12-23".into(),
+                is_repo_local: false,
             }],
+            inbox: Vec::new(),
             skills: Vec::new(),
+            preview: None,
             filter: Vec::new(),
             selected: 0,
             feedback: None,
@@ -608,10 +850,12 @@ mod tests {
             .map(|l| l.to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(rendered.contains("Memory & Skills"));
+        assert!(rendered.contains("LLM Wiki & Skills"));
         assert!(rendered.contains("Prefers concise Thai responses"));
 
-        // Switch Facts -> Skills -> Settings
+        // Switch Wiki -> Inbox -> Skills -> Settings
+        popup.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(popup.tab, MemoryPopupTab::Inbox);
         popup.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(popup.tab, MemoryPopupTab::Skills);
         popup.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
@@ -623,8 +867,8 @@ mod tests {
             .map(|l| l.to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(settings_rendered.contains("Memory Recall"));
-        assert!(settings_rendered.contains("Auto Skill Writing"));
+        assert!(settings_rendered.contains("Past-Chat Recall"));
+        assert!(settings_rendered.contains("Auto Wiki Capture"));
 
         assert_eq!(
             popup.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),

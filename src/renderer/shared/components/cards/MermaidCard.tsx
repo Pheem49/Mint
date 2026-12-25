@@ -1,16 +1,42 @@
-import { useEffect, useState } from 'react'
-import { Workflow } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+import { createPortal } from 'react-dom'
+import {
+  AlertTriangle,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  Maximize2,
+  Minus,
+  Plus,
+  RotateCcw,
+  Scan,
+  Workflow,
+  X,
+} from 'lucide-react'
 import { ChatCodeBlock } from '../chat/ChatCodeBlock'
+import {
+  buildMermaidInitConfig,
+  detectMermaidDiagramMeta,
+  normalizeMermaidSvg,
+  readCurrentThemeSignature,
+  type NormalizedMermaidSvg,
+} from './mermaidTheme'
+import '../../css/mermaid-card.css'
 
 let diagramCounter = 0
 
 // `mermaid.initialize()` + `mermaid.render()` mutate shared state on the single
-// imported `mermaid` module. When several MermaidCards mount at once (e.g. opening
-// a chat whose history has multiple diagrams), their render() calls interleave and
-// clobber each other — one card's initialize() can land mid-flight through
-// another's render(), so the loser silently resolves with an empty/corrupted SVG
-// instead of throwing. Serialize every card's render through one queue so only one
-// mermaid.initialize()+render() pair is ever in flight at a time.
+// imported `mermaid` module. Serialize every card's render through one queue so
+// only one initialize()+render() pair is ever in flight at a time.
 let renderQueue: Promise<unknown> = Promise.resolve()
 function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
   const run = renderQueue.then(task, task)
@@ -21,41 +47,26 @@ function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-// Rendered SVGs are cached by (theme, source) so revisiting a chat — switching
-// away and back, reopening old history — reuses the previous result instead of
-// re-running mermaid's layout pass from scratch every time the card remounts.
-// Keyed by theme too, since the same source renders different colors per theme.
-const svgCache = new Map<string, string>()
+const MAX_CACHE_ENTRIES = 64
+const svgCache = new Map<string, NormalizedMermaidSvg>()
+
 function cacheKey(code: string): string {
-  const theme = document.documentElement.getAttribute('data-theme') || 'dark'
-  const accent = document.documentElement.getAttribute('data-accent') || 'mint'
-  const mode = document.documentElement.getAttribute('data-accent-mode') || ''
-  return `${theme}::${accent}::${mode}::${code}`
+  const sig = readCurrentThemeSignature()
+  return `${sig.theme}::${sig.accent}::${sig.accentMode}::${code}`
 }
 
-function buildMermaidTheme(): Record<string, string> {
-  const cs = getComputedStyle(document.documentElement)
-  const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback
-  return {
-    background: v('--panel-bg', '#1e1e20'),
-    primaryColor: v('--accent', '#10b981'),
-    primaryTextColor: v('--text-main', '#e8e8ea'),
-    primaryBorderColor: v('--border', 'rgba(255,255,255,0.15)'),
-    lineColor: v('--text-muted', '#8f8f94'),
-    textColor: v('--text-main', '#e8e8ea'),
-    secondaryColor: v('--panel-raised', '#2a2a2d'),
-    tertiaryColor: v('--panel-soft', '#242426'),
+function setCachedSvg(key: string, value: NormalizedMermaidSvg): void {
+  if (svgCache.has(key)) svgCache.delete(key)
+  svgCache.set(key, value)
+  if (svgCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = svgCache.keys().next().value
+    if (oldest !== undefined) svgCache.delete(oldest)
   }
 }
 
-// When a parse fails, mermaid still leaves its throwaway render/measurement
-// containers attached to <body> — the `d`-prefixed sizing div and, on older
-// minors that ignore `suppressErrorRendering`, the "Syntax error" bomb graphic.
-// They carry no styling of ours, so they escape the card and show up as a stray
-// white strip pinned to the page edge. Sweep any such node that mermaid parked
-// directly on <body>; a successfully rendered diagram lives inside a card div,
-// so the parent check leaves it alone.
+// Sweep any stray throwaway render/measurement containers Mermaid parked on <body>.
 function cleanupOrphanMermaidNodes(): void {
+  if (typeof document === 'undefined') return
   document
     .querySelectorAll('[id^="dmermaid-diagram-"], [id^="mermaid-diagram-"]')
     .forEach((el) => {
@@ -63,14 +74,17 @@ function cleanupOrphanMermaidNodes(): void {
     })
 }
 
-type Status = 'loading' | 'ready' | 'error'
-
 let sharedThemeObserver: MutationObserver | null = null
 const themeSubscribers = new Set<() => void>()
 
 export function subscribeThemeChanges(listener: () => void): () => void {
   themeSubscribers.add(listener)
-  if (!sharedThemeObserver && typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+  if (
+    !sharedThemeObserver &&
+    typeof MutationObserver !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    document.documentElement
+  ) {
     sharedThemeObserver = new MutationObserver(() => {
       themeSubscribers.forEach((fn) => fn())
     })
@@ -87,86 +101,359 @@ export function subscribeThemeChanges(listener: () => void): () => void {
   }
 }
 
+type Status = 'loading' | 'ready' | 'error'
+type ViewMode = 'diagram' | 'code'
+
+const MIN_SCALE = 0.08
+const MAX_SCALE = 4.5
+const ZOOM_STEP = 1.25
+
+interface Transform {
+  x: number
+  y: number
+  scale: number
+}
+
+interface StageProps {
+  rendered: NormalizedMermaidSvg
+  fullscreen?: boolean
+  onRequestFullscreen?: () => void
+}
+
+function MermaidStage({ rendered, fullscreen = false, onRequestFullscreen }: StageProps) {
+  const stageRef = useRef<HTMLDivElement>(null)
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+  } | null>(null)
+  const userAdjustedRef = useRef(false)
+
+  const [dragging, setDragging] = useState(false)
+  const [stageHeight, setStageHeight] = useState<number>(() =>
+    fullscreen ? 0 : Math.max(200, Math.min(440, rendered.height + 56)),
+  )
+  const [transform, setTransform] = useState<Transform>({ x: 24, y: 24, scale: 1 })
+
+  const computeFitTransform = useCallback(
+    (containerWidth: number, containerHeight: number): Transform => {
+      const pad = fullscreen ? 40 : 24
+      const availW = Math.max(80, containerWidth - pad * 2)
+      const availH = Math.max(80, containerHeight - pad * 2)
+      const fitScale = Math.max(
+        MIN_SCALE,
+        Math.min(availW / rendered.width, availH / rendered.height, 1),
+      )
+      const x = (containerWidth - rendered.width * fitScale) / 2
+      const y = (containerHeight - rendered.height * fitScale) / 2
+      return { x, y, scale: fitScale }
+    },
+    [fullscreen, rendered.height, rendered.width],
+  )
+
+  const fitToStage = useCallback(() => {
+    const el = stageRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    userAdjustedRef.current = false
+    setTransform(computeFitTransform(rect.width, rect.height))
+  }, [computeFitTransform])
+
+  const resetToActualSize = useCallback(() => {
+    const el = stageRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    userAdjustedRef.current = true
+    const scale = 1
+    const x = Math.min(24, (rect.width - rendered.width * scale) / 2)
+    const y = Math.min(24, (rect.height - rendered.height * scale) / 2)
+    setTransform({
+      x: rect.width > rendered.width ? (rect.width - rendered.width) / 2 : x,
+      y: rect.height > rendered.height ? (rect.height - rendered.height) / 2 : y,
+      scale,
+    })
+  }, [rendered.height, rendered.width])
+
+  const zoomAtPoint = useCallback((factor: number, clientX?: number, clientY?: number) => {
+    const el = stageRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const pivotX = clientX !== undefined ? clientX - rect.left : rect.width / 2
+    const pivotY = clientY !== undefined ? clientY - rect.top : rect.height / 2
+
+    userAdjustedRef.current = true
+    setTransform((prev) => {
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prev.scale * factor))
+      const ratio = nextScale / prev.scale
+      return {
+        scale: nextScale,
+        x: pivotX - (pivotX - prev.x) * ratio,
+        y: pivotY - (pivotY - prev.y) * ratio,
+      }
+    })
+  }, [])
+
+  // Fit on mount, on rendered SVG change, and whenever the container resizes
+  useEffect(() => {
+    userAdjustedRef.current = false
+    const el = stageRef.current
+    if (!el) return
+
+    const syncLayout = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width <= 0) return
+
+      let targetHeight = rect.height
+      if (!fullscreen) {
+        const widthFit = Math.min(1, Math.max(0.2, (rect.width - 48) / rendered.width))
+        const desiredHeight = Math.max(200, Math.min(460, Math.ceil(rendered.height * widthFit + 56)))
+        setStageHeight(desiredHeight)
+        targetHeight = desiredHeight
+      }
+
+      if (!userAdjustedRef.current && targetHeight > 0) {
+        setTransform(computeFitTransform(rect.width, targetHeight))
+      }
+    }
+
+    syncLayout()
+
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(syncLayout)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [computeFitTransform, fullscreen, rendered.height, rendered.width, rendered.svg])
+
+  // Keyboard zoom shortcuts inside fullscreen modal
+  useEffect(() => {
+    if (!fullscreen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        zoomAtPoint(ZOOM_STEP)
+      } else if (e.key === '-') {
+        e.preventDefault()
+        zoomAtPoint(1 / ZOOM_STEP)
+      } else if (e.key === '0') {
+        e.preventDefault()
+        fitToStage()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [fitToStage, fullscreen, zoomAtPoint])
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    if ((e.target as HTMLElement).closest('.mermaid-hud')) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: transform.x,
+      originY: transform.y,
+    }
+    userAdjustedRef.current = true
+    setDragging(true)
+  }
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    const dx = e.clientX - drag.startX
+    const dy = e.clientY - drag.startY
+    setTransform((prev) => ({
+      ...prev,
+      x: drag.originX + dx,
+      y: drag.originY + dy,
+    }))
+  }
+
+  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    dragRef.current = null
+    setDragging(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+  }
+
+  // Attach a non-passive wheel listener so preventDefault() genuinely blocks browser
+  // pinch/Ctrl+scroll zoom (inline) and background scroll (fullscreen) without warnings.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (!fullscreen && !e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14
+      zoomAtPoint(factor, e.clientX, e.clientY)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [fullscreen, zoomAtPoint])
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('.mermaid-hud')) return
+    if (fullscreen) {
+      fitToStage()
+    } else if (onRequestFullscreen) {
+      onRequestFullscreen()
+    }
+  }
+
+  const zoomPercent = Math.round(transform.scale * 100)
+
+  return (
+    <div
+      ref={stageRef}
+      className={`mermaid-stage${dragging ? ' is-dragging' : ''}`}
+      style={fullscreen ? undefined : { height: `${stageHeight}px` }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onDoubleClick={handleDoubleClick}
+      role="region"
+      aria-label="Interactive diagram canvas"
+    >
+      <div
+        className="mermaid-stage-canvas"
+        style={{
+          transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`,
+        }}
+      >
+        <div
+          className="mermaid-stage-svg"
+          // eslint-disable-next-line react/no-danger
+          dangerouslySetInnerHTML={{ __html: rendered.svg }}
+        />
+      </div>
+
+      <span className="mermaid-stage-hint" aria-hidden="true">
+        {fullscreen ? 'Scroll to zoom · Drag to pan · Esc to close' : 'Drag to pan · Ctrl+Scroll to zoom · Double-click to expand'}
+      </span>
+
+      <div className="mermaid-hud" role="toolbar" aria-label="Diagram zoom controls">
+        <button
+          type="button"
+          className="mermaid-hud-btn"
+          onClick={() => zoomAtPoint(1 / ZOOM_STEP)}
+          title="Zoom out"
+          aria-label="Zoom out"
+        >
+          <Minus size={13} strokeWidth={2.2} />
+        </button>
+        <button
+          type="button"
+          className="mermaid-hud-btn"
+          onClick={fitToStage}
+          title="Fit diagram to view"
+          aria-label={`Zoom ${zoomPercent}%, click to fit`}
+        >
+          {zoomPercent}%
+        </button>
+        <button
+          type="button"
+          className="mermaid-hud-btn"
+          onClick={() => zoomAtPoint(ZOOM_STEP)}
+          title="Zoom in"
+          aria-label="Zoom in"
+        >
+          <Plus size={13} strokeWidth={2.2} />
+        </button>
+        <span className="mermaid-hud-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="mermaid-hud-btn"
+          onClick={Math.abs(transform.scale - 1) < 0.04 ? fitToStage : resetToActualSize}
+          title={Math.abs(transform.scale - 1) < 0.04 ? 'Fit to view' : 'Actual size (100%)'}
+          aria-label={Math.abs(transform.scale - 1) < 0.04 ? 'Fit to view' : 'Actual size (100%)'}
+        >
+          {Math.abs(transform.scale - 1) < 0.04 ? <Scan size={13} strokeWidth={2} /> : '1:1'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function MermaidCard({ code }: { code: string }) {
+  const meta = useMemo(() => detectMermaidDiagramMeta(code), [code])
+
   const [status, setStatus] = useState<Status>('loading')
-  const [svg, setSvg] = useState<string>('')
+  const [rendered, setRendered] = useState<NormalizedMermaidSvg | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [viewMode, setViewMode] = useState<ViewMode>('diagram')
+  const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [retryCount, setRetryCount] = useState(0)
 
   useEffect(() => {
     let cancelled = false
     let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
-    async function render() {
-      const cached = svgCache.get(cacheKey(code))
-      if (cached !== undefined) {
-        // Already rendered this exact source under the current theme — reuse it
-        // instead of re-running mermaid, which also sidesteps a real bug: calling
-        // mermaid.render() again with a DOM id that's already in use elsewhere on
-        // the page (the SVG we rendered last time) makes mermaid tear that live
-        // element down as part of preparing its own render target.
-        setSvg(cached)
-        setStatus('ready')
-        return
+    async function renderDiagram(bypassCache = false) {
+      const key = cacheKey(code)
+      if (!bypassCache) {
+        const cached = svgCache.get(key)
+        if (cached) {
+          setRendered(cached)
+          setErrorMessage(null)
+          setStatus('ready')
+          return
+        }
       }
-      // Let the browser paint the loading spinner before the heavy, synchronous
-      // mermaid layout computation (cose-bilkent for mindmaps especially) blocks
-      // the main thread — otherwise the frozen tab can flash unpainted regions
-      // before the spinner state ever reaches the screen.
+
+      // Let the browser paint before Mermaid's synchronous layout pass runs
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       if (cancelled) return
+
       try {
         const result = await enqueueMermaidRender(async () => {
           const mermaid = (await import('mermaid')).default
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'strict',
-            theme: 'base',
-            themeVariables: buildMermaidTheme(),
-            // Don't let mermaid inject its own "Syntax error" bomb graphic into
-            // the DOM on a parse failure — we render our own fallback (the raw
-            // fenced source) from the `error` status below.
-            suppressErrorRendering: true,
-          })
-          // Validate before rendering. `parse` with `suppressErrors` resolves
-          // falsy instead of throwing/DOM-injecting on bad syntax — models
-          // (especially smaller local ones) routinely emit invalid mermaid, and
-          // this keeps that off the main render path entirely.
+          const config = buildMermaidInitConfig(readCurrentThemeSignature())
+          mermaid.initialize(config)
           const parsed = await mermaid.parse(code, { suppressErrors: true })
-          if (!parsed) throw new Error('Invalid mermaid syntax')
-          // A fresh id every call, not one fixed per component instance — mermaid
-          // treats the id as a DOM element id it may look up and reuse, so reusing
-          // the same id across repeat renders risks it colliding with (and tearing
-          // down) the SVG from a previous successful render still on screen.
+          if (!parsed) throw new Error('Invalid Mermaid syntax')
           return mermaid.render(`mermaid-diagram-${++diagramCounter}`, code)
         })
         if (cancelled) return
-        svgCache.set(cacheKey(code), result.svg)
-        setSvg(result.svg)
+        const normalized = normalizeMermaidSvg(result.svg)
+        setCachedSvg(key, normalized)
+        setRendered(normalized)
+        setErrorMessage(null)
         setStatus('ready')
       } catch (err) {
         console.error('Mermaid render failed:', err)
         cleanupOrphanMermaidNodes()
-        if (!cancelled) setStatus('error')
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : String(err)
+          setErrorMessage(msg.split('\n')[0] || 'Unable to render Mermaid diagram')
+          setStatus('error')
+        }
       }
     }
 
-    const cached = svgCache.get(cacheKey(code))
-    if (cached !== undefined) {
-      setSvg(cached)
+    const cached = retryCount === 0 ? svgCache.get(cacheKey(code)) : undefined
+    if (cached) {
+      setRendered(cached)
+      setErrorMessage(null)
       setStatus('ready')
     } else {
-      // While the AI's response is still streaming in, `code` (the fenced block's
-      // text) changes on nearly every token — each change re-runs this effect, and
-      // mermaid's layout pass (cose-bilkent for mindmaps) is CPU-heavy, so firing it
-      // on every partial, usually syntactically-invalid chunk keeps the main thread
-      // busy for the entire streaming duration instead of once. Debounce so we only
-      // attempt a real render after the fence has stopped changing for a moment.
       setStatus('loading')
-      debounceTimer = setTimeout(render, 400)
+      // Short debounce avoids re-rendering on every streamed token while staying snappy on file previews
+      debounceTimer = setTimeout(() => {
+        void renderDiagram(retryCount > 0)
+      }, retryCount > 0 ? 0 : 180)
     }
 
     const unsubscribeTheme = subscribeThemeChanges(() => {
-      render()
+      void renderDiagram(false)
     })
 
     return () => {
@@ -175,109 +462,204 @@ export default function MermaidCard({ code }: { code: string }) {
       unsubscribeTheme()
       cleanupOrphanMermaidNodes()
     }
-  }, [code])
+  }, [code, retryCount])
 
-  if (status === 'error') {
-    return <ChatCodeBlock code={code} language="mermaid" />
-  }
+  useEffect(() => {
+    if (!expanded) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setExpanded(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [expanded])
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code)
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      setTimeout(() => setCopied(false), 1800)
     } catch (err) {
       console.error('Failed to copy diagram source:', err)
     }
   }
 
-  const handleDownload = () => {
+  const handleDownloadSvg = () => {
+    if (!rendered) return
     try {
-      const blob = new Blob([svg], { type: 'image/svg+xml' })
+      const blob = new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = 'diagram.svg'
+      link.download = `mermaid-${meta.kind}.svg`
+      document.body.appendChild(link)
       link.click()
+      document.body.removeChild(link)
       URL.revokeObjectURL(url)
     } catch (err) {
       console.error('Failed to download diagram:', err)
     }
   }
 
-  return (
-    <div
-      style={{
-        background: 'var(--bg-surface-soft)',
-        color: 'var(--text-primary)',
-        borderRadius: 'var(--radius-xl, 18px)',
-        padding: '16px 20px',
-        margin: '12px 0',
-        boxShadow: 'var(--shadow-md)',
-        border: '1px solid var(--border-subtle)',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        minWidth: 0,
-        maxWidth: '100%',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-        <Workflow size={16} strokeWidth={2} style={{ opacity: 0.9, color: 'var(--text-muted)' }} />
-        <span
-          style={{
-            fontSize: '11px',
-            fontWeight: 700,
-            letterSpacing: '0.8px',
-            color: 'var(--text-muted)',
-          }}
-        >
-          DIAGRAM
+  const handleRetry = () => {
+    svgCache.delete(cacheKey(code))
+    setErrorMessage(null)
+    setViewMode('diagram')
+    setRetryCount((n) => n + 1)
+  }
+
+  const renderHeader = (inLightbox: boolean) => (
+    <div className="mermaid-card-header">
+      <div className="mermaid-card-title-group">
+        <span className="mermaid-card-icon-chip" aria-hidden="true">
+          <Workflow size={13} strokeWidth={2.2} />
         </span>
-        {status === 'ready' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
-            <button type="button" onClick={handleDownload} title="Download SVG" className="chat-code-action-btn">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
+        <span className="mermaid-card-kind">{meta.label}</span>
+        <span className="mermaid-card-badge">Mermaid</span>
+      </div>
+
+      <div className="mermaid-card-controls">
+        {status !== 'error' && (
+          <div className="mermaid-card-tabs" role="tablist" aria-label="Diagram view mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'diagram'}
+              className={`mermaid-card-tab${viewMode === 'diagram' ? ' is-active' : ''}`}
+              onClick={() => setViewMode('diagram')}
+            >
+              <Eye size={12} strokeWidth={2} />
+              <span>Diagram</span>
             </button>
-            <button type="button" onClick={handleCopy} title="Copy diagram source" className="chat-code-action-btn">
-              {copied ? (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--interactive-fg)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-              )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'code'}
+              className={`mermaid-card-tab${viewMode === 'code' ? ' is-active' : ''}`}
+              onClick={() => setViewMode('code')}
+            >
+              <Code2 size={12} strokeWidth={2} />
+              <span>Code</span>
             </button>
           </div>
         )}
+
+        <div className="mermaid-card-actions">
+          {status === 'ready' && !inLightbox && (
+            <button
+              type="button"
+              className="mermaid-icon-btn"
+              onClick={() => setExpanded(true)}
+              title="Expand fullscreen"
+              aria-label="Expand diagram fullscreen"
+            >
+              <Maximize2 size={13} strokeWidth={2} />
+            </button>
+          )}
+          {status === 'ready' && (
+            <button
+              type="button"
+              className="mermaid-icon-btn"
+              onClick={handleDownloadSvg}
+              title="Download SVG"
+              aria-label="Download diagram SVG"
+            >
+              <Download size={13} strokeWidth={2} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`mermaid-icon-btn${copied ? ' is-copied' : ''}`}
+            onClick={() => { void handleCopy() }}
+            title={copied ? 'Copied' : 'Copy Mermaid source'}
+            aria-label={copied ? 'Copied Mermaid source' : 'Copy Mermaid source'}
+          >
+            {copied ? <Check size={13} strokeWidth={2.3} /> : <Copy size={13} strokeWidth={2} />}
+          </button>
+          {inLightbox && (
+            <button
+              type="button"
+              className="mermaid-icon-btn"
+              onClick={() => setExpanded(false)}
+              title="Close fullscreen (Esc)"
+              aria-label="Close fullscreen diagram"
+            >
+              <X size={15} strokeWidth={2.2} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+
+  return (
+    <>
+      <div className="mermaid-card" data-diagram-kind={meta.kind} data-status={status}>
+        {renderHeader(false)}
+
+        {status === 'error' ? (
+          <>
+            <div className="mermaid-error-banner" role="alert">
+              <div className="mermaid-error-info">
+                <AlertTriangle size={14} className="mermaid-error-icon" aria-hidden="true" />
+                <span className="mermaid-error-text" title={errorMessage || undefined}>
+                  {errorMessage ? `Diagram render failed: ${errorMessage}` : 'Unable to render Mermaid diagram'}
+                </span>
+              </div>
+              <button type="button" className="mermaid-retry-btn" onClick={handleRetry}>
+                <RotateCcw size={12} strokeWidth={2} />
+                <span>Retry</span>
+              </button>
+            </div>
+            <div className="mermaid-code-wrap">
+              <ChatCodeBlock code={code} language="mermaid" />
+            </div>
+          </>
+        ) : viewMode === 'code' ? (
+          <div className="mermaid-code-wrap">
+            <ChatCodeBlock code={code} language="mermaid" />
+          </div>
+        ) : status === 'loading' || !rendered ? (
+          <div className="mermaid-loading" role="status" aria-live="polite">
+            <div className="mermaid-loading-spinner" />
+            <span>Rendering {meta.label.toLowerCase()}…</span>
+          </div>
+        ) : (
+          <MermaidStage rendered={rendered} onRequestFullscreen={() => setExpanded(true)} />
+        )}
       </div>
 
-      {status === 'loading' ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '32px 0' }}>
+      {expanded &&
+        status === 'ready' &&
+        rendered &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            style={{
-              width: '20px',
-              height: '20px',
-              borderRadius: '50%',
-              border: '2px solid var(--border-default)',
-              borderTopColor: 'var(--accent)',
-              animation: 'mermaid-card-spin 0.8s linear infinite',
+            className="mermaid-lightbox-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${meta.label} fullscreen viewer`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setExpanded(false)
             }}
-          />
-          <style>{'@keyframes mermaid-card-spin { to { transform: rotate(360deg) } }'}</style>
-        </div>
-      ) : (
-        <div
-          style={{ overflowX: 'auto', display: 'flex', justifyContent: 'center', minWidth: 0 }}
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
-      )}
-    </div>
+          >
+            <div className="mermaid-lightbox-dialog">
+              {renderHeader(true)}
+              <div className="mermaid-lightbox-body">
+                {viewMode === 'code' ? (
+                  <div className="mermaid-code-wrap">
+                    <ChatCodeBlock code={code} language="mermaid" />
+                  </div>
+                ) : (
+                  <MermaidStage rendered={rendered} fullscreen />
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }

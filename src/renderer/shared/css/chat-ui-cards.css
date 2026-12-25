@@ -188,8 +188,6 @@
   border-radius: var(--radius-xl, 18px);
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-md);
   color: var(--text-chat, var(--text-main));
 }
@@ -489,7 +487,5 @@
 }
 
 [data-surface="opaque"] .chat-header {
-  background: var(--bg-surface);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: transparent;
 }

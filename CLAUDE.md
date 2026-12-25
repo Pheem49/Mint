@@ -139,3 +139,7 @@ failure. `mint gateway start|install` runs them headless with `GET /api/gateway/
 bundles + standalone CLI binaries, and publishes them to the GitHub Release. Details in
 `BUILD_AND_RELEASE.md`. The CLI is distributed via npm + build-from-source (not prebuilt
 download). By default, commit only — don't push, tag, publish, or start a release unless asked.
+
+Whenever you add a user-facing feature, improve UX/behavior, or fix a notable bug, update
+`Release_Note.md` under the current version section (concise bullet + affected filenames,
+grouped cleanly; skip trivial internal-only refactors or typo fixes unless user-visible).

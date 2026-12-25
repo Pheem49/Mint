@@ -80,9 +80,6 @@ pub async fn auth(no_open: bool, port: u16) -> Result<()> {
     config
         .extra
         .insert("gmailRefreshToken".into(), Value::String(refresh.into()));
-    config
-        .extra
-        .insert("pluginGmailEnabled".into(), Value::Bool(true));
     save_config(&config)?;
     println!("Gmail OAuth refresh token saved.");
     Ok(())

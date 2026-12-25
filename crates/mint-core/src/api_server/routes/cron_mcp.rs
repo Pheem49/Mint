@@ -170,6 +170,44 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             }
         },
 
+        ("PATCH", route) if route.starts_with("/api/cron/") => {
+            let id = percent_decode(route.trim_start_matches("/api/cron/"));
+            match serde_json::from_str::<crate::CronJobDraft>(body) {
+                Ok(draft) => match crate::CronStore::open_default().and_then(|store| {
+                    store.update(&id, draft.name, draft.schedule, draft.task, draft.workspace)
+                }) {
+                    Ok(Some(job)) => {
+                        send_json_response(
+                            socket,
+                            "200 OK",
+                            &serde_json::to_string(&job).unwrap_or_default(),
+                        )
+                        .await;
+                    }
+                    Ok(None) => {
+                        send_json_response(
+                            socket,
+                            "404 Not Found",
+                            "{\"error\":\"Scheduled task not found.\"}",
+                        )
+                        .await;
+                    }
+                    Err(err) => {
+                        let err_msg = json!({ "error": err.to_string() }).to_string();
+                        send_json_response(socket, "400 Bad Request", &err_msg).await;
+                    }
+                },
+                Err(_) => {
+                    send_json_response(
+                        socket,
+                        "400 Bad Request",
+                        "{\"error\":\"Invalid request body.\"}",
+                    )
+                    .await;
+                }
+            }
+        }
+
         ("DELETE", route) if route.starts_with("/api/cron/") => {
             let id = percent_decode(route.trim_start_matches("/api/cron/"));
             match crate::CronStore::open_default().and_then(|store| store.remove(&id)) {

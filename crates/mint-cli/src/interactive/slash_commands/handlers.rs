@@ -7,6 +7,8 @@ pub(super) async fn handle_legacy_slash_command(
     rest: &str,
 ) -> Option<SlashResult> {
     match cmd {
+        "/co-op" | "/coop" => Some(super::coop::handle_coop_command(session, ui, rest).await),
+
         "/help" => {
             let mut lines = Vec::new();
             lines.push(format!(
@@ -1016,32 +1018,12 @@ pub(super) async fn handle_legacy_slash_command(
         }
 
         "/image-provider" => {
-            let mut available = Vec::new();
-            if !session.config.api_key.trim().is_empty() {
-                available.push("nanobanana");
-            }
-            if !session.config.openai_api_key.trim().is_empty() {
-                available.push("dalle");
-            }
-            if !session.config.stability_api_key.trim().is_empty() {
-                available.push("stability");
-            }
-            if !session.config.ideogram_api_key.trim().is_empty() {
-                available.push("ideogram");
-            }
-            if !session.config.replicate_api_key.trim().is_empty() {
-                available.push("replicate");
-            }
-            if !session.config.bfl_api_key.trim().is_empty() {
-                available.push("bfl");
-            }
-            if available.is_empty() {
-                available.push("nanobanana");
-            }
+            let mut available = mint_core::image_gen::available_image_providers(&session.config);
+            available.insert(0, "auto".to_string());
 
             let selected_provider = if rest.is_empty() {
                 let mut options: Vec<ChoiceItem> =
-                    available.iter().map(|s| ChoiceItem::new(*s, *s)).collect();
+                    available.iter().map(|s| ChoiceItem::new(s, s)).collect();
                 if let Some(pos) = options
                     .iter()
                     .position(|o| o.value == session.config.image_gen_provider)
@@ -1061,7 +1043,7 @@ pub(super) async fn handle_legacy_slash_command(
                         None
                     }
                 }
-            } else if available.contains(&rest) {
+            } else if available.iter().any(|p| p == rest) {
                 Some(rest.to_owned())
             } else {
                 ui.push_notice(format!("Provider '{rest}' is not configured or invalid."));
@@ -1142,11 +1124,13 @@ pub(super) async fn handle_legacy_slash_command(
                                 &session.config,
                                 &provider,
                             );
-                        ui.push_notice(format!(
-                            "Switched default image provider to: {} • {}",
-                            mint_core::media::image_models::image_provider_display_name(&provider),
-                            active
-                        ));
+                        let mut label =
+                            mint_core::media::image_models::image_provider_display_name(&provider);
+                        // `auto` and `agy` have no model of their own to show.
+                        if !active.is_empty() {
+                            label = format!("{label} • {active}");
+                        }
+                        ui.push_notice(format!("Switched default image provider to: {label}"));
                     }
                     Err(error) => ui.push_notice(format!("Config error: {error}")),
                 }
@@ -1979,7 +1963,7 @@ pub(super) async fn handle_legacy_slash_command(
                 let tab = if subcmd == "skills" {
                     super::super::chat_tui::MemoryPopupTab::Skills
                 } else {
-                    super::super::chat_tui::MemoryPopupTab::Facts
+                    super::super::chat_tui::MemoryPopupTab::Wiki
                 };
                 match ui.show_memory_popup(&mut session.config, &session.current_dir, tab) {
                     Ok(true) => return Some(SlashResult::Handled),
@@ -2378,6 +2362,30 @@ pub(super) async fn handle_legacy_slash_command(
                         ),
                     }
                 }
+                "describe" | "edit" => {
+                    let (name, desc) = match args.split_once('|') {
+                        Some((n, d)) => (
+                            n.trim(),
+                            Some(d.trim().to_string()).filter(|s| !s.is_empty()),
+                        ),
+                        None => (args.trim(), None),
+                    };
+                    if name.is_empty() {
+                        println!(
+                            "{WARN}/link describe <name> | <description>{RESET}\n{DIM}e.g. /link describe Cosplay | cosplay outfits, references, and events{RESET}\n"
+                        );
+                    } else {
+                        match mint_core::update_linked_folder_description(name, desc) {
+                            Ok(folder) => match folder.description {
+                                Some(d) => {
+                                    println!("{DIM}Updated description for {name}: {d}{RESET}\n")
+                                }
+                                None => println!("{DIM}Cleared description for {name}.{RESET}\n"),
+                            },
+                            Err(e) => println!("{ERROR}Error:{RESET} {e}\n"),
+                        }
+                    }
+                }
                 "remove" => {
                     if args.is_empty() {
                         println!("{WARN}/link remove <name>{RESET}\n");
@@ -2429,9 +2437,151 @@ pub(super) async fn handle_legacy_slash_command(
                 .map(|(c, a)| (c, a.trim()))
                 .unwrap_or((rest, ""));
             match subcmd {
+                "live" | "status" | "inspect" => {
+                    let live = mint_core::swarm::SUBAGENT_MANAGER.list_for_chat(&session.chat_id);
+                    if live.is_empty() {
+                        ui.push_notice("No active or recent live subagents in this chat.");
+                        return Some(SlashResult::Handled);
+                    }
+                    let choices: Vec<ChoiceItem> = live
+                        .iter()
+                        .map(|s| {
+                            let secs = (s.elapsed_ms / 1000).max(1);
+                            ChoiceItem::new(
+                                format!("{} [{} · {}s]", s.label, s.status, secs),
+                                format!(
+                                    "{} · {} steps · {}",
+                                    s.profile,
+                                    s.steps,
+                                    if s.summary_preview.is_empty() {
+                                        s.task.chars().take(72).collect::<String>()
+                                    } else {
+                                        s.summary_preview.clone()
+                                    }
+                                ),
+                            )
+                        })
+                        .collect();
+                    if let Ok(Some(idx)) = ui.prompt_choice(
+                        "Live Subagents",
+                        "Select a subagent to inspect, message/steer, or stop individually:",
+                        &choices,
+                    ) && let Some(picked) = live.get(idx)
+                    {
+                        let mut actions = vec![
+                            ChoiceItem::new("Inspect Transcript", "View thinking, tools, and messages"),
+                            ChoiceItem::new(
+                                "Message / Steer Subagent",
+                                "Queue steering input if running, or resume conversation",
+                            ),
+                        ];
+                        if picked.status == "running" {
+                            actions.push(ChoiceItem::new(
+                                "Stop This Subagent",
+                                "Cancel only this subagent without affecting siblings or parent",
+                            ));
+                        }
+                        match ui.prompt_choice(
+                            &format!("Subagent: {} [{}]", picked.label, picked.status),
+                            "Choose an action:",
+                            &actions,
+                        ) {
+                            Ok(Some(0)) => {
+                                if let Some(detail) =
+                                    mint_core::swarm::SUBAGENT_MANAGER.get(&picked.subagent_id)
+                                {
+                                    let mut out = format!(
+                                        "Subagent {} ({}) [{} · {} steps]\nID: {}\n",
+                                        detail.snapshot.label,
+                                        detail.snapshot.profile,
+                                        detail.snapshot.status,
+                                        detail.snapshot.steps,
+                                        detail.snapshot.subagent_id
+                                    );
+                                    for msg in &detail.messages {
+                                        let q = if msg.queued { " [queued]" } else { "" };
+                                        out.push_str(&format!(
+                                            "\n[{}{}]\n{}\n",
+                                            msg.role, q, msg.content
+                                        ));
+                                    }
+                                    ui.push_command_output(out);
+                                }
+                            }
+                            Ok(Some(1)) => {
+                                if let Ok(Some(msg)) = ui.prompt_text(
+                                    &format!("Message {}", picked.label),
+                                    "Enter steering or follow-up instruction:",
+                                    None,
+                                ) {
+                                    match mint_core::swarm::SUBAGENT_MANAGER.send_message(
+                                        &picked.subagent_id,
+                                        "user",
+                                        &msg,
+                                        &session.config,
+                                    ) {
+                                        Ok(snap) => ui.push_notice(format!(
+                                            "Sent to {} (status: {}, queued: {}).",
+                                            snap.label, snap.status, snap.queued_count
+                                        )),
+                                        Err(e) => ui.push_notice(format!("Failed: {e}")),
+                                    }
+                                }
+                            }
+                            Ok(Some(2)) if picked.status == "running" => {
+                                let stopped =
+                                    mint_core::swarm::SUBAGENT_MANAGER.stop(&picked.subagent_id);
+                                ui.push_notice(if stopped {
+                                    format!("Stopped subagent '{}'.", picked.label)
+                                } else {
+                                    format!("Subagent '{}' was no longer running.", picked.label)
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "stop" => {
+                    if args.is_empty() {
+                        ui.push_notice("Usage: /subagent stop <label-or-id>");
+                    } else {
+                        let resolved = mint_core::swarm::SUBAGENT_MANAGER
+                            .find_by_label_or_id(&session.chat_id, args)
+                            .map(|d| d.snapshot.subagent_id)
+                            .unwrap_or_else(|| args.to_string());
+                        let stopped = mint_core::swarm::SUBAGENT_MANAGER.stop(&resolved);
+                        ui.push_notice(if stopped {
+                            format!("Stopped subagent '{args}'.")
+                        } else {
+                            format!("No running subagent matched '{args}'.")
+                        });
+                    }
+                }
+                "msg" | "message" => {
+                    let Some((target, text)) = args.split_once(char::is_whitespace) else {
+                        ui.push_notice("Usage: /subagent msg <label-or-id> <message>");
+                        return Some(SlashResult::Handled);
+                    };
+                    let resolved = mint_core::swarm::SUBAGENT_MANAGER
+                        .find_by_label_or_id(&session.chat_id, target.trim())
+                        .map(|d| d.snapshot.subagent_id)
+                        .unwrap_or_else(|| target.trim().to_string());
+                    match mint_core::swarm::SUBAGENT_MANAGER.send_message(
+                        &resolved,
+                        "user",
+                        text.trim(),
+                        &session.config,
+                    ) {
+                        Ok(snap) => ui.push_notice(format!(
+                            "Delivered message to {} (status: {}, queued: {}).",
+                            snap.label, snap.status, snap.queued_count
+                        )),
+                        Err(e) => ui.push_notice(format!("Failed to message subagent: {e}")),
+                    }
+                }
                 "list" | "" => {
                     let subagents = mint_core::list_subagents(Some(&session.current_dir));
-                    println!("\n{BLUE}Subagents:{RESET}");
+                    let mut lines = vec!["Subagents:".to_string()];
                     for definition in &subagents {
                         let source = if definition.builtin {
                             "built-in".to_string()
@@ -2440,38 +2590,47 @@ pub(super) async fn handle_legacy_slash_command(
                         } else {
                             "global".to_string()
                         };
-                        println!(
-                            "  {} {DIM}({}){RESET} — {}",
+                        lines.push(format!(
+                            "  {} ({}) — {}",
                             definition.name, source, definition.description
-                        );
+                        ));
                     }
-                    println!();
+                    let live_count =
+                        mint_core::swarm::SUBAGENT_MANAGER.running_count(&session.chat_id);
+                    if live_count > 0 {
+                        lines.push(format!(
+                            "\n{live_count} live subagent(s) running — run `/subagent live` to inspect, message, or stop individually."
+                        ));
+                    }
+                    ui.push_command_output(lines.join("\n"));
                 }
                 "add" => match crate::subagent_wizard::run_add_wizard(Some(&session.current_dir)) {
                     Ok(definition) => {
-                        println!("\n{DIM}Created subagent {}.{RESET}\n", definition.name)
+                        ui.push_notice(format!("Created subagent {}.", definition.name));
                     }
-                    Err(e) => println!("\n{ERROR}Error:{RESET} {e}\n"),
+                    Err(e) => ui.push_notice(format!("Error: {e}")),
                 },
                 "remove" => {
                     if args.is_empty() {
-                        println!("{WARN}/subagent remove <name>{RESET}\n");
+                        ui.push_notice("/subagent remove <name>");
                     } else {
                         match mint_core::find_subagent(args, Some(&session.current_dir)) {
-                            Some(definition) if definition.builtin => println!(
-                                "{WARN}Can't remove the built-in subagent {args}.{RESET}\n"
-                            ),
+                            Some(definition) if definition.builtin => ui.push_notice(format!(
+                                "Can't remove the built-in subagent {args}."
+                            )),
                             Some(definition) => {
                                 match mint_core::delete_subagent(&definition.source_path) {
-                                    Ok(()) => println!("{DIM}Removed {args}.{RESET}\n"),
-                                    Err(e) => println!("{ERROR}Error:{RESET} {e}\n"),
+                                    Ok(()) => ui.push_notice(format!("Removed {args}.")),
+                                    Err(e) => ui.push_notice(format!("Error: {e}")),
                                 }
                             }
-                            None => println!("{WARN}No subagent named {args}.{RESET}\n"),
+                            None => ui.push_notice(format!("No subagent named {args}.")),
                         }
                     }
                 }
-                _ => println!("{WARN}/subagent usage: list | add | remove <name>{RESET}\n"),
+                _ => ui.push_notice(
+                    "/subagent usage: live | stop <name> | msg <name> <text> | list | add | remove <name>",
+                ),
             }
             Some(SlashResult::Handled)
         }
@@ -2537,359 +2696,6 @@ pub(super) async fn handle_legacy_slash_command(
         }
 
         "/exit" | "/quit" => Some(SlashResult::Exit),
-
-        "/plugins" | "/plugin" => {
-            let (plugin_name, prompt) = rest
-                .split_once(char::is_whitespace)
-                .map(|(p, r)| (p, r.trim()))
-                .unwrap_or((rest, ""));
-
-            if plugin_name.is_empty() {
-                // Collect all plugins with their OAuth status
-                use crossterm::{
-                    event::{self, Event, KeyCode},
-                    terminal::{disable_raw_mode, enable_raw_mode},
-                };
-                use mint_core::oauth::list_oauth_statuses;
-
-                let oauth_statuses = list_oauth_statuses();
-
-                // Build native plugin list with statuses
-                struct PluginEntry {
-                    name: String,
-                    desc: String,
-                    is_oauth: bool,
-                    oauth_provider: String,
-                    connected: bool,
-                    account: Option<String>,
-                }
-
-                let mut entries: Vec<PluginEntry> = mint_core::native_plugins()
-                    .iter()
-                    .map(|p| {
-                        // Try to find matching OAuth status
-                        let (connected, account) = if !p.oauth_provider.is_empty() {
-                            if let Some(st) = oauth_statuses
-                                .iter()
-                                .find(|s| s.provider == p.oauth_provider)
-                            {
-                                (st.connected, st.account_email.clone())
-                            } else {
-                                (false, None)
-                            }
-                        } else {
-                            (false, None)
-                        };
-                        PluginEntry {
-                            name: p.name.to_string(),
-                            desc: p.description.to_string(),
-                            is_oauth: !p.oauth_provider.is_empty(),
-                            oauth_provider: p.oauth_provider.to_string(),
-                            connected,
-                            account,
-                        }
-                    })
-                    .collect();
-
-                // Add custom skills as non-OAuth entries
-                let mut custom_entries: Vec<PluginEntry> = Vec::new();
-                if let Ok(memory) = MemoryStore::open_default() {
-                    if let Ok(skills) = memory.learned_skills(100) {
-                        for s in &skills {
-                            custom_entries.push(PluginEntry {
-                                name: s.name.clone(),
-                                desc: format!("Custom skill • {}", s.source_path),
-                                is_oauth: false,
-                                oauth_provider: String::new(),
-                                connected: false,
-                                account: None,
-                            });
-                        }
-                    }
-                }
-
-                // Flatten into display structs
-                #[allow(dead_code)]
-                struct PE {
-                    name: String,
-                    desc: String,
-                    is_oauth: bool,
-                    oauth_provider: String,
-                    connected: bool,
-                    account: Option<String>,
-                    is_custom: bool,
-                }
-                let display: Vec<PE> = entries
-                    .drain(..)
-                    .map(|e| PE {
-                        is_custom: false,
-                        name: e.name,
-                        desc: e.desc,
-                        is_oauth: e.is_oauth,
-                        oauth_provider: e.oauth_provider,
-                        connected: e.connected,
-                        account: e.account,
-                    })
-                    .chain(custom_entries.drain(..).map(|e| PE {
-                        is_custom: true,
-                        name: e.name,
-                        desc: e.desc,
-                        is_oauth: e.is_oauth,
-                        oauth_provider: e.oauth_provider,
-                        connected: e.connected,
-                        account: e.account,
-                    }))
-                    .collect();
-
-                // Print header + list (separator printed inside draw_list so line count stays accurate)
-
-                // Simple interactive list
-                let mut cursor = 0usize;
-                let total = display.len();
-                if total == 0 {
-                    println!("{MINT}  Available Plugins & Skills{RESET}");
-                    println!("{BLUE}────────────────────────────────────────────{RESET}");
-                    println!("  {DIM}(No plugins found.){RESET}\n");
-                    return Some(SlashResult::Handled);
-                }
-
-                // Truncate helper to ensure line items don't wrap and break terminal line counts
-                fn truncate_str(s: &str, max_len: usize) -> String {
-                    if s.chars().count() > max_len {
-                        let end: String = s.chars().take(max_len.saturating_sub(3)).collect();
-                        format!("{end}...")
-                    } else {
-                        s.to_string()
-                    }
-                }
-
-                // Count exact terminal lines printed by draw_list
-                fn count_menu_lines(display: &[PE]) -> usize {
-                    display.len() // one line per item only
-                }
-
-                // Draw list — same clean style as /models (❯ selected, dimmed others, no section headers)
-                let draw_list = |cur: usize| {
-                    for (i, e) in display.iter().enumerate() {
-                        let plain_status = if e.connected {
-                            format!(
-                                "● {}",
-                                truncate_str(e.account.as_deref().unwrap_or("yes"), 18)
-                            )
-                        } else if e.is_oauth {
-                            "○ Not Connected".to_string()
-                        } else {
-                            "■ Active".to_string()
-                        };
-                        let short_desc = truncate_str(&e.desc, 38);
-                        if i == cur {
-                            let status_colored = if e.connected {
-                                format!("\x1b[32m{:<22}\x1b[0m", plain_status)
-                            } else if e.is_oauth {
-                                format!("{DIM}{:<22}{RESET}", plain_status)
-                            } else {
-                                format!("{ANSI_BLUE}{:<22}\x1b[0m", plain_status)
-                            };
-                            println!(
-                                "  {BLUE}❯ {:<18}{RESET}{}  {DIM}{short_desc}{RESET}",
-                                e.name, status_colored
-                            );
-                        } else {
-                            println!(
-                                "    {DIM}{:<18}  {:<22}  {short_desc}{RESET}",
-                                e.name, plain_status
-                            );
-                        }
-                    }
-                };
-
-                let total_lines = count_menu_lines(&display);
-                // Title pinned above list — printed once, not cleared on redraw (matches /models style)
-                println!(
-                    "  {BLUE}Plugins & Integrations (↑/↓ navigate, Enter: manage, q: exit):{RESET}"
-                );
-                draw_list(cursor);
-                let _ = enable_raw_mode();
-
-                let selected_idx = loop {
-                    match event::poll(std::time::Duration::from_millis(100)) {
-                        Ok(true) => {
-                            if let Ok(Event::Key(key_event)) = event::read() {
-                                if key_event.kind == event::KeyEventKind::Press {
-                                    let is_ctrl_c = matches!(key_event.code, KeyCode::Char('c'))
-                                        && key_event
-                                            .modifiers
-                                            .contains(crossterm::event::KeyModifiers::CONTROL);
-                                    if is_ctrl_c
-                                        || matches!(
-                                            key_event.code,
-                                            KeyCode::Char('q') | KeyCode::Esc
-                                        )
-                                    {
-                                        let _ = disable_raw_mode();
-                                        break None;
-                                    }
-                                    match key_event.code {
-                                        KeyCode::Up => {
-                                            if cursor > 0 {
-                                                cursor -= 1;
-                                            } else {
-                                                cursor = total - 1;
-                                            }
-                                            let _ = disable_raw_mode();
-                                            print!("\x1b[{}A\x1b[0J", total_lines);
-                                            let _ = std::io::Write::flush(&mut std::io::stdout());
-                                            draw_list(cursor);
-                                            let _ = enable_raw_mode();
-                                        }
-                                        KeyCode::Down => {
-                                            if cursor < total - 1 {
-                                                cursor += 1;
-                                            } else {
-                                                cursor = 0;
-                                            }
-                                            let _ = disable_raw_mode();
-                                            print!("\x1b[{}A\x1b[0J", total_lines);
-                                            let _ = std::io::Write::flush(&mut std::io::stdout());
-                                            draw_list(cursor);
-                                            let _ = enable_raw_mode();
-                                        }
-                                        KeyCode::Enter => {
-                                            let _ = disable_raw_mode();
-                                            break Some(cursor);
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                        }
-                        Ok(false) => {}
-                        Err(_) => {
-                            let _ = disable_raw_mode();
-                            break None;
-                        }
-                    }
-                };
-
-                if let Some(idx) = selected_idx {
-                    let selected = &display[idx];
-                    println!();
-                    if selected.is_custom {
-                        println!("{BLUE}📄 Custom Skill: {}\x1b[0m", selected.name);
-                        println!("{DIM}  Source: {}{RESET}", selected.desc);
-                    } else {
-                        println!("{DIM}  {}{RESET}\n", selected.desc);
-                        let enabled =
-                            mint_core::native_plugin_enabled(&session.config, &selected.name);
-                        let toggle = if enabled {
-                            "Disable plugin"
-                        } else {
-                            "Enable plugin"
-                        };
-                        let mut actions = vec![toggle.to_string()];
-                        if selected.is_oauth {
-                            actions.push(if selected.connected {
-                                "Disconnect (OAuth)".to_string()
-                            } else {
-                                "Sign in (OAuth)".to_string()
-                            });
-                            actions.push("Configure credentials".to_string());
-                        }
-                        actions.push("Back".to_string());
-
-                        match prompt_interactive_select(
-                            &format!("Plugin: {}", selected.name),
-                            &actions,
-                            &actions[0],
-                        ) {
-                            Ok(Some(choice)) if choice.as_str() == toggle => {
-                                match crate::plugins_cli::set_native_plugin_enabled(
-                                    &selected.name,
-                                    !enabled,
-                                ) {
-                                    Ok(()) => {
-                                        println!(
-                                            "{MINT}{} '{}'.{RESET}",
-                                            if enabled { "Disabled" } else { "Enabled" },
-                                            selected.name
-                                        );
-                                        reload_session_config(session);
-                                    }
-                                    Err(e) => println!("{ERROR}Plugin error:{RESET} {e}"),
-                                }
-                            }
-                            Ok(Some(choice)) if choice.starts_with("Sign in") => {
-                                println!("{DIM}  Opening browser for authorization...{RESET}\n");
-                                crate::plugins_cli::login_plugin_oauth_public(
-                                    &selected.oauth_provider,
-                                )
-                                .await;
-                            }
-                            Ok(Some(choice)) if choice.starts_with("Disconnect") => {
-                                if let Err(e) = crate::plugins_cli::logout_plugin_oauth_public(
-                                    &selected.oauth_provider,
-                                ) {
-                                    println!("{ERROR}{e}{RESET}");
-                                }
-                            }
-                            Ok(Some(choice)) if choice == "Configure credentials" => {
-                                let key = if selected.name == "google_calendar" {
-                                    "calendar"
-                                } else {
-                                    selected.name.as_str()
-                                };
-                                let _ = crate::plugins_cli::configure_plugin_fields_public(key);
-                                reload_session_config(session);
-                            }
-                            _ => {}
-                        }
-                    }
-                    println!();
-                }
-
-                Some(SlashResult::Handled)
-            } else if matches!(plugin_name, "enable" | "disable") {
-                let target = prompt.trim();
-                if target.is_empty() {
-                    println!("{WARN}/plugin {plugin_name} usage:{RESET} <name>\n");
-                } else if !mint_core::native_plugins().iter().any(|p| p.name == target) {
-                    println!(
-                        "{WARN}Unknown native plugin '{target}'.{RESET} Known: {}\n",
-                        mint_core::native_plugins()
-                            .iter()
-                            .map(|p| p.name)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                } else {
-                    let enable = plugin_name == "enable";
-                    match crate::plugins_cli::set_native_plugin_enabled(target, enable) {
-                        Ok(()) => {
-                            println!(
-                                "{MINT}{} native plugin '{target}'.{RESET}\n",
-                                if enable { "Enabled" } else { "Disabled" }
-                            );
-                            reload_session_config(session);
-                        }
-                        Err(e) => println!("{ERROR}Plugin error:{RESET} {e}\n"),
-                    }
-                }
-                Some(SlashResult::Handled)
-            } else {
-                let agent_prompt = if prompt.is_empty() {
-                    format!(
-                        "Create a skill markdown file for the plugin '{}' at the path 'skills/{}.md' in the workspace. Write the appropriate instructions inside.",
-                        plugin_name, plugin_name
-                    )
-                } else {
-                    format!(
-                        "Create a skill markdown file for the plugin '{}' at the path 'skills/{}.md' in the workspace based on these instructions: {}",
-                        plugin_name, plugin_name, prompt
-                    )
-                };
-                Some(SlashResult::ForwardToAgent(agent_prompt))
-            }
-        }
 
         "/code" => {
             if rest.is_empty() {

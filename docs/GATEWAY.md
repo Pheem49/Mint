@@ -106,7 +106,7 @@ need to change anything).
   [`signal-cli-rest-api`](https://github.com/bbernhard/signal-cli-rest-api)
   instance instead (you link the number yourself first). Config:
   `enableSignalBridge`, `signalApiUrl`, `signalNumber`.
-- **Email** reuses the same Gmail OAuth connection as the `gmail` plugin —
+- **Email** uses Gmail OAuth credentials —
   set `gmailClientId`/`gmailClientSecret`, run `mint gmail auth` once to get
   a refresh token, then enable it. Both are offered directly in `mint
   onboard` under "Messaging Bridges".

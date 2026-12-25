@@ -25,9 +25,29 @@ pub(super) async fn call_anthropic(
     let api_key = provider_key(&config.anthropic_api_key, "ANTHROPIC_API_KEY");
     required_key("anthropic", &api_key)?;
     let model = config.anthropic_model.clone();
+    call_anthropic_at(
+        client,
+        config,
+        "https://api.anthropic.com/v1",
+        &api_key,
+        model,
+        request,
+    )
+    .await
+}
+
+pub(super) async fn call_anthropic_at(
+    client: &Client,
+    config: &MintConfig,
+    base_url: &str,
+    api_key: &str,
+    model: String,
+    request: &ChatRequest,
+) -> Result<ProviderReply, ChatError> {
+    let base = base_url.trim_end_matches('/');
     let payload = anthropic_chat_payload(config, &model, request, false)?;
     let response: Value = client
-        .post("https://api.anthropic.com/v1/messages")
+        .post(format!("{base}/messages"))
         .header("x-api-key", api_key)
         .header("anthropic-version", "2023-06-01")
         .header("anthropic-beta", "prompt-caching-2024-07-31")
@@ -55,9 +75,34 @@ where
     let api_key = provider_key(&config.anthropic_api_key, "ANTHROPIC_API_KEY");
     required_key("anthropic", &api_key)?;
     let model = config.anthropic_model.clone();
+    stream_anthropic_at(
+        client,
+        config,
+        "https://api.anthropic.com/v1",
+        &api_key,
+        model,
+        request,
+        on_event,
+    )
+    .await
+}
+
+pub(super) async fn stream_anthropic_at<F>(
+    client: &Client,
+    config: &MintConfig,
+    base_url: &str,
+    api_key: &str,
+    model: String,
+    request: &ChatRequest,
+    on_event: &mut F,
+) -> Result<ProviderReply, ChatError>
+where
+    F: FnMut(ChatStreamEvent),
+{
+    let base = base_url.trim_end_matches('/');
     let payload = anthropic_chat_payload(config, &model, request, true)?;
     let response = client
-        .post("https://api.anthropic.com/v1/messages")
+        .post(format!("{base}/messages"))
         .header("x-api-key", api_key)
         .header("anthropic-version", "2023-06-01")
         .header("anthropic-beta", "prompt-caching-2024-07-31")

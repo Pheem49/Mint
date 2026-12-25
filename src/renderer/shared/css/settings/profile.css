@@ -84,8 +84,6 @@
     align-items: center;
     justify-content: center;
     background: rgba(0, 0, 0, 0.72);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     padding: 16px;
     animation: cropFadeIn 0.18s ease-out;
 }

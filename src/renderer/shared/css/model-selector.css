@@ -23,31 +23,31 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 10px 0 8px;
-  background: var(--surface-strong);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-full, 9999px);
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
   color: var(--text-soft);
   font-family: inherit;
   font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
   outline: none;
-  transition: all 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease;
   white-space: nowrap;
   max-width: 290px;
   -webkit-app-region: no-drag;
 }
 
 .model-selector-trigger:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: var(--bg-surface-hover, rgba(255, 255, 255, 0.06));
+  border-color: transparent;
   color: var(--text-main);
 }
 
 .model-selector-trigger.active {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: var(--bg-surface-hover, rgba(255, 255, 255, 0.08));
+  border-color: transparent;
   color: var(--text-main);
 }
 
@@ -128,8 +128,6 @@
   height: 410px;
   max-height: 440px;
   background: var(--panel-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-2xl, 22px);
   box-shadow: var(--shadow-lg);
@@ -208,7 +206,8 @@
   color: var(--text-muted);
 }
 
-.search-clear-btn {
+.search-clear-btn,
+.model-refresh-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -218,11 +217,31 @@
   cursor: pointer;
   padding: 2px;
   border-radius: var(--radius-2xs, 4px);
+  transition: color 0.14s ease, background 0.14s ease;
 }
 
-.search-clear-btn:hover {
+.search-clear-btn:hover,
+.model-refresh-btn:hover:not(:disabled) {
   color: var(--text-main);
   background: var(--surface-hover);
+}
+
+.model-refresh-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.model-refresh-btn .is-spinning {
+  animation: modelRefreshSpin 0.8s linear infinite;
+}
+
+@keyframes modelRefreshSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .model-spotlight-list {
@@ -843,14 +862,15 @@
   flex-direction: row;
   border-radius: var(--radius-2xl, 22px);
   background: var(--panel-bg);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   animation: none;
   font-family: var(--font-sans, Inter, system-ui, sans-serif);
 }
-#chat-form .model-spotlight-mobile-tabs { display: none; flex: 0 0 auto; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border-default); }
-#chat-form .model-spotlight-mobile-tabs button { flex: 1 1 0; min-width: 0; min-height: 28px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm, 8px); color: var(--text-muted); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
-#chat-form .model-spotlight-mobile-tabs button[aria-selected="true"] { color: var(--text-main); background: var(--surface-hover); }
+#chat-form .model-spotlight-mobile-tabs,
+.model-spotlight-popover.is-portal .model-spotlight-mobile-tabs { display: none; flex: 0 0 auto; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border-default); }
+#chat-form .model-spotlight-mobile-tabs button,
+.model-spotlight-popover.is-portal .model-spotlight-mobile-tabs button { flex: 1 1 0; min-width: 0; min-height: 28px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm, 8px); color: var(--text-muted); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+#chat-form .model-spotlight-mobile-tabs button[aria-selected="true"],
+.model-spotlight-popover.is-portal .model-spotlight-mobile-tabs button[aria-selected="true"] { color: var(--text-main); background: var(--surface-hover); }
 #chat-form .model-spotlight-left-pane, #chat-form .model-spotlight-right-pane { box-sizing: border-box; flex: 0 0 50%; width: 50%; min-width: 0; min-height: 0; }
 #chat-form .model-spotlight-left-pane { border-right: 1px solid var(--border-default); }
 #chat-form .model-spotlight-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 5px; }
@@ -864,12 +884,20 @@
 #chat-form .model-item-name { font-size: 13px; font-weight: 500; }
 #chat-form .model-spotlight-right-pane { overflow-y: auto; overscroll-behavior: contain; }
 @media (max-width: 760px) {
-  #chat-form .model-spotlight-popover { height: min(60dvh, 420px); max-height: calc(var(--mint-viewport-height, 100dvh) - 160px); flex-direction: column; }
-  #chat-form .model-spotlight-mobile-tabs { display: flex; }
-  #chat-form .model-spotlight-left-pane, #chat-form .model-spotlight-right-pane { flex: 1 1 auto; width: 100%; border-right: 0; }
+  #chat-form .model-spotlight-popover,
+  .model-spotlight-popover.is-portal { height: min(60dvh, 420px); max-height: calc(var(--mint-viewport-height, 100dvh) - 160px); flex-direction: column; }
+  #chat-form .model-spotlight-mobile-tabs,
+  .model-spotlight-popover.is-portal .model-spotlight-mobile-tabs { display: flex; }
+  #chat-form .model-spotlight-left-pane, #chat-form .model-spotlight-right-pane,
+  .model-spotlight-popover.is-portal .model-spotlight-left-pane,
+  .model-spotlight-popover.is-portal .model-spotlight-right-pane { flex: 1 1 auto; width: 100%; border-right: 0; }
   #chat-form .model-spotlight-popover.mobile-pane-models .model-spotlight-right-pane,
-  #chat-form .model-spotlight-popover.mobile-pane-options .model-spotlight-left-pane { display: none; }
-  #chat-form .model-spotlight-item, #chat-form .model-spotlight-mobile-tabs button { min-height: 40px; }
+  #chat-form .model-spotlight-popover.mobile-pane-options .model-spotlight-left-pane,
+  .model-spotlight-popover.is-portal.mobile-pane-models .model-spotlight-right-pane,
+  .model-spotlight-popover.is-portal.mobile-pane-options .model-spotlight-left-pane { display: none; }
+  #chat-form .model-spotlight-item, #chat-form .model-spotlight-mobile-tabs button,
+  .model-spotlight-popover.is-portal .model-spotlight-item,
+  .model-spotlight-popover.is-portal .model-spotlight-mobile-tabs button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .model-selector-trigger, .model-selector-trigger-chevron { transition: none; }

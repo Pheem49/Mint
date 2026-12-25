@@ -51,7 +51,7 @@ mod render;
 mod tests;
 
 use commands_integrations::{
-    cmd_browser, cmd_cron, cmd_link, cmd_mcp, cmd_memory, cmd_plugin, cmd_remember, cmd_subagent,
+    cmd_browser, cmd_cron, cmd_link, cmd_mcp, cmd_memory, cmd_remember, cmd_subagent,
 };
 use commands_model::{
     cmd_extra_provider, cmd_image_models_async, cmd_image_provider_async, cmd_models,
@@ -172,9 +172,9 @@ pub enum SlashNavTarget {
     Cron,
     LinkedFolders,
     Skills,
-    Plugins,
     Mcp,
     Veo,
+    Coop,
 }
 
 pub(super) fn message(md: impl Into<String>) -> SlashResponse {
@@ -360,7 +360,7 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
         "/image-provider" => {
             if rest.is_empty() {
                 return message(
-                    "🎨 **Image providers:** nanobanana, dalle, stability, ideogram, replicate.\nUsage: `/image-provider <name>`",
+                    "🎨 **Image providers:** auto, nanobanana, dalle, stability, ideogram, replicate, bfl, agy.\nUsage: `/image-provider <name>`",
                 );
             }
             config.image_gen_provider = rest.to_string();
@@ -377,21 +377,15 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
 
         "/cd" => cmd_cd(rest),
         "/stats" => cmd_stats(config, &req.workspace()),
-        "/memory" => cmd_memory(rest),
-        "/remember" => cmd_remember(rest, &req.workspace()),
-        "/plugins" | "/plugin" => {
-            if rest.is_empty() {
-                SlashResponse::Navigate {
-                    target: SlashNavTarget::Plugins,
-                    markdown: "🔌 Opened Plugins.".into(),
-                }
-            } else {
-                cmd_plugin(rest, config)
-            }
-        }
+        "/memory" => cmd_memory(rest, config, &req.workspace()),
+        "/remember" => cmd_remember(rest, config, &req.workspace()),
         "/skill" | "/learn" => SlashResponse::Navigate {
             target: SlashNavTarget::Skills,
             markdown: "📚 Opened Skills — import there or drop files in `.agents/skills/`.".into(),
+        },
+        "/co-op" | "/coop" => SlashResponse::Navigate {
+            target: SlashNavTarget::Coop,
+            markdown: "🤝 Opened Co-op multi-agent workspace.".into(),
         },
         "/plan" => cmd_plan(req, rest),
         "/code" => {

@@ -320,7 +320,9 @@ pub fn rollback_to_step(root: &Path, chat_id: &str, step: usize) -> Result<Strin
         .iter()
         .find(|c| c.step == step)
         .ok_or_else(|| format!("No checkpoint found for step {step} in chat {chat_id}"))?;
-    rollback_checkpoint(root, target)
+    let outcome = rollback_checkpoint(root, target)?;
+    crate::chat::clear_cli_session_for_chat(chat_id);
+    Ok(outcome)
 }
 
 pub fn restore_file(

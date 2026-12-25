@@ -1,5 +1,6 @@
 import React, { lazy, memo, Suspense, useMemo } from 'react'
 import type { AgentProgress } from '../../types'
+import type { ToolSurface } from '../workspace/ToolSurfacePage'
 
 const WeatherCard = lazy(() => import('./WeatherCard'))
 const StockCard = lazy(() => import('./StockCard'))
@@ -11,6 +12,7 @@ const PlanCard = lazy(() => import('./PlanCard'))
 export interface ToolResultCardsProps {
   progress?: AgentProgress[]
   aiText?: string
+  onOpenPlan?: (surface: Extract<ToolSurface, { kind: 'plan' }>) => void
 }
 
 const WEATHER_RE = /```weather_json\s*([\s\S]*?)\s*```/
@@ -43,6 +45,7 @@ export function extractToolCardPayloads(progress?: AgentProgress[], aiText?: str
   let imageSearchData: any = null
   let imageGenData: any = null
   let planData: string | null = null
+  let planStatus: 'approved' | 'rejected' = 'approved'
 
   for (const event of progress || []) {
     if (event.type !== 'ToolEnd') continue
@@ -58,19 +61,26 @@ export function extractToolCardPayloads(progress?: AgentProgress[], aiText?: str
       imageSearchData = parseMatchedJson(res, IMAGE_SEARCH_RE)
     } else if (!skipImageGen && !imageGenData && IMAGE_GEN_ACTIONS.has(actionName)) {
       imageGenData = parseMatchedJson(res, IMAGE_GEN_RE)
-    } else if (!planData && actionName === 'exit_plan_mode') {
+    } else if (actionName === 'exit_plan_mode') {
       const raw = (event.data?.input as any)?.plan || (event.data as any)?.plan
       if (typeof raw === 'string' && raw.trim()) {
         planData = raw.trim()
+        const lowerRes = String(res || '').toLowerCase()
+        const isNotApproved =
+          lowerRes.includes('kept for review') ||
+          lowerRes.includes('rejected this plan') ||
+          lowerRes.includes('did not approve') ||
+          lowerRes.includes('error requesting plan approval')
+        planStatus = isNotApproved ? 'rejected' : 'approved'
       }
     }
   }
 
-  return { weatherData, stockData, calcData, imageSearchData, imageGenData, planData }
+  return { weatherData, stockData, calcData, imageSearchData, imageGenData, planData, planStatus }
 }
 
-export const ToolResultCards = memo(function ToolResultCards({ progress, aiText }: ToolResultCardsProps) {
-  const { weatherData, stockData, calcData, imageSearchData, imageGenData, planData } = useMemo(
+export const ToolResultCards = memo(function ToolResultCards({ progress, aiText, onOpenPlan }: ToolResultCardsProps) {
+  const { weatherData, stockData, calcData, imageSearchData, imageGenData, planData, planStatus } = useMemo(
     () => extractToolCardPayloads(progress, aiText),
     [progress, aiText],
   )
@@ -81,7 +91,7 @@ export const ToolResultCards = memo(function ToolResultCards({ progress, aiText 
 
   return (
     <Suspense fallback={null}>
-      {planData && <PlanCard plan={planData} />}
+      {planData && <PlanCard plan={planData} status={planStatus} onOpenPlan={onOpenPlan} />}
       {weatherData && <WeatherCard data={weatherData} />}
       {stockData && <StockCard data={stockData} />}
       {calcData && <CalculationCard data={calcData} />}

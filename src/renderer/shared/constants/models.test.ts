@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   getModelMetadata,
   hasNativeThinkingSupport,
+  isFreeModel,
   isNonTextModel,
 } from './models'
+import { providerAuthBadge } from '../utils/providers'
 
 describe('models thinking classification', () => {
   it('excludes only non-text media and embedding models from thinking', () => {
@@ -47,5 +49,23 @@ describe('models thinking classification', () => {
     expect(hasNativeThinkingSupport('claude-sonnet-5', 'anthropic')).toBe(true)
     expect(hasNativeThinkingSupport('claude-haiku-4.5', 'anthropic')).toBe(true)
     expect(hasNativeThinkingSupport('claude-3-5-sonnet', 'anthropic')).toBe(false)
+  })
+
+  it('classifies OpenCode Zen free models and dual-auth badges accurately', () => {
+    expect(isFreeModel('big-pickle')).toBe(true)
+    expect(isFreeModel('opencode/big-pickle')).toBe(true)
+    expect(isFreeModel('deepseek-v4.1-flash-free')).toBe(true)
+    expect(isFreeModel('claude-sonnet-4-5')).toBe(false)
+
+    expect(providerAuthBadge('opencode', { opencodeAuthMethod: 'cli' })).toEqual({
+      method: 'cli',
+      shortLabel: 'OpenCode CLI',
+      fullLabel: 'OpenCode CLI',
+    })
+    expect(providerAuthBadge('opencode', { opencodeAuthMethod: 'api_key' })).toEqual({
+      method: 'api_key',
+      shortLabel: 'API Key',
+      fullLabel: 'API Key',
+    })
   })
 })

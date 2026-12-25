@@ -403,13 +403,6 @@ export default function AutomationTab({
                   value={config.discordBotToken}
                   onChange={(value) => updateField('discordBotToken', value)}
                 />
-                <input
-                  type="text"
-                  className="bridge-input"
-                  placeholder="Discord Application ID (for Rich Presence)"
-                  value={config.discordApplicationId}
-                  onChange={(e) => updateField('discordApplicationId', e.target.value)}
-                />
               </div>
             </div>
 

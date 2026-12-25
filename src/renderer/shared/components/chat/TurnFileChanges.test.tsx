@@ -127,4 +127,13 @@ describe('TurnFileChanges UI refinement', () => {
     expect(html).toContain('Review')
     expect(html).not.toContain('file-changes-summary-icon')
   })
+
+  it('hides misleading +0 lines badge for created files whose line count is unavailable', () => {
+    const changes = [
+      { path: '/workspace/assets/logo.bin', created: true, additions: 0, deletions: 0, hunks: [] },
+    ]
+    const html = renderToStaticMarkup(<TurnFileChanges changes={changes} defaultOpen={true} />)
+    expect(html).toContain('New file')
+    expect(html).not.toContain('+0 lines')
+  })
 })

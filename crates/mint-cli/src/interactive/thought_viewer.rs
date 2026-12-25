@@ -106,9 +106,7 @@ pub fn format_thought_elapsed(duration: Duration) -> String {
     if secs < 60.0 {
         format!("{:.1}s", secs)
     } else {
-        let minutes = duration.as_secs() / 60;
-        let seconds = duration.as_secs() % 60;
-        format!("{minutes}m {seconds:02}s")
+        crate::agent::format_elapsed(duration)
     }
 }
 

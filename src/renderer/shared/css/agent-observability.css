@@ -8,8 +8,6 @@
   border-radius: var(--radius-lg, 12px);
   border: 1px solid var(--border-light, rgba(255, 255, 255, 0.08));
   background: color-mix(in srgb, var(--surface-bg, #252527) 80%, transparent);
-  backdrop-filter: var(--glass-blur, blur(12px));
-  -webkit-backdrop-filter: var(--glass-blur, blur(12px));
   padding: 12px;
   margin-bottom: 0;
   color: var(--text-main, #e8e8ea);
@@ -252,8 +250,6 @@
   border-radius: var(--radius-lg, 10px);
   border: 1px solid var(--border-light, rgba(255, 255, 255, 0.08));
   background: color-mix(in srgb, var(--surface-bg, #252527) 80%, transparent);
-  backdrop-filter: var(--glass-blur, blur(12px));
-  -webkit-backdrop-filter: var(--glass-blur, blur(12px));
   padding: 12px 14px;
   margin-bottom: 10px;
 }
@@ -367,8 +363,6 @@
   border-radius: var(--radius-lg, 10px);
   border: none;
   background: color-mix(in srgb, #404040 95%, transparent);
-  backdrop-filter: var(--glass-blur, blur(12px));
-  -webkit-backdrop-filter: var(--glass-blur, blur(12px));
   padding: 16px 18px;
   margin: 10px 0;
   color: var(--text-main, #e8e8ea);

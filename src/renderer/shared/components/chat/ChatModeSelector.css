@@ -10,19 +10,19 @@
   align-items: center;
   gap: 5px;
   height: 28px;
-  padding: 0 9px;
-  border-radius: var(--radius-full, 999px);
-  background: var(--surface-strong);
-  border: 1px solid var(--border-default, rgba(255, 255, 255, 0.08));
+  padding: 0 8px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
   outline: none;
   white-space: nowrap;
   user-select: none;
-  transition: all 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .chat-mode-trigger .chat-mode-icon {
@@ -30,19 +30,19 @@
   transition: color 0.15s ease;
 }
 
-/* Natural text color styling — no forced green border */
+/* Natural text color styling — no forced border */
 .chat-mode-trigger.is-agent,
 .chat-mode-trigger.is-plan,
 .chat-mode-trigger.is-chat {
   color: var(--text-secondary);
-  border-color: var(--border-default, rgba(255, 255, 255, 0.08));
+  border-color: transparent;
 }
 
 .chat-mode-trigger:hover,
 .chat-mode-trigger.is-active {
-  background: var(--bg-surface-hover, rgba(255, 255, 255, 0.08));
+  background: var(--bg-surface-hover, rgba(255, 255, 255, 0.06));
   color: var(--text-primary);
-  border-color: var(--border, rgba(255, 255, 255, 0.16));
+  border-color: transparent;
 }
 
 .chat-mode-trigger:hover .chat-mode-icon,
@@ -93,8 +93,6 @@
   background: var(--panel-bg, #18181b);
   border: 1px solid var(--border);
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   animation: chat-mode-popover-in 0.15s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

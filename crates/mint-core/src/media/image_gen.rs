@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::MintConfig;
+use crate::api_error::{ApiError, EnsureSuccess};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public request / response types
@@ -27,7 +28,7 @@ pub struct ImageGenRequest {
     #[serde(default)]
     pub model: Option<String>,
     /// Which provider to use: "nanobanana" | "dalle" | "stability" | "ideogram" | "replicate".
-    /// Falls back to `config.image_gen_provider` when omitted.
+    /// Omitted or "auto": see [`resolve_image_provider`].
     #[serde(default)]
     pub provider: Option<String>,
     /// Optional input image data URI (`data:image/png;base64,...`) for Image-to-Image / Inpainting
@@ -86,6 +87,8 @@ pub enum ImageGenError {
     #[error("missing Black Forest Labs API key — configure bfl_api_key or set BFL_API_KEY")]
     MissingBflKey,
     // ── Generic ──────────────────────────────────────────────────────────────
+    #[error("{0}")]
+    Agy(String),
     #[error("unsupported image generation provider: {0}")]
     UnsupportedProvider(String),
     #[error(
@@ -94,6 +97,8 @@ pub enum ImageGenError {
     UnsupportedMode(String),
     #[error("API request failed: {0}")]
     Request(#[from] reqwest::Error),
+    #[error("API request failed: {0}")]
+    Api(#[from] ApiError),
     #[error("the model returned no images for this prompt")]
     NoImagesReturned,
     #[error("model error: {0}")]
@@ -118,13 +123,9 @@ pub async fn generate_images(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| config.image_gen_provider.trim());
-
-    let provider = if provider.is_empty() {
-        "nanobanana"
-    } else {
-        provider
-    };
+        .filter(|s| *s != "auto")
+        .map_or_else(|| resolve_image_provider(config), str::to_owned);
+    let provider = provider.as_str();
 
     match provider {
         "nanobanana" | "gemini" | "google" => call_nanobanana(&client, config, request).await,
@@ -132,8 +133,8 @@ pub async fn generate_images(
             Err(ImageGenError::MissingOpenAiKey)
                 if !config.api_key.trim().is_empty() || std::env::var("GEMINI_API_KEY").is_ok() =>
             {
-                eprintln!(
-                    "[Mint Warning] OpenAI API key missing for DALL-E, falling back to NanoBanana (Gemini)"
+                crate::log_background_warning(
+                    "[Mint Warning] OpenAI API key missing for DALL-E, falling back to NanoBanana (Gemini)",
                 );
                 call_nanobanana(&client, config, request).await
             }
@@ -143,8 +144,129 @@ pub async fn generate_images(
         "ideogram" => call_ideogram(&client, config, request).await,
         "replicate" => call_replicate(&client, config, request).await,
         "bfl" | "flux" => call_bfl(&client, config, request).await,
+        "agy" => call_agy(request).await,
         other => Err(ImageGenError::UnsupportedProvider(other.to_owned())),
     }
+}
+
+/// Whether `provider` has a key, saved or from the environment variable its
+/// generator falls back to.
+fn has_image_api_key(config: &MintConfig, provider: &str) -> bool {
+    let (saved, variable) = match provider {
+        "nanobanana" | "gemini" | "google" => (&config.api_key, "GEMINI_API_KEY"),
+        "dalle" => (&config.openai_api_key, "OPENAI_API_KEY"),
+        "stability" => (&config.stability_api_key, "STABILITY_API_KEY"),
+        "ideogram" => (&config.ideogram_api_key, "IDEOGRAM_API_KEY"),
+        "replicate" => (&config.replicate_api_key, "REPLICATE_API_TOKEN"),
+        "bfl" | "flux" => (&config.bfl_api_key, "BFL_API_KEY"),
+        _ => return false,
+    };
+    !saved.trim().is_empty() || std::env::var(variable).is_ok_and(|key| !key.trim().is_empty())
+}
+
+fn agy_installed() -> bool {
+    crate::provider_auth::resolve_installed_cli_binary("gemini")
+        .is_some_and(|(binary, _)| binary == "agy")
+}
+
+/// Providers ready to use: those with an API key, then `agy` when installed.
+pub fn available_image_providers(config: &MintConfig) -> Vec<String> {
+    let mut available: Vec<String> = [
+        "nanobanana",
+        "dalle",
+        "stability",
+        "ideogram",
+        "replicate",
+        "bfl",
+    ]
+    .into_iter()
+    .filter(|provider| has_image_api_key(config, provider))
+    .map(str::to_owned)
+    .collect();
+    if agy_installed() {
+        available.push("agy".to_owned());
+    }
+    if available.is_empty() {
+        available.push("nanobanana".to_owned());
+    }
+    available
+}
+
+/// The provider that draws when none is named. A saved choice wins; `auto`
+/// draws with `agy` while chat runs on it, and otherwise takes the first ready one.
+pub fn resolve_image_provider(config: &MintConfig) -> String {
+    let saved = config.image_gen_provider.trim();
+    if !saved.is_empty() && saved != "auto" {
+        return saved.to_owned();
+    }
+    let chat_runs_on_agy = config.ai_provider == "gemini"
+        && crate::provider_auth::auth_method_for_provider(config, "gemini")
+            == crate::provider_auth::ProviderAuthMethod::Cli
+        && agy_installed();
+    if chat_runs_on_agy {
+        return "agy".to_owned();
+    }
+    available_image_providers(config).swap_remove(0)
+}
+
+/// The entry of `available` that a provider picker should start on.
+pub fn preselected_image_provider(config: &MintConfig, available: &[String]) -> String {
+    let mut resolved = resolve_image_provider(config);
+    // Settings stores NanoBanana as "gemini".
+    if resolved == "gemini" || resolved == "google" {
+        resolved = "nanobanana".to_owned();
+    }
+    if available.contains(&resolved) {
+        resolved
+    } else {
+        available.first().cloned().unwrap_or(resolved)
+    }
+}
+
+/// Moves a config written before `auto` existed onto it, unless it names a
+/// provider the user can actually have chosen. `nanobanana` was the old default.
+pub(crate) fn migrate_image_provider_to_auto(config: &mut MintConfig) {
+    let provider = config.image_gen_provider.as_str();
+    let keeps = provider == "agy" || has_image_api_key(config, provider);
+    if provider == "nanobanana" || !keeps {
+        config.image_gen_provider = "auto".to_owned();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Antigravity CLI — no API key
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// One image per request; `request.model` does not apply.
+async fn call_agy(request: &ImageGenRequest) -> Result<ImageGenResponse, ImageGenError> {
+    if request.image_data_uri.is_some()
+        || request.mode.as_deref() == Some("edit")
+        || request.mode.as_deref() == Some("inpaint")
+    {
+        return Err(ImageGenError::UnsupportedMode(
+            "Antigravity (agy)".to_owned(),
+        ));
+    }
+
+    let image = crate::agent::chat::generate_agy_image(&build_prompt(request))
+        .await
+        .map_err(ImageGenError::Agy)?;
+    let data_uri = format!(
+        "data:{};base64,{}",
+        image.mime_type,
+        STANDARD.encode(&image.bytes)
+    );
+
+    Ok(ImageGenResponse {
+        images: vec![GeneratedImage {
+            data_uri,
+            mime_type: image.mime_type.to_owned(),
+        }],
+        model: "image-generator".to_owned(),
+        provider: "agy".to_owned(),
+        prompt: request.prompt.clone(),
+        description: None,
+    })
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -211,8 +333,8 @@ async fn call_nanobanana(
         .json(&payload)
         .send()
         .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?
+        .ensure_success()
+        .await?
         .json()
         .await?;
 
@@ -361,8 +483,8 @@ async fn call_dalle(
             .body(body)
             .send()
             .await?
-            .error_for_status()
-            .map_err(ImageGenError::Request)?
+            .ensure_success()
+            .await?
             .json()
             .await?;
 
@@ -443,8 +565,8 @@ async fn call_dalle(
         .json(&payload)
         .send()
         .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?
+        .ensure_success()
+        .await?
         .json()
         .await?;
 
@@ -632,8 +754,8 @@ async fn call_stability(
         .body(raw_body)
         .send()
         .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?;
+        .ensure_success()
+        .await?;
 
     let bytes = response.bytes().await?;
     if bytes.is_empty() {
@@ -714,8 +836,8 @@ async fn call_ideogram(
         .json(&body)
         .send()
         .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?
+        .ensure_success()
+        .await?
         .json()
         .await?;
 
@@ -845,8 +967,8 @@ async fn call_replicate(
         .json(&create_payload)
         .send()
         .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?
+        .ensure_success()
+        .await?
         .json()
         .await?;
 
@@ -911,8 +1033,8 @@ async fn poll_replicate(client: &Client, api_key: &str, url: &str) -> Result<Val
             .bearer_auth(api_key)
             .send()
             .await?
-            .error_for_status()
-            .map_err(ImageGenError::Request)?
+            .ensure_success()
+            .await?
             .json()
             .await?;
 
@@ -992,8 +1114,8 @@ async fn call_bfl(
         .json(&payload)
         .send()
         .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?
+        .ensure_success()
+        .await?
         .json()
         .await?;
 
@@ -1056,12 +1178,7 @@ async fn call_bfl(
 
 /// Download an image URL and return it as a `data:<mime>;base64,<data>` URI.
 async fn fetch_url_as_data_uri(client: &Client, url: &str) -> Result<String, ImageGenError> {
-    let resp = client
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()
-        .map_err(ImageGenError::Request)?;
+    let resp = client.get(url).send().await?.ensure_success().await?;
 
     let mime_type = resp
         .headers()

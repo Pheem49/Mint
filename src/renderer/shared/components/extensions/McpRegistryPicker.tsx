@@ -1,11 +1,11 @@
 import React, { useState } from 'react'
 import '../../css/management-views.css'
 import { MCP_REGISTRY, type McpRegistryEntry } from '../../constants/mcpRegistry'
-import { renderMcpSvgIcon } from '../../constants/plugins'
+import { renderMcpSvgIcon } from '../../constants/extensionIcons'
 
 /**
- * The "pick a known MCP server" list shown in the MCP catalog modal (and inline
- * above the Settings › Plugins Add form). Selecting an entry prompts for any
+ * The "pick a known MCP server" list shown in the MCP catalog modal. Selecting
+ * an entry prompts for any
  * `argInputs` it declares, then calls `onPick` with the entry and those values;
  * the host fills the Add form's command / args / env state. Styled with the
  * shared `management-*` classes so it matches the rest of the MCP view.

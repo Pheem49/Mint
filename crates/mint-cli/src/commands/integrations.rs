@@ -4,9 +4,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use mint_core::{add_linked_folder, list_linked_folders, remove_linked_folder};
 
-use crate::{
-    BLUE, DIM, ERROR, MINT, RESET, WARN, gmail, hooks, mcp, plugins_cli, print_mcp_servers,
-};
+use crate::{BLUE, DIM, ERROR, MINT, RESET, WARN, gmail, hooks, mcp, print_mcp_servers};
 
 #[derive(Debug, Subcommand)]
 pub enum McpCommand {
@@ -429,8 +427,4 @@ pub async fn handle_gmail(command: GmailCommand) -> Result<()> {
     match command {
         GmailCommand::Auth { no_open, port } => gmail::auth(no_open, port).await,
     }
-}
-
-pub async fn handle_plugins(command: Option<plugins_cli::PluginsSubcommand>) -> Result<()> {
-    plugins_cli::run_plugins_command(command).await
 }

@@ -36,7 +36,7 @@ export function parseSubagentGraph(progress: AgentProgress[]): {
   const subagents: SubagentNode[] = deriveSubagentSummaries(progress || []).map((s) => ({
     name: s.name,
     taskSnippet: s.taskSnippet,
-    status: s.status,
+    status: s.status === 'cancelled' ? 'failed' : s.status,
     currentTool: s.currentTool,
     elapsedMs: s.elapsedMs,
     summaryPreview: s.summaryPreview,

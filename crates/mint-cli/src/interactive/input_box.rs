@@ -97,7 +97,7 @@ pub struct MentionCandidate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MentionKind {
     Context,
-    Plugin,
+    Mcp,
     File,
     Folder,
 }
@@ -106,7 +106,7 @@ impl MentionKind {
     pub fn badge(&self) -> (&'static str, &'static str) {
         match self {
             MentionKind::Context => ("[Context]", crate::terminal_theme::ANSI_BLUE),
-            MentionKind::Plugin => ("[Plugin]", "\x1b[32m"),
+            MentionKind::Mcp => ("[MCP]", "\x1b[32m"),
             MentionKind::File => ("[File]", "\x1b[33m"),
             MentionKind::Folder => ("[Folder]", "\x1b[34m"),
         }
@@ -125,7 +125,7 @@ pub fn collect_mention_candidates_with_recents(
     let prefix = query.strip_prefix('@').unwrap_or(query).to_lowercase();
     let mut candidates = Vec::new();
 
-    // 1. Configured MCP servers (Plugins on top)
+    // 1. Configured MCP servers (on top)
     if let Ok(servers) = mint_core::list_mcp_servers() {
         for (name, srv) in servers {
             if srv.disabled {
@@ -135,7 +135,7 @@ pub fn collect_mention_candidates_with_recents(
                 candidates.push(MentionCandidate {
                     label: format!("@{name}"),
                     description: "Restrict this turn to this MCP server".to_string(),
-                    kind: MentionKind::Plugin,
+                    kind: MentionKind::Mcp,
                 });
             }
         }
@@ -318,7 +318,8 @@ pub(crate) fn compose_input_box(
     // Plan mode is read-only until the user approves a plan, so the status
     // bar swaps [Agent] for [Plan] to keep that state visible at a glance.
     let mode_label = if plan_mode { "[Plan]" } else { "[Agent]" };
-    let agent_str = format!(" {DIM}{mode_label}{RESET} {MINT}{}{RESET}", model);
+    let yellow = crate::terminal_theme::ANSI_WARNING;
+    let agent_str = format!(" {yellow}{mode_label}{RESET} {MINT}{}{RESET}", model);
     // Background shell jobs (run_shell(background: true)) still running —
     // shown so they're never invisible between the start and finish notice.
     let bg_running = mint_core::bg_shell::running_count_for(current_dir);
@@ -332,12 +333,20 @@ pub(crate) fn compose_input_box(
     };
     // A `\0`-prefixed path_str is a status override (e.g. history browsing),
     // rendered as-is instead of the usual "path: ..." label.
-    let path_rest = match path_str.strip_prefix('\0') {
-        Some(status) => status.to_string(),
-        None => format!("path: {}", path_str),
-    };
     let agent_visible_len = format!(" {mode_label} ").len() + model.chars().count();
-    let path_visible_len = jobs_prefix.chars().count() + path_rest.chars().count();
+    let path_max = width.saturating_sub(agent_visible_len + jobs_prefix.chars().count() + 2);
+    let (path_rest, path_visible_len) = match path_str.strip_prefix('\0') {
+        Some(status) => (format!("{DIM}{status}{RESET}"), status.chars().count()),
+        None => {
+            let segments = crate::interactive::footer_workspace_segments(path_str, path_max);
+            let len = segments.iter().map(|(text, _)| text.chars().count()).sum();
+            (
+                crate::interactive::footer_workspace_ansi(path_str, path_max),
+                len,
+            )
+        }
+    };
+    let path_visible_len: usize = jobs_prefix.chars().count() + path_visible_len;
 
     let status_pad_len = width
         .saturating_sub(1)
@@ -354,13 +363,13 @@ pub(crate) fn compose_input_box(
 
     if bg_running > 0 && agent_visible_len + path_visible_len >= width {
         lines.push(format!(
-            "{BLUE}{bg_running} terminal{} · /shells{RESET} {DIM}{mode_label}{RESET}",
+            "{BLUE}{bg_running} terminal{} · /shells{RESET} {yellow}{mode_label}{RESET}",
             if bg_running == 1 { "" } else { "s" }
         ));
     } else {
         lines.push(format!(
-            "{}{}{}{}{}{}",
-            agent_str, status_padding, colored_jobs_prefix, DIM, path_rest, RESET
+            "{}{}{}{}",
+            agent_str, status_padding, colored_jobs_prefix, path_rest
         ));
     }
 
@@ -1648,9 +1657,33 @@ impl PastedImages {
 
     /// Inserts a new `[Image #N]` placeholder at `cursor_pos` and binds `uri` to `N`.
     pub fn insert(&mut self, input_chars: &mut Vec<char>, cursor_pos: &mut usize, uri: String) {
-        let current_text: String = input_chars.iter().collect();
-        self.prune_for_text(&current_text);
-        let idx = insert_image_placeholder(input_chars, cursor_pos);
+        self.insert_with_reserved(input_chars, cursor_pos, uri, "");
+    }
+
+    /// Inserts a new `[Image #N]` placeholder at `cursor_pos` and binds `uri` to `N`,
+    /// while preserving entries referenced by `extra_keep_text` (e.g. queued prompts)
+    /// and avoiding placeholder index collisions with them.
+    pub fn insert_with_reserved(
+        &mut self,
+        input_chars: &mut Vec<char>,
+        cursor_pos: &mut usize,
+        uri: String,
+        extra_keep_text: &str,
+    ) {
+        let mut combined: String = input_chars.iter().collect();
+        if !extra_keep_text.is_empty() {
+            combined.push('\n');
+            combined.push_str(extra_keep_text);
+        }
+        self.prune_for_text(&combined);
+        let mut idx = 1;
+        while combined.contains(&format!("[Image #{}]", idx)) {
+            idx += 1;
+        }
+        let placeholder = format!("[Image #{}]", idx);
+        let placeholder_chars: Vec<char> = placeholder.chars().collect();
+        input_chars.splice(*cursor_pos..*cursor_pos, placeholder_chars.iter().copied());
+        *cursor_pos += placeholder_chars.len();
         self.entries.retain(|(existing, _)| *existing != idx);
         self.entries.push((idx, uri));
     }
@@ -1676,6 +1709,7 @@ impl PastedImages {
     }
 }
 
+#[cfg(test)]
 pub fn insert_image_placeholder(input_chars: &mut Vec<char>, cursor_pos: &mut usize) -> usize {
     let input: String = input_chars.iter().collect();
     let mut idx = 1;
@@ -2004,19 +2038,17 @@ mod tests {
     }
 
     #[test]
-    fn mention_candidates_order_plugins_before_builtins() {
+    fn mention_candidates_order_mcp_servers_before_builtins() {
         let temp_dir = std::env::current_dir().unwrap();
         let candidates = collect_mention_candidates("@", &temp_dir);
-        let first_plugin_idx = candidates
-            .iter()
-            .position(|c| c.kind == MentionKind::Plugin);
+        let first_mcp_idx = candidates.iter().position(|c| c.kind == MentionKind::Mcp);
         let first_context_idx = candidates
             .iter()
             .position(|c| c.kind == MentionKind::Context);
-        if let (Some(p_idx), Some(c_idx)) = (first_plugin_idx, first_context_idx) {
+        if let (Some(m_idx), Some(c_idx)) = (first_mcp_idx, first_context_idx) {
             assert!(
-                p_idx < c_idx,
-                "Plugins should appear before Builtin Contexts"
+                m_idx < c_idx,
+                "MCP servers should appear before Builtin Contexts"
             );
         }
     }

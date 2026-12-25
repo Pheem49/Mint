@@ -157,9 +157,6 @@ fn approval_subject(approval: &AgentApproval) -> Option<(&'static str, String)> 
         AgentApproval::ApplyPatch { path, .. } => Some(("apply_patch", path.clone())),
         AgentApproval::RunShell { command, .. } => Some(("run_shell", command.clone())),
         AgentApproval::NoteWrite { path, .. } => Some(("note_write", path.clone())),
-        AgentApproval::RunPlugin { name, instruction } => {
-            Some(("run_plugin", format!("{name}: {instruction}")))
-        }
         AgentApproval::McpTool {
             server,
             tool,

@@ -1,6 +1,7 @@
 pub(super) mod auth;
 pub(super) mod background_jobs;
 pub(super) mod chat;
+pub(super) mod coop;
 pub(super) mod cron_mcp;
 pub(super) mod gemini_live;
 pub(super) mod git_ops;
@@ -15,6 +16,7 @@ pub(super) mod skills_subagents;
 pub(super) mod slash;
 pub(super) mod sources;
 pub(super) mod status_health;
+pub(super) mod subagents_live;
 pub(super) mod worktree_tasks;
 
 /// Parsed pieces of a request, shared across every route handler — grouped
@@ -33,3 +35,4 @@ pub(super) struct RequestCtx<'a> {
 }
 
 pub(super) mod mods;
+pub(super) mod wiki;

@@ -356,6 +356,14 @@ pub(crate) fn add_linked_folder(draft: LinkedFolderDraft) -> Result<(), String> 
 }
 
 #[tauri::command]
+pub(crate) fn update_linked_folder_description(
+    name: String,
+    description: Option<String>,
+) -> Result<LinkedFolder, String> {
+    mint_core::update_linked_folder_description(&name, description).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn remove_linked_folder(name: String) -> Result<bool, String> {
     mint_core::remove_linked_folder(&name).map_err(|e| e.to_string())
 }

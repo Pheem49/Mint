@@ -28,7 +28,9 @@ export const DEFAULT_CONFIG = {
   geminiOAuthClientId: '',
   geminiOAuthClientSecret: '',
   openaiModel: 'gpt-5.6-luna' as string,
-  openaiAuthMethod: 'api_key' as 'api_key' | 'oauth' | 'cli',
+  openaiAuthMethod: 'api_key' as 'api_key' | 'cli',
+  opencodeModel: '' as string,
+  opencodeAuthMethod: 'cli' as 'api_key' | 'cli',
   openrouterModel: 'openai/gpt-5.6-terra' as string,
   deepseekModel: 'deepseek-v4-flash' as string,
   anthropicModel: 'claude-sonnet-5' as string,
@@ -54,11 +56,6 @@ export const DEFAULT_CONFIG = {
   voiceMode: 'legacy',
   geminiLiveModel: 'gemini-2.5-flash-native-audio-preview-12-2025',
   geminiLiveVoice: 'Puck',
-  pluginSpotifyEnabled: false,
-  pluginCalendarEnabled: false,
-  pluginGmailEnabled: false,
-  pluginNotionEnabled: false,
-  pluginDiscordEnabled: false,
   showDesktopWidget: true,
   mcpServers: {} as Record<string, any>,
   hfModel: 'Qwen/Qwen3.6-27B' as string,
@@ -67,6 +64,7 @@ export const DEFAULT_CONFIG = {
   ollamaHost: '',
   anthropicApiKey: '',
   openaiApiKey: '',
+  opencodeApiKey: '',
   openrouterApiKey: '',
   deepseekApiKey: '',
   hfApiKey: '',
@@ -83,7 +81,6 @@ export const DEFAULT_CONFIG = {
   enableTelegramBridge: false,
   bridgeRequireApproval: true,
   discordBotToken: '',
-  discordApplicationId: '',
   enableDiscordBridge: false,
   slackBotToken: '',
   slackAppToken: '',
@@ -102,14 +99,8 @@ export const DEFAULT_CONFIG = {
   whatsappWebhookPort: 3001,
   enableBridgeAckNotification: true,
   bridgeAckMessage: '[Mint Agent] Remote command received, processing...',
-  notionApiKey: '',
-  notionDatabaseId: '',
   gmailClientId: '',
   gmailClientSecret: '',
-  spotifyClientId: '',
-  spotifyClientSecret: '',
-  googleCalendarClientId: '',
-  googleCalendarClientSecret: '',
 
   // Search Engine Settings
   searchProvider: 'google' as string,
@@ -119,7 +110,7 @@ export const DEFAULT_CONFIG = {
   searxngBaseUrl: '',
   
   // Image Generation Settings
-  imageGenProvider: 'gemini' as 'gemini' | 'dalle' | 'stability' | 'ideogram' | 'replicate' | 'bfl',
+  imageGenProvider: 'auto' as 'auto' | 'gemini' | 'dalle' | 'stability' | 'ideogram' | 'replicate' | 'bfl' | 'agy',
   stabilityApiKey: '',
   ideogramApiKey: '',
   replicateApiKey: '',
@@ -177,6 +168,9 @@ export const DEFAULT_CONFIG = {
 
   // Custom Model Selections per Provider
   customModelSelections: {} as Record<string, string>,
+
+  // LLM Wiki directory; null uses <config dir>/wiki
+  wikiPath: null as string | null,
 }
 
 export const migrateTuiTheme = <T extends Record<string, any>>(config: T): T & { tuiTheme: 'system' | 'dark' | 'light' } => {

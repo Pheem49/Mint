@@ -90,6 +90,7 @@ pub fn tool_catalog(
         };
         if !available_subagents.is_empty() {
             tools.push(dispatch_agents_tool(&available_subagents, plan_mode));
+            tools.push(manage_subagent_tool());
         }
     }
 
@@ -152,9 +153,38 @@ fn dispatch_agents_tool(
                         },
                         "required": ["instruction"]
                     }
+                },
+                "background": {
+                    "type": "boolean",
+                    "description": "When true, launches sub-agents asynchronously in the background and returns immediately with their subagentIds so you can stay responsive; completed sub-agents will report back automatically. Defaults to false (wait for all results in this turn)."
                 }
             }),
             &["tasks"],
+        ),
+    )
+}
+
+fn manage_subagent_tool() -> ToolSpec {
+    tool(
+        "manage_subagent",
+        "Inspect, steer/message, or stop an individual running or completed subagent spawned in this chat without affecting sibling subagents.",
+        schema(
+            json!({
+                "operation": {
+                    "type": "string",
+                    "enum": ["status", "message", "stop"],
+                    "description": "Action to perform: 'status' lists live/recent subagents, 'message' sends a steering or follow-up message to one subagent, 'stop' cancels only that subagent."
+                },
+                "subagentId": {
+                    "type": "string",
+                    "description": "The subagentId or label returned by dispatch_agents (required for 'message' and 'stop')."
+                },
+                "message": {
+                    "type": "string",
+                    "description": "Follow-up or steering instruction to send to the subagent (required when operation='message')."
+                }
+            }),
+            &["operation"],
         ),
     )
 }
@@ -355,8 +385,29 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "memory_recall",
-            "Search long-term remembered facts, user preferences, and past conversations (across this chat and previous sessions) on demand.",
-            schema(json!({ "query": { "type": "string" } }), &["query"]),
+            "Search the long-term LLM Wiki (profile, pages, projects) and past conversations across sessions, or read a specific wiki page by relative path (e.g. `pages/architecture.md`).",
+            schema(
+                json!({
+                    "query": { "type": "string", "description": "Search query across wiki pages, profile, and past conversations" },
+                    "page": { "type": "string", "description": "Optional relative wiki page path to read directly (e.g. pages/topic.md or projects/slug/overview.md)" }
+                }),
+                &[],
+            ),
+        ),
+        tool(
+            "memory_write",
+            "Write or update long-term memory in the Obsidian-ready LLM Wiki. Supports `write_page`, `update_profile`, `append_inbox`, and `delete_page`. Automatically maintains YAML frontmatter, `index.md`, and `log.md`. Subagents are sandboxed to `append_inbox`.",
+            schema(
+                json!({
+                    "action": { "type": "string", "enum": ["write_page", "update_profile", "append_inbox", "delete_page"] },
+                    "path": { "type": "string", "description": "Wiki-relative path for write_page/delete_page (e.g. pages/topic.md or projects/my-app/overview.md)" },
+                    "title": { "type": "string", "description": "Page title (for write_page) or user name (for update_profile)" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "summary": { "type": "string", "description": "One-line catalog summary for index.md" },
+                    "content": { "type": "string", "description": "Markdown body with [[wikilinks]] (or note text for append_inbox, or preferences for update_profile)" }
+                }),
+                &["action"],
+            ),
         ),
         tool(
             "avatar_signal",
@@ -487,7 +538,7 @@ fn all_tools() -> Vec<ToolSpec> {
         ),
         tool(
             "ask_user",
-            "Ask the user a short question, optionally with up to 3 pick-a-choice options (each with an optional description), optionally allowing multiple selections, and optionally tagged with a short header label. The user can still answer freely. Use this tool when you need the user's direction, or after proposing a plan/recommendation to ask how they want to proceed before mutating code. Avoid using it for trivial micro-steps that the user already explicitly authorized.",
+            "Ask the user a short question (or multiple sequential questions via `questions`), optionally with up to 5 pick-a-choice options (each with an optional description), optionally allowing multiple selections, and optionally tagged with a short header label. The user can still answer freely. Use this tool when you need the user's direction, or after proposing a plan/recommendation to ask how they want to proceed before mutating code. Avoid using it for trivial micro-steps that the user already explicitly authorized.",
             schema(
                 json!({
                     "query": { "type": "string" },
@@ -505,14 +556,39 @@ fn all_tools() -> Vec<ToolSpec> {
                             "type": "object",
                             "properties": {
                                 "label": { "type": "string" },
-                                "description": { "type": "string" }
+                                "description": { "type": "string" },
+                                "recommended": { "type": "boolean" }
                             },
                             "required": ["label"]
                         },
-                        "description": "Optional, max 3 choices. Each option has a short label and an optional one-line description."
+                        "description": "Optional, max 5 choices. Each option has a short label and an optional one-line description."
+                    },
+                    "questions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": { "type": "string" },
+                                "header": { "type": "string" },
+                                "multiSelect": { "type": "boolean" },
+                                "options": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "label": { "type": "string" },
+                                            "description": { "type": "string" }
+                                        },
+                                        "required": ["label"]
+                                    }
+                                }
+                            },
+                            "required": ["question"]
+                        },
+                        "description": "Optional array of multiple questions to ask sequentially before returning all answers together."
                     }
                 }),
-                &["query"],
+                &[],
             ),
         ),
         tool(
@@ -567,28 +643,6 @@ fn all_tools() -> Vec<ToolSpec> {
                     "fileContent": { "type": "string" }
                 }),
                 &["path", "fileContent"],
-            ),
-        ),
-        tool(
-            "run_plugin",
-            "Run a native plugin the user has explicitly enabled.",
-            schema(
-                json!({
-                    "name": {
-                        "type": "string",
-                        // Derived from `native_plugins()` so the schema, the
-                        // legacy prompt hint, and the actual dispatch table can
-                        // never drift. Runtime still rejects any plugin the user
-                        // hasn't enabled (`allowedNativePlugins` / per-plugin
-                        // toggle), so listing all of them here is safe.
-                        "enum": crate::native_plugins()
-                            .iter()
-                            .map(|p| p.name)
-                            .collect::<Vec<_>>()
-                    },
-                    "instruction": { "type": "string" }
-                }),
-                &["name", "instruction"],
             ),
         ),
         tool(
@@ -957,7 +1011,7 @@ fn all_tools() -> Vec<ToolSpec> {
                     "aspectRatio": { "type": "string", "description": "e.g. \"1:1\", \"16:9\". Default \"1:1\"." },
                     "provider": {
                         "type": "string",
-                        "description": "Optional provider override. One of: \"nanobanana\" (Gemini image gen — this is the correct value even when you are Gemini, NOT \"gemini\"), \"dalle\", \"stability\", \"ideogram\", \"replicate\", \"bfl\". Omit to use the configured default."
+                        "description": "Optional provider override. One of: \"nanobanana\" (Gemini image gen — this is the correct value even when you are Gemini, NOT \"gemini\"), \"dalle\", \"stability\", \"ideogram\", \"replicate\", \"bfl\", \"agy\" (Antigravity CLI, no API key). Omit to use the configured default."
                     }
                 }),
                 &["prompt"],

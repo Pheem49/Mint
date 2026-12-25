@@ -1,7 +1,7 @@
 import SelectField from '../ui/SelectField'
 import React, { useState, useEffect } from 'react'
 import '../../css/management-views.css'
-import { renderMcpSvgIcon, renderMcpHubSvgIcon } from '../../constants/plugins'
+import { renderMcpSvgIcon, renderMcpHubSvgIcon } from '../../constants/extensionIcons'
 import McpToolAllowlist from './McpToolAllowlist'
 import McpRegistryPicker from './McpRegistryPicker'
 import type { McpRegistryEntry } from '../../constants/mcpRegistry'

@@ -239,9 +239,11 @@ export const TurnFileChanges = memo(function TurnFileChanges({
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', flexShrink: 0 }}>
                 {change.created ? (
-                  <span className="file-changes-count-add">
-                    +{change.additions} {change.additions === 1 ? 'line' : 'lines'}
-                  </span>
+                  change.additions > 0 && (
+                    <span className="file-changes-count-add">
+                      +{change.additions} {change.additions === 1 ? 'line' : 'lines'}
+                    </span>
+                  )
                 ) : (
                   <>
                     {change.additions > 0 && <span className="file-changes-count-add">+{change.additions}</span>}

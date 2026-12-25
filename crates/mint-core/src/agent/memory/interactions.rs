@@ -193,14 +193,32 @@ impl MemoryStore {
     }
 
     pub fn end_turn(&self, id: i64, status: &str) -> Result<(), MemoryError> {
+        self.end_turn_with_reason(id, status, None)
+    }
+
+    pub fn end_turn_with_reason(
+        &self,
+        id: i64,
+        status: &str,
+        reason: Option<&str>,
+    ) -> Result<(), MemoryError> {
         if !matches!(status, "failed" | "interrupted") {
             return Ok(());
         }
-        self.connection()?.execute(
-            "UPDATE interaction_memories SET status = ?2, lease_until = 0
-             WHERE id = ?1 AND status IN ('queued', 'running')",
-            params![id, status],
-        )?;
+        let trimmed_reason = reason.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(reason_text) = trimmed_reason {
+            self.connection()?.execute(
+                "UPDATE interaction_memories SET status = ?2, ai_text = ?3, lease_until = 0
+                 WHERE id = ?1 AND status IN ('queued', 'running')",
+                params![id, status, reason_text],
+            )?;
+        } else {
+            self.connection()?.execute(
+                "UPDATE interaction_memories SET status = ?2, lease_until = 0
+                 WHERE id = ?1 AND status IN ('queued', 'running')",
+                params![id, status],
+            )?;
+        }
         Ok(())
     }
 
@@ -576,10 +594,13 @@ impl MemoryStore {
             "DELETE FROM session_skill_reads WHERE chat_id = ?1",
             params![chat_id],
         )?;
-        Ok(connection.execute(
+        super::sessions::delete_cli_bridge_sessions_on_conn(&connection, &chat_id)?;
+        let deleted = connection.execute(
             "DELETE FROM interaction_memories WHERE chat_id = ?1",
             params![chat_id],
-        )?)
+        )?;
+        crate::chat::clear_cli_session_for_chat(&chat_id);
+        Ok(deleted)
     }
 
     pub fn truncate_interactions_from(
@@ -595,10 +616,13 @@ impl MemoryStore {
             )",
             params![chat_id, from_id],
         );
-        Ok(connection.execute(
+        let _ = super::sessions::delete_cli_bridge_sessions_on_conn(&connection, &chat_id);
+        let deleted = connection.execute(
             "DELETE FROM interaction_memories WHERE chat_id = ?1 AND id >= ?2",
             params![chat_id, from_id],
-        )?)
+        )?;
+        crate::chat::clear_cli_session_for_chat(&chat_id);
+        Ok(deleted)
     }
 }
 
