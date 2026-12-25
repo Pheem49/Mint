@@ -7,7 +7,7 @@ import McpToolResults from '../activity/McpToolResults'
 import ViewedImages from '../activity/ViewedImages'
 import { parseUtcDate } from '../../utils/ui'
 import { parseWebSearchSources } from '../../utils/agentActivity'
-import { EMPTY_AGENT_PROGRESS, hasAgentDrawerActivity, thoughtsFrom, extendedThoughtsFrom } from '../../agentProgress'
+import { EMPTY_AGENT_PROGRESS, hasAgentDrawerActivity, thoughtsFrom, extendedThoughtsFrom, settleStoppedProgress } from '../../agentProgress'
 import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
 import { ThinkingBlock } from './ThinkingBlock'
@@ -200,7 +200,9 @@ const ChatMessageItem = React.memo(
       )
     }, [interaction.userText, parsedUserPrompt, hasAttachedImages, handleOpenFile])
 
-    const progress = agentActivitySnapshots[String(interaction.id)] ?? interaction.agentActivity ?? EMPTY_AGENT_PROGRESS
+    const savedProgress = agentActivitySnapshots[String(interaction.id)] ?? interaction.agentActivity ?? EMPTY_AGENT_PROGRESS
+    const stopped = interaction.status === 'interrupted' || interaction.status === 'failed'
+    const progress = useMemo(() => (stopped ? settleStoppedProgress(savedProgress) : savedProgress), [stopped, savedProgress])
     const hasDrawerActivity = useMemo(() => hasAgentDrawerActivity(progress), [progress])
     const extendedThoughts = useMemo(
       () => (hasDrawerActivity ? [] : extendedThoughtsFrom(progress)),

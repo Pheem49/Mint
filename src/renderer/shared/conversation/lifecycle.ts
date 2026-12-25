@@ -70,6 +70,8 @@ export function conversationPollIntervalsMs(activeRun: boolean): { historyMs: nu
 }
 
 /** Owns ordering and lifecycle; callers never handle generations or cursors. */
+const isUnfinished = (row: InteractionMemory) => row.status === 'running' || row.status === 'queued'
+
 export function createConversationLifecycle(
   conversationId: string,
   initial: Partial<ConversationState>,
@@ -166,8 +168,9 @@ export function createConversationLifecycle(
       const snapshot = await transport.getConversationSnapshot(origin.chatId, null, 50)
       if (origin !== session || serial !== historySerial || (cursor !== null && cursor > snapshot.cursor)) return
       cursor = snapshot.cursor
+      const unfinished = new Set(state.interactions.filter(isUnfinished).map(row => row.id))
       update({ interactions: snapshot.interactions, hasOlderInteractions: snapshot.interactions.length > 0 && snapshot.hasOlder,
-        agentActivitySnapshots: mergeActivitySnapshots(state.agentActivitySnapshots, snapshot.interactions) })
+        agentActivitySnapshots: mergeActivitySnapshots(state.agentActivitySnapshots, snapshot.interactions, unfinished) })
     } catch (error) {
       if (origin === session && serial === historySerial) throw error
     }
@@ -192,16 +195,18 @@ export function createConversationLifecycle(
     poll = origin
     try {
       if (cursor === null) { await refreshHistory(); return }
-      let changed = false
+      let sessionsChanged = false
       for (let page = 0; page < 10; page++) {
         const batch = await transport.getConversationChanges(origin.chatId, cursor!, 100)
         if (origin !== session || !isActive() || (cursor !== null && cursor > batch.cursor)) return
         cursor = batch.cursor
         if (batch.changes.length) {
-          changed = true
           const byId = new Map(state.interactions.map(row => [row.id, row]))
           const snapshots = { ...state.agentActivitySnapshots }
           for (const change of batch.changes) {
+            const previous = byId.get(change.interactionId)
+            // Activity saves on a running turn do not touch the session list.
+            if (!previous || !change.interaction || change.interaction.status !== 'running' || previous.status !== 'running') sessionsChanged = true
             if (change.interaction) {
               byId.set(change.interactionId, change.interaction)
               if (Array.isArray(change.interaction.agentActivity)) snapshots[String(change.interactionId)] = change.interaction.agentActivity
@@ -216,7 +221,7 @@ export function createConversationLifecycle(
         }
         if (!batch.hasMore) break
       }
-      if (changed && origin === session && isActive()) await refreshSessions()
+      if (sessionsChanged && origin === session && isActive()) await refreshSessions()
     } catch {
       // Cross-process SQLite synchronization retries on the next visible tick.
     } finally {
@@ -523,7 +528,10 @@ export function createConversationLifecycle(
 
   function watch(browser: ConversationBrowser, historyVisible: boolean) {
     let active = true
-    let activeRun = state.sending || runs.size > 0
+    // Includes turns running on another surface, e.g. the terminal.
+    const hasActiveRun = () => state.sending || runs.size > 0
+      || state.interactions.some(isUnfinished)
+    let activeRun = hasActiveRun()
     let historyTimer: number | undefined
     let sessionsTimer: number | undefined
 
@@ -543,7 +551,7 @@ export function createConversationLifecycle(
     }
 
     const checkActiveRunTransition = () => {
-      const currentActive = state.sending || runs.size > 0
+      const currentActive = hasActiveRun()
       if (currentActive !== activeRun) {
         activeRun = currentActive
         scheduleTimers()

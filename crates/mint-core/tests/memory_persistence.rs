@@ -546,3 +546,27 @@ fn test_cli_sessions_separate_and_metadata() {
     assert_eq!(preview.len(), 1);
     assert_eq!(preview[0].user_text, "Fix background job bug");
 }
+
+#[test]
+fn repeated_activity_saves_keep_one_change_row_and_advance_the_cursor() {
+    let path = test_path("change-log", "sqlite");
+    let store = MemoryStore::open(&path);
+    let id = store.start_turn("cli::log", "work").unwrap();
+    let mut cursor = store.latest_conversation_sequence("cli::log").unwrap();
+    for step in 0..50 {
+        store
+            .set_interaction_agent_activity_json(id, &format!("[{step}]"))
+            .unwrap();
+        let batch = store.conversation_changes("cli::log", cursor, 10).unwrap();
+        assert_eq!(batch.changes.len(), 1);
+        assert!(batch.cursor > cursor);
+        cursor = batch.cursor;
+    }
+    let rows: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT count(*) FROM conversation_changes", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 1);
+}

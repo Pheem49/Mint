@@ -2295,6 +2295,49 @@ mod dialog_tests {
     }
 
     #[test]
+    fn external_running_turn_adds_its_activity_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "mint-tui-running-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let memory = mint_core::MemoryStore::open(dir.join("memory.sqlite"));
+        let scoped = mint_core::scoped_chat_id("running", Some(&dir.to_string_lossy()));
+        let mut state = ChatViewState {
+            chat_id: "running".into(),
+            current_dir: dir.clone(),
+            ..ChatViewState::default()
+        };
+        state.reload_transcript_with(&memory, "running", &dir);
+
+        let id = memory.start_turn(&scoped, "Look around").unwrap();
+        memory.claim_turn(&scoped, id).unwrap();
+        let start = serde_json::json!({"type":"ToolStart","data":{"callId":"a","action":"run_shell","input":{"command":"ls"}}});
+        let end = serde_json::json!({"type":"ToolEnd","data":{"callId":"a","action":"run_shell","input":{"command":"ls"},"result":"ok"}});
+        memory
+            .set_interaction_agent_activity_json(id, &serde_json::json!([start]).to_string())
+            .unwrap();
+        assert!(state.refresh_shared_transcript_with(&memory));
+        assert!(state.tools.is_empty());
+        assert_eq!(state.transcript.last().unwrap().text, "Mint is responding…");
+
+        memory
+            .set_interaction_agent_activity_json(id, &serde_json::json!([start, end]).to_string())
+            .unwrap();
+        memory
+            .finish_turn(id, "Done", "provider", "model", None)
+            .unwrap();
+        assert!(state.refresh_shared_transcript_with(&memory));
+        assert_eq!(state.tools.len(), 1);
+        assert_eq!(state.transcript.last().unwrap().text, "Done");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn test_refresh_shared_transcript_external_turn_lifecycle() {
         let temp_dir = std::env::temp_dir().join(format!(
             "mint-test-tui-sync-lifecycle-{}",

@@ -442,6 +442,60 @@ it('adapts polling intervals between idle and active runs in watch', async () =>
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it('polls quickly while another surface runs a turn, then slows down', async () => {
+  vi.useFakeTimers()
+  let polls = 0
+  let refreshes = 0
+  const row = (status: InteractionMemory['status'], agentActivity: AgentProgress[]) => ({ ...turn(1), status, agentActivity })
+  let next: InteractionMemory | null = null
+  let cursor = 1
+  const { lifecycle } = setup({
+    getConversationSnapshot: async () => ({ interactions: [row('running', [])], cursor, hasOlder: false }),
+    getConversationChanges: async () => {
+      polls++
+      const changes = next ? [{ sequence: ++cursor, interactionId: 1, interaction: next }] : []
+      next = null
+      return { changes, cursor, hasMore: false }
+    },
+    listChatSessions: async () => { refreshes++; return [] },
+  })
+  await lifecycle.refreshHistory()
+  const browser = {
+    window: { addEventListener: vi.fn(), removeEventListener: vi.fn(), setInterval, clearInterval },
+    document: { addEventListener: vi.fn(), removeEventListener: vi.fn(), visibilityState: 'visible' },
+  } as unknown as import('./lifecycle').ConversationBrowser
+  const stop = lifecycle.watch(browser, true)
+
+  next = row('running', [activity])
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(lifecycle.getSnapshot().agentActivitySnapshots['1']).toEqual([activity])
+  expect(refreshes).toBe(0)
+
+  next = row('completed', [activity])
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(refreshes).toBe(1)
+  const settled = polls
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(polls).toBe(settled)
+  stop()
+})
+
+it('replaces a mid-turn snapshot when a full refresh finds the turn finished', async () => {
+  const finished: AgentProgress = { type: 'ToolEnd', data: { action: 'read_file', input: { path: 'file.txt' }, result: 'ok' } }
+  let row: InteractionMemory = { ...turn(1), status: 'running', agentActivity: [activity] }
+  let cursor = 1
+  const { lifecycle } = setup({
+    getConversationSnapshot: async () => ({ interactions: [row], cursor, hasOlder: false }),
+  })
+  await lifecycle.refreshHistory()
+  expect(lifecycle.getSnapshot().agentActivitySnapshots['1']).toEqual([activity])
+
+  row = { ...turn(1), status: 'completed', agentActivity: [activity, finished] }
+  cursor = 2
+  await lifecycle.refreshHistory()
+  expect(lifecycle.getSnapshot().agentActivitySnapshots['1']).toEqual([activity, finished])
+})
+
 describe('Queued messages lifecycle and steering', () => {
   it('enqueues, edits, and removes queued prompts', () => {
     const { lifecycle } = setup()

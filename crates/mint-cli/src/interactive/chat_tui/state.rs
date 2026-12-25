@@ -1501,7 +1501,13 @@ impl ChatViewState {
         let user_display = format_user_transcript_text(&row.user_text);
         self.transcript
             .push(TranscriptEntry::new(TranscriptRole::User, user_display));
-        let sources = self.push_saved_activity(row.agent_activity.as_ref(), &row.status);
+        // A turn still running elsewhere has only part of its activity saved; it
+        // is added in full when the turn ends (`refresh_shared_transcript_with`).
+        let sources = if matches!(row.status.as_str(), "queued" | "running") {
+            Vec::new()
+        } else {
+            self.push_saved_activity(row.agent_activity.as_ref(), &row.status)
+        };
         match row.status.as_str() {
             "completed" => {
                 self.transcript.push(TranscriptEntry::new(
