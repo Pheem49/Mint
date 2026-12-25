@@ -17,6 +17,7 @@ Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.co
 - **Web UI and Desktop UI:** choosing the Inter font in Settings is kept after a restart instead of returning to the default (`shared/constants/config.ts`).
 - **Web UI and Desktop UI:** the default font is now the system font (`Default · System` in Settings). A saved previous default, IBM Plex Sans Thai, moves to it once and can be chosen again (`config.ts`, `ThemeTab.tsx`, `fonts.css`).
 - **Web UI and Desktop UI:** Cantarell is a new font choice in Settings, bundled with the app and paired with Noto Sans Thai for Thai text (`ThemeTab.tsx`, `shared/fonts.css`). The chosen font now applies to the whole interface, including Settings (`themeManager.ts`).
+- **Web UI and Desktop UI:** bold Thai text uses a real bold Noto Sans Thai instead of one drawn by the browser (`shared/fonts.css`).
 
 ---
 
