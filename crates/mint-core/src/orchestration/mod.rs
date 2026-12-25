@@ -59,6 +59,7 @@ pub(crate) const CONTEXT_LIMIT: usize = 15;
 pub(crate) const MAX_CONTEXT_MESSAGE_CHARS: usize = 4000;
 
 mod agent_loop;
+mod external_images;
 mod request_builder;
 mod stream_retry;
 pub mod worktree_tasks;
@@ -255,10 +256,14 @@ where
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let thought_started = std::time::Instant::now();
-    let (response, fallback) = match {
-        let chat = turn.chat_id.clone();
-        let id = turn.id;
-        stream_chat_events_with_fallback(config, &enriched, move |event| match event {
+    let mut external_images = external_images::ExternalImages::new(&enriched);
+    let chat = turn.chat_id.clone();
+    let id = turn.id;
+    let (response, fallback) = match stream_chat_events_with_fallback(config, &enriched, |event| {
+        if let Some(artifacts) = external_images.observe(&event) {
+            on_progress(artifacts);
+        }
+        match event {
             ChatStreamEvent::ReasoningDelta { delta } if !fast_mode && !delta.is_empty() => {
                 on_progress(AgentProgress::ThinkingDelta {
                     id: "chat-thought".to_owned(),
@@ -351,8 +356,8 @@ where
                 });
             }
             _ => {}
-        })
-    }
+        }
+    })
     .await
     {
         Ok(result) => result,
@@ -361,6 +366,9 @@ where
             return Err(error.into());
         }
     };
+    if let Some(artifacts) = external_images.finish(&response.text) {
+        on_progress(artifacts);
+    }
     turn.complete(&response)?;
     spawn_auto_memory_update(
         config.clone(),

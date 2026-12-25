@@ -253,6 +253,7 @@ impl<W: Write> CodexTurn<W> {
                 "id": id,
                 "tool": item["tool"],
                 "arguments": item["arguments"],
+                "result": item["result"],
             }),
             _ => return Vec::new(),
         };

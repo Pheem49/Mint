@@ -268,6 +268,10 @@ fn build_cli_agent_system_prompt(
         "2. Use your own native tools (file read/edit/write, shell, search, git, web) directly to inspect, act, and verify. When finished, reply directly in plain Markdown in the user's language — do NOT wrap normal answers in JSON."
             .to_string(),
     );
+    rules.push(
+        "2a. Screenshots and other images you create reach the user only as files: save them as PNG or JPEG (in a temp folder unless asked otherwise) and give the full path in your reply; Mint then shows the picture in the chat."
+            .to_string(),
+    );
     if is_enabled("ask_user") {
         rules.push(
             "3. When proposing plans or options, do not treat casual affirmations as orders to mutate code — call the Mint `ask_user` JSON action to confirm."

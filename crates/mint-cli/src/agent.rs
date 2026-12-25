@@ -626,6 +626,7 @@ pub(crate) fn mcp_progress_notes(event: &AgentProgress) -> Option<Vec<String>> {
                     let tag = match artifact.server.as_str() {
                         "browser" => "Screenshot".into(),
                         "view_image" => "Viewed image".into(),
+                        "cli_image" => "Image".into(),
                         other if !other.is_empty() => format!("MCP {other}"),
                         _ => format!("MCP {}", artifact.kind),
                     };

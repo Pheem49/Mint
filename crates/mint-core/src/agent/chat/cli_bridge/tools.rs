@@ -583,6 +583,10 @@ impl CliToolTracker {
         }
     }
 
+    pub(super) fn pending_action(&self, call_id: &str) -> Option<&str> {
+        self.pending.get(call_id).map(|tool| tool.action.as_str())
+    }
+
     pub(super) fn start(
         &mut self,
         call_id: String,

@@ -9,6 +9,7 @@ Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.co
 ## 🔧 Improvements
 - **Smaller CLI downloads:** prebuilt binaries now ship as `.tar.gz` (Linux, macOS) or `.zip` (Windows), about 60% smaller. The install commands are unchanged (`release.yml`, `install.sh`, `install.ps1`).
 - **Live progress across surfaces:** a turn running in the terminal now shows its tools and thoughts in **Web UI and Desktop UI** while it runs, instead of only "Mint is responding…". If it is closed midway, the finished steps stay and the turn is marked interrupted (`orchestration/types.rs`, `memory/interactions.rs`, `shared/conversation/lifecycle.ts`, `ChatMessageItem.tsx`).
+- **Screenshots from CLI providers appear in the chat:** when Claude, Codex, Antigravity or OpenCode captures a page with its own browser, Mint now shows the picture in **Web UI and Desktop UI**, and its saved location in the CLI. Previously only images the provider reopened were shown (`orchestration/external_images.rs`, `chat/cli_bridge/parser.rs`, `prompts/agent.rs`).
 
 ## 🐛 Fixes
 - `mint web` works from the prebuilt CLI binary, which previously shipped without the web UI. npm installs were not affected (`release.yml`, `crates/mint-cli/build.rs`, `package.json`).

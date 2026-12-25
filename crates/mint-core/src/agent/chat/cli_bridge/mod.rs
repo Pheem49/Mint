@@ -54,7 +54,7 @@ use tools::{CliInterceptedQuestion, CliToolTracker};
 
 pub(crate) use permission::forward_cli_permissions;
 pub(crate) use session::clear_cli_session_for_chat;
-pub(crate) use tools::normalize_cli_tool;
+pub(crate) use tools::{is_raster_image_path, normalize_cli_tool};
 
 /// Buffers streaming text deltas for a CLI turn so mid-turn progress
 /// narrations before tool calls (or between multi-step reasoning turns) are
@@ -191,6 +191,10 @@ impl CliTurnStreamState {
                     elapsed_ms,
                     subagent: None,
                 });
+            }
+            CliStreamChunk::ToolImages { call_id, data_uris } => {
+                self.emitted_any_event = true;
+                on_event(ChatStreamEvent::ExternalToolImages { call_id, data_uris });
             }
             CliStreamChunk::ThoughtStep {
                 id,

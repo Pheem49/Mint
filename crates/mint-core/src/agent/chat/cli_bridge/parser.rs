@@ -142,6 +142,11 @@ pub(crate) enum CliStreamChunk {
         success: bool,
         elapsed_ms: Option<u64>,
     },
+    /// Pictures returned inside a tool result, as data URIs.
+    ToolImages {
+        call_id: String,
+        data_uris: Vec<String>,
+    },
     ThoughtStep {
         id: String,
         thought: String,
@@ -322,6 +327,79 @@ pub(super) fn format_cli_failure_error(
 
 /// Parses a single stdout line from a provider CLI into zero or more typed
 /// [`CliStreamChunk`] events (text deltas and normalized external tool lifecycle).
+/// Collects the pictures inside one tool-result event. Image files the CLI merely
+/// opened are left out: `view_image` already covers those.
+fn inline_tool_images(
+    provider: &str,
+    val: &Value,
+    tracker: &CliToolTracker,
+) -> Vec<CliStreamChunk> {
+    let mut results: Vec<(&str, &Value)> = Vec::new();
+    let kind = val.get("type").and_then(Value::as_str);
+    match (provider, kind) {
+        ("anthropic", Some("user")) => {
+            let blocks = val.pointer("/message/content").and_then(Value::as_array);
+            for block in blocks.into_iter().flatten() {
+                if block["type"] == "tool_result"
+                    && let Some(call_id) = block["tool_use_id"].as_str()
+                {
+                    results.push((call_id, &block["content"]));
+                }
+            }
+        }
+        ("openai", Some("item.completed")) => {
+            if let Some(call_id) = val.pointer("/item/id").and_then(Value::as_str)
+                && let Some(content) = val.pointer("/item/result/content")
+            {
+                results.push((call_id, content));
+            }
+        }
+        ("opencode", Some("tool_use")) => {
+            let part = &val["part"];
+            let name = part["tool"].as_str().unwrap_or_default();
+            if normalize_cli_tool(name, &part["state"]["input"]).0 != "view_image"
+                && let Some(call_id) = part["id"].as_str().or_else(|| part["callID"].as_str())
+            {
+                results.push((call_id, &part["state"]["attachments"]));
+            }
+        }
+        _ => {}
+    }
+    results
+        .into_iter()
+        .filter(|(call_id, _)| tracker.pending_action(call_id) != Some("view_image"))
+        .filter_map(|(call_id, content)| {
+            let data_uris: Vec<String> = content
+                .as_array()?
+                .iter()
+                .filter_map(inline_image_data_uri)
+                .collect();
+            (!data_uris.is_empty()).then(|| CliStreamChunk::ToolImages {
+                call_id: call_id.to_string(),
+                data_uris,
+            })
+        })
+        .collect()
+}
+
+fn inline_image_data_uri(part: &Value) -> Option<String> {
+    // OpenCode attachments are data URIs already.
+    if let Some(url) = part["url"].as_str() {
+        return url.starts_with("data:image/").then(|| url.to_string());
+    }
+    if part["type"] != "image" {
+        return None;
+    }
+    // Anthropic nests the data under `source`; MCP keeps it on the block.
+    let source = part.get("source").unwrap_or(part);
+    let data = source["data"].as_str()?;
+    let mime = source["media_type"]
+        .as_str()
+        .or_else(|| source["mimeType"].as_str())
+        .unwrap_or("image/png");
+    Some(format!("data:{mime};base64,{data}"))
+}
+
 pub(crate) fn extract_cli_stream_events(
     provider: &str,
     line: &str,
@@ -339,7 +417,7 @@ pub(crate) fn extract_cli_stream_events(
         return vec![CliStreamChunk::FatalError(err)];
     }
 
-    let mut events = Vec::new();
+    let mut events = inline_tool_images(provider, &val, tracker);
 
     match provider {
         "gemini" => {
