@@ -3,7 +3,11 @@
 .viewed-image:only-child { max-width: 420px; }
 .viewed-image-button { display: block; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); overflow: hidden; background: var(--bg-surface-soft); cursor: zoom-in; }
 .viewed-image-button img { display: block; width: 100%; height: 260px; object-fit: contain; }
-.viewed-image figcaption { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
+.viewed-image figcaption { display: grid; gap: 2px; margin-top: 6px; color: var(--text-muted); font-size: 12px; }
+.viewed-image-file { display: flex; gap: 8px; min-width: 0; }
+.viewed-image-file > :first-child, .viewed-image-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewed-image-file a { color: var(--interactive-fg); text-decoration: underline; }
+.viewed-image-details { flex-shrink: 0; white-space: nowrap; }
 .viewed-image-error { margin: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md, 10px); color: var(--text-muted); font-size: 13px; }
 .viewed-image-dialog { box-sizing: border-box; margin: auto; width: fit-content; max-width: 96vw; max-height: 94dvh; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-2xl, 22px); background: var(--bg-overlay); color: var(--text-main); }
 .viewed-image-dialog::backdrop { background: rgba(0, 0, 0, .75); }

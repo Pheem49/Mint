@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import McpToolResults from '../components/activity/McpToolResults'
+import ViewedImages from '../components/activity/ViewedImages'
 import { reduceLiveAgentProgress, compactAgentProgressForPersistence } from '../agentProgress'
 
-it('shows screenshot origin and dimensions in saved artifact cards', () => {
+it('shows screenshot origin and dimensions in the shared image card only', () => {
   const progress: any[] = [{ type: 'ToolArtifacts', data: { callId: 'capture', warnings: [], artifacts: [{ id: 'capture-image', kind: 'image', name: 'result.png', size: 100, metadata: { url: 'http://localhost:3000/result', width: 1440, height: 900 } }] } }]
-  const html = renderToStaticMarkup(<McpToolResults progress={progress} />)
+  expect(renderToStaticMarkup(<McpToolResults progress={progress} />)).toBe('')
+  const html = renderToStaticMarkup(<ViewedImages progress={progress} />)
   expect(html).toContain('http://localhost:3000/result')
   expect(html).toContain('1440 × 900')
 })

@@ -7,6 +7,25 @@ import { resolveWorkspaceRelativePath, setWorkspaceDragData } from '../../utils/
 import { mediaPlatform } from '../../platform'
 import '../../css/viewed-images.css'
 
+/** File name (a download link once loaded), then whatever is known about the image. */
+function ImageCaption({ image, src }: { image: ViewedImageItem; src: string }) {
+  const { size, metadata } = image.artifact || {}
+  const details = [
+    size ? `${(size / 1024).toFixed(1)} KB` : '',
+    metadata?.width && metadata.height ? `${metadata.width} × ${metadata.height}` : '',
+  ].filter(Boolean).join(' · ')
+  return <figcaption>
+    <span className="viewed-image-file">
+      {src
+        ? <a href={src} download={image.name} title={`Download ${image.path}`}>{image.name}</a>
+        : <span title={image.path}>{image.name}</span>}
+      {details && <span className="viewed-image-details">{details}</span>}
+    </span>
+    {metadata?.url && <span className="viewed-image-origin" title={metadata.url}>{metadata.url}</span>}
+    {metadata?.capturedAt && <time className="viewed-image-origin" dateTime={metadata.capturedAt}>{metadata.capturedAt}</time>}
+  </figcaption>
+}
+
 export function ViewedImage({
   image,
   chatId,
@@ -126,7 +145,7 @@ export function ViewedImage({
           onDragStart={handleDragStart}
         />
       </button>}
-    <figcaption title={image.path}>{image.name}</figcaption>
+    <ImageCaption image={image} src={broken ? '' : src} />
     {expanded && src && <ImageDialog src={src} name={image.name} title={image.path} onClose={() => setExpanded(false)} />}
   </figure>
 }
@@ -147,7 +166,7 @@ export default memo(function ViewedImages({
     [progress],
   )
   if (!images.length) return null
-  return <section className="viewed-images" aria-label="Images viewed by Mint">
+  return <section className="viewed-images" aria-label="Images from Mint">
     {images.map(image => <ViewedImage key={image.id} image={image} chatId={chatId} workspacePath={workspacePath} onOpenArtifact={onOpenArtifact} />)}
   </section>
 })

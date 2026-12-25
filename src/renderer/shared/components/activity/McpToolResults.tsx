@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Info, X } from 'lucide-react'
+import { Info } from 'lucide-react'
 import type { AgentProgress, McpArtifact } from '../../types'
 import { mediaPlatform } from '../../platform'
 import '../../css/mcp-results.css'
@@ -7,7 +7,6 @@ import '../../css/mcp-results.css'
 function Artifact({ artifact, chatId }: { artifact: McpArtifact; chatId?: string }) {
   const [src, setSrc] = useState('')
   const [error, setError] = useState('')
-  const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (artifact.kind === 'link') return
     let active = true
@@ -25,24 +24,7 @@ function Artifact({ artifact, chatId }: { artifact: McpArtifact; chatId?: string
       : <span>{artifact.name}: {artifact.uri}</span>
   }
   return <div className="mcp-artifact">
-    {artifact.kind === 'image' && src && <>
-      <button type="button" className="mcp-image-button" onClick={() => dialog.current?.showModal()} aria-label={`View ${artifact.name}`}>
-        <img src={src} alt={artifact.name} onError={() => setError('Image unavailable')} />
-      </button>
-      <dialog ref={dialog} className="mcp-image-dialog" aria-label={artifact.name}
-        onClose={() => dialog.current?.close()} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}>
-        <header>
-          <span title={artifact.name}>{artifact.name}</span>
-          <button type="button" aria-label="Close" onClick={() => dialog.current?.close()}><X size={18} /></button>
-        </header>
-        <img src={src} alt={artifact.name} />
-      </dialog>
-    </>}
     {src ? <a href={src} download={artifact.name}>{artifact.name} · {(artifact.size / 1024).toFixed(1)} KB</a> : <span>{artifact.name} · {error || 'Loading attachment…'}</span>}
-    {artifact.metadata?.url && <span title={artifact.metadata.url}>{artifact.metadata.url}</span>}
-    {!!artifact.metadata?.width && !!artifact.metadata?.height && <span>{artifact.metadata.width} × {artifact.metadata.height}</span>}
-    {artifact.metadata?.capturedAt && <time dateTime={artifact.metadata.capturedAt}>{artifact.metadata.capturedAt}</time>}
-    {error && src && <span role="status">{error}</span>}
   </div>
 }
 
@@ -91,8 +73,9 @@ export default memo(function McpToolResults({
     }
     return { calls, discovery, artifacts, warnings }
   }, [progress])
+  // ViewedImages shows every image; files and links stay here.
   const displayedArtifacts = useMemo(() => {
-    return [...artifacts.values()].filter(artifact => artifact.server !== 'view_image')
+    return [...artifacts.values()].filter(artifact => artifact.kind !== 'image')
   }, [artifacts])
   const hasActiveCalls = running && [...calls.values()].some(call => !call.status)
   useEffect(() => {
