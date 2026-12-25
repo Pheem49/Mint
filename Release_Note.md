@@ -5,6 +5,10 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Image Studio Provider List on the Web (`api_server.rs`)**:
+  - In **Web UI** the Provider list now shows every provider that is ready, not only NanoBanana. The API was answering 404 for the list, so the page fell back to its default.
+- **Editing an Earlier Message on the Web (`api_server.rs`, `api_server/routes/sessions.rs`)**:
+  - In **Web UI**, editing and resending a message now removes the old message and everything after it from saved history; before, they came back on reload.
 - **Colored Status Bar (`chat_tui/{render,coop/render}.rs`, `interactive/{format,input_box}.rs`, `agent/live_status.rs`)**:
   - In the **Full-Screen TUI and classic CLI**, the bottom bar now shows the mode label (`[Agent]` / `[Plan]`) and branch in yellow and the folder in blue.
   - In narrow windows the folder is shortened from the front, so the branch stays readable.

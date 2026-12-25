@@ -1095,6 +1095,22 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
+                ("POST", "/api/interactions/truncate") => {
+                    routes::sessions::execute(
+                        routes::RequestCtx {
+                            method,
+                            route,
+                            query,
+                            body,
+                            request_str: &request_str,
+                            request_bytes: &request_bytes,
+                            header_end,
+                            auth_label: auth_label.clone(),
+                        },
+                        socket,
+                    )
+                    .await;
+                }
                                 ("POST", "/api/interactions/clear") => {
                     routes::sessions::execute(
                         routes::RequestCtx {
@@ -1446,6 +1462,23 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     .await;
                 }
                                 ("POST", "/api/video-generate") => {
+                    routes::media_gen::execute(
+                        routes::RequestCtx {
+                            method,
+                            route,
+                            query,
+                            body,
+                            request_str: &request_str,
+                            request_bytes: &request_bytes,
+                            header_end,
+                            auth_label: auth_label.clone(),
+                        },
+                        socket,
+                    )
+                    .await;
+                }
+                ("GET", "/api/image-gen/providers")
+                | ("GET" | "POST", "/api/video-gen/providers" | "/api/video/providers") => {
                     routes::media_gen::execute(
                         routes::RequestCtx {
                             method,
