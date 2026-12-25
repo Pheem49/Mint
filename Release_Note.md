@@ -5,6 +5,10 @@ ToS-compliant provider authentication, official CLI bridge live discovery & quot
 ---
 
 ## Full-Screen TUI, CLI Bridge & Cross-Platform UX Upgrades (CLI, Desktop & Web)
+- **Open a Generated Image (`ImageGenCard.tsx`, `ImageDialog.tsx`, `ImageStudioPanel.tsx`, `ChatPanel.tsx`)**:
+  - In **Desktop UI and Web UI**, clicking an image in chat opens it in the Tools panel, and clicking one in Image Studio opens it full size. The chat card no longer crops a single image.
+  - **Copy path** on a generated image gives the file's location on disk.
+  - **Zoom (`ZoomableImage.tsx`, `ArtifactPreviewPanel.tsx`)**: Click an image in the file preview to enlarge it, drag to move around, and click again to fit. In the Tools panel the file name and close button now appear once, on the tab.
 - **CLI Bridge Conversation History (`cli_bridge/mod.rs`, `session.rs`, `sessions.rs`, `request_builder.rs`)**:
   - In **CLI, Desktop UI and Web UI**, a resumed CLI session is now told what other models answered since its last reply, so switching models and back no longer leaves a gap.
   - `agy` in Chat mode sends only the new message into its conversation instead of repeating the instructions and recent history every turn. Start a new chat to apply changed persona settings to it.

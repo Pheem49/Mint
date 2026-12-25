@@ -1,6 +1,7 @@
 import { SpeechPlayer } from '../../speech/player'
 import McpToolResults from '../activity/McpToolResults'
 import ViewedImages from '../activity/ViewedImages'
+import { OpenArtifactContext } from '../cards/openArtifactContext'
 import { CollapsiblePasteInput } from './CollapsiblePasteInput'
 import { QuickSetupBanner } from './QuickSetupBanner'
 import { ContextCompactionStatus } from './ContextCompactionStatus'
@@ -2550,89 +2551,91 @@ export default function ChatPanel({
   )
 
   return (
-    <div
-      ref={wrapperRef}
-      className={`chat-panel-split-wrapper ${hasSplitPreview ? 'has-preview' : 'no-preview'}`}
-      style={{
-        '--preview-width': `${(splitRatio * 100).toFixed(2)}%`,
-      } as React.CSSProperties}
-    >
-      {sectionContent}
-      {hasSplitPreview && (
-        <>
-          <div
-            className="preview-split-resizer"
-            onMouseDown={handleResizerMouseDown}
-            onDoubleClick={handleResizerDoubleClick}
-            title="Drag to resize · Double-click to reset 50/50"
-          >
-            <div className="preview-split-resizer-grip" />
-          </div>
+    <OpenArtifactContext.Provider value={openArtifact}>
+      <div
+        ref={wrapperRef}
+        className={`chat-panel-split-wrapper ${hasSplitPreview ? 'has-preview' : 'no-preview'}`}
+        style={{
+          '--preview-width': `${(splitRatio * 100).toFixed(2)}%`,
+        } as React.CSSProperties}
+      >
+        {sectionContent}
+        {hasSplitPreview && (
+          <>
+            <div
+              className="preview-split-resizer"
+              onMouseDown={handleResizerMouseDown}
+              onDoubleClick={handleResizerDoubleClick}
+              title="Drag to resize · Double-click to reset 50/50"
+            >
+              <div className="preview-split-resizer-grip" />
+            </div>
+            <Suspense fallback={null}>
+              {inspectedSubagent ? (
+                <SubagentInspectorPanel
+                  progress={inspectedSubagentProgress}
+                  subagentName={inspectedSubagent.subagentName}
+                  initialMode={inspectedSubagent.mode}
+                  onSelectSubagent={(name) =>
+                    setInspectedSubagent((prev) =>
+                      prev ? { ...prev, subagentName: name, mode: 'timeline' } : null,
+                    )
+                  }
+                  onClose={() => setInspectedSubagent(null)}
+                  chatId={chatId}
+                  workspacePath={workspacePath}
+                  onReferenceFile={handleReferenceFile}
+                  onOpenArtifact={openArtifact}
+                  liveSessions={liveSubagents.sessions}
+                  liveDetailsById={liveSubagents.detailsById}
+                  onStopSubagent={handleStopSubagent}
+                  onSendSubagentMessage={handleSendSubagentMessage}
+                />
+              ) : reviewPage ? (
+                <CodeReviewPage
+                  title={reviewPage.title}
+                  changes={reviewPage.changes}
+                  workspacePath={workspacePath}
+                  onBack={() => setReviewPage(null)}
+                />
+              ) : activeArtifact ? (
+                <ArtifactPreviewPanel
+                  artifact={activeArtifact}
+                  onClose={() => setActiveArtifact(null)}
+                  workspacePath={workspacePath}
+                  onArtifactChange={(updated) => setActiveArtifact(updated)}
+                  onRequestCanvasEdit={(req) => {
+                    onSetMessage(
+                      `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,
+                    )
+                    textareaRef.current?.focus()
+                  }}
+                  onFixRuntimeError={(art, errMsg) => {
+                    onSetMessage(
+                      `Fix this runtime error in \`${art.path}\`:\n${errMsg}`,
+                    )
+                    textareaRef.current?.focus()
+                  }}
+                />
+              ) : null}
+            </Suspense>
+          </>
+        )}
+        {rewindModalState.isOpen && (
           <Suspense fallback={null}>
-            {inspectedSubagent ? (
-              <SubagentInspectorPanel
-                progress={inspectedSubagentProgress}
-                subagentName={inspectedSubagent.subagentName}
-                initialMode={inspectedSubagent.mode}
-                onSelectSubagent={(name) =>
-                  setInspectedSubagent((prev) =>
-                    prev ? { ...prev, subagentName: name, mode: 'timeline' } : null,
-                  )
-                }
-                onClose={() => setInspectedSubagent(null)}
-                chatId={chatId}
-                workspacePath={workspacePath}
-                onReferenceFile={handleReferenceFile}
-                onOpenArtifact={openArtifact}
-                liveSessions={liveSubagents.sessions}
-                liveDetailsById={liveSubagents.detailsById}
-                onStopSubagent={handleStopSubagent}
-                onSendSubagentMessage={handleSendSubagentMessage}
-              />
-            ) : reviewPage ? (
-              <CodeReviewPage
-                title={reviewPage.title}
-                changes={reviewPage.changes}
-                workspacePath={workspacePath}
-                onBack={() => setReviewPage(null)}
-              />
-            ) : activeArtifact ? (
-              <ArtifactPreviewPanel
-                artifact={activeArtifact}
-                onClose={() => setActiveArtifact(null)}
-                workspacePath={workspacePath}
-                onArtifactChange={(updated) => setActiveArtifact(updated)}
-                onRequestCanvasEdit={(req) => {
-                  onSetMessage(
-                    `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,
-                  )
-                  textareaRef.current?.focus()
-                }}
-                onFixRuntimeError={(art, errMsg) => {
-                  onSetMessage(
-                    `Fix this runtime error in \`${art.path}\`:\n${errMsg}`,
-                  )
-                  textareaRef.current?.focus()
-                }}
-              />
-            ) : null}
+            <RewindModal
+              isOpen={rewindModalState.isOpen}
+              onClose={() => setRewindModalState((prev) => ({ ...prev, isOpen: false }))}
+              onConfirm={handleConfirmRewind}
+              checkpoints={rewindModalState.checkpoints}
+              targetCheckpoint={rewindModalState.targetCheckpoint}
+              changes={rewindModalState.changes}
+              workspacePath={workspacePath}
+              isLoading={rewindModalState.isLoading}
+            />
           </Suspense>
-        </>
-      )}
-      {rewindModalState.isOpen && (
-        <Suspense fallback={null}>
-          <RewindModal
-            isOpen={rewindModalState.isOpen}
-            onClose={() => setRewindModalState((prev) => ({ ...prev, isOpen: false }))}
-            onConfirm={handleConfirmRewind}
-            checkpoints={rewindModalState.checkpoints}
-            targetCheckpoint={rewindModalState.targetCheckpoint}
-            changes={rewindModalState.changes}
-            workspacePath={workspacePath}
-            isLoading={rewindModalState.isLoading}
-          />
-        </Suspense>
-      )}
-    </div>
+        )}
+      </div>
+    </OpenArtifactContext.Provider>
   )
 }

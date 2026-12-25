@@ -842,7 +842,7 @@ export default function ToolSurfacePage({
         {active?.kind === 'live' && <div key="live" className="tool-surface-panel-host" ref={onLivePanelTarget} />}
         {active?.kind === 'preview' && (
           <Suspense fallback={null}>
-            <ArtifactPreviewPanel key={active.id} artifact={active.artifact} onClose={() => active && onClose(active.id)} workspacePath={workspacePath || undefined} />
+            <ArtifactPreviewPanel inToolsTab key={active.id} artifact={active.artifact} onClose={() => active && onClose(active.id)} workspacePath={workspacePath || undefined} />
           </Suspense>
         )}
         {active?.kind === 'review' && (

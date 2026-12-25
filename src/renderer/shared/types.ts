@@ -218,6 +218,8 @@ export interface PictureEntry {
   thumbnailPath?: string
   url?: string
   thumbnailUrl?: string
+  /** Location on disk, where `path` carries a web URL instead. */
+  filePath?: string
 }
 
 export interface LibraryReference { chatId: string; interactionId: number | null }

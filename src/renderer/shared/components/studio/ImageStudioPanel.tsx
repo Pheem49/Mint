@@ -1,4 +1,5 @@
 import SelectField from '../ui/SelectField'
+import ImageDialog from '../ui/ImageDialog'
 import React, { useState, useRef, useCallback, useEffect } from 'react'
 import '../../css/image-studio.css'
 import { mediaPlatform } from '../../platform'
@@ -66,6 +67,7 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
   const [result, setResult] = useState<ImageGenResponse | null>(null)
   const [promptHistory, setPromptHistory] = useState<string[]>([])
   const [historyPictures, setHistoryPictures] = useState<PictureEntry[]>([])
+  const [viewing, setViewing] = useState<PictureEntry | null>(null)
 
   const loadHistory = useCallback(async () => {
     try {
@@ -593,13 +595,15 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
                   {result.images.map((entry, idx) => (
                     <article key={entry.id} className="img-studio-card" aria-label={`Generated image ${idx + 1}`}>
                       <div className="img-studio-card-img-wrap">
-                        <img
-                          src={convertFileSrc(entry.url || entry.path)}
-                          alt={entry.message || prompt}
-                          className="img-studio-card-img"
-                          loading="eager"
-                          decoding="async"
-                        />
+                        <button type="button" className="img-studio-card-view" aria-label={`View full image ${idx + 1}`} onClick={() => setViewing(entry)}>
+                          <img
+                            src={convertFileSrc(entry.url || entry.path)}
+                            alt={entry.message || prompt}
+                            className="img-studio-card-img"
+                            loading="eager"
+                            decoding="async"
+                          />
+                        </button>
                       </div>
                       <div className="img-studio-card-actions">
                         <button
@@ -687,22 +691,24 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
                   {filteredHistory.map((picture, idx) => (
                     <article key={picture.id} className="img-studio-card" aria-label={`Saved image ${idx + 1}`}>
                       <div className="img-studio-card-img-wrap">
-                        <img
-                          // Prefer filesystem paths: Tauri's convertFileSrc expects a path,
-                          // while thumbnailUrl may be a `file://` URL on desktop.
-                          src={convertFileSrc(picture.thumbnailPath || picture.thumbnailUrl || picture.url || picture.path)}
-                          alt={picture.message || 'Generated image'}
-                          className="img-studio-card-img"
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => {
-                            const image = event.currentTarget
-                            if (image.dataset.fallback) return
-                            image.dataset.fallback = 'true'
-                            const originalPath = picture.path || picture.url
-                            if (originalPath) image.src = convertFileSrc(originalPath)
-                          }}
-                        />
+                        <button type="button" className="img-studio-card-view" aria-label={`View full saved image ${idx + 1}`} onClick={() => setViewing(picture)}>
+                          <img
+                            // Prefer filesystem paths: Tauri's convertFileSrc expects a path,
+                            // while thumbnailUrl may be a `file://` URL on desktop.
+                            src={convertFileSrc(picture.thumbnailPath || picture.thumbnailUrl || picture.url || picture.path)}
+                            alt={picture.message || 'Generated image'}
+                            className="img-studio-card-img"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(event) => {
+                              const image = event.currentTarget
+                              if (image.dataset.fallback) return
+                              image.dataset.fallback = 'true'
+                              const originalPath = picture.path || picture.url
+                              if (originalPath) image.src = convertFileSrc(originalPath)
+                            }}
+                          />
+                        </button>
                       </div>
                       <div className="img-studio-card-actions">
                         <button
@@ -740,6 +746,15 @@ export default function ImageStudioPanel({ view, onRefreshPictures, onSendToChat
           </div>
         </section>
       </div>
+      {viewing && (
+        <ImageDialog
+          // The file, not the thumbnail the grid shows.
+          src={convertFileSrc(viewing.path || viewing.url || '')}
+          name={viewing.filename}
+          title={viewing.message || undefined}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </div>
   )
 }

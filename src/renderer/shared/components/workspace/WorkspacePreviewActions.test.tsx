@@ -35,7 +35,8 @@ it('renders images fitted inside Preview without a binary code tab and with form
   expect(detectArtifactType('assets/PHOTO.PNG')).toBe('image')
   const html = renderToStaticMarkup(<ArtifactPreviewPanel artifact={{ path: 'assets/PHOTO.PNG', url: 'http://127.0.0.1:12345/assets/PHOTO.PNG' }} onClose={() => {}} />)
   expect(html).toContain('src="http://127.0.0.1:12345/assets/PHOTO.PNG"')
-  expect(html).toContain('object-fit:contain')
+  expect(html).toContain('class="zoomable-image"')
+  expect(html).toContain('title="Click to zoom"')
   expect(html).not.toMatch(/>Code<\/button>/)
   expect(html).toContain('PNG')
 
@@ -99,3 +100,14 @@ it('makes the artifact header draggable for dragging into chat', () => {
   expect(html).toContain('artifact-preview-header-drag')
 })
 
+it('leaves the file name and close button to the Tools tab, keeping Copy path', () => {
+  const artifact = { path: '/home/me/pictures/puppy.jpg', url: 'http://127.0.0.1:12345/puppy.jpg' }
+  const inTab = renderToStaticMarkup(<ArtifactPreviewPanel inToolsTab artifact={artifact} onClose={() => {}} />)
+  const split = renderToStaticMarkup(<ArtifactPreviewPanel artifact={artifact} onClose={() => {}} />)
+
+  expect(inTab).toContain('Copy path')
+  expect(inTab).not.toContain('>puppy.jpg</span>')
+  expect(inTab).not.toContain('title="Close preview Panel"')
+  expect(split).toContain('>puppy.jpg</span>')
+  expect(split).toContain('title="Close preview Panel"')
+})

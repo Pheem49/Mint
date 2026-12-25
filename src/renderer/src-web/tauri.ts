@@ -1247,6 +1247,7 @@ export async function listSavedPictures(): Promise<PictureEntry[]> {
             return {
               ...picture,
               path: pictureUrl || picture.path,
+              filePath: picture.path,
               thumbnailPath: undefined,
               thumbnailUrl: pictureUrl,
               url: pictureUrl || picture.url,
