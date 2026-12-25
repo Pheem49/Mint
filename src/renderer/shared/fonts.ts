@@ -1,4 +1,4 @@
-// UI families live in public/fonts so Desktop and Web use the same local files.
+// UI families live in src/renderer/public/fonts so Desktop and Web use the same local files.
 import './fonts.css';
 
 // Keep the code face independently bundled until it has a local replacement.

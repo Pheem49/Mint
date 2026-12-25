@@ -2000,7 +2000,11 @@
 
 .agent-activity-status-spin {
   color: var(--interactive-fg);
-  animation: spin 1.2s linear infinite;
+  animation: agent-activity-spin 1.2s linear infinite;
+}
+
+@keyframes agent-activity-spin {
+  to { transform: rotate(360deg); }
 }
 
 .agent-activity-badge {

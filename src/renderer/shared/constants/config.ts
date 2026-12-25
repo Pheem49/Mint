@@ -18,7 +18,8 @@ export const DEFAULT_CONFIG = {
   surfaceStyle: 'opaque' as 'opaque' | 'glass',
   glassBlur: 'none',
   reducedEffects: false,
-  fontFamily: "'IBM Plex Sans Thai', 'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif",
+  fontFamily: "ui-sans-serif, system-ui, sans-serif",
+  fontDefaultVersion: 2,
   fontSize: '16px',
   typographyScaleVersion: 2,
   apiKey: '',
@@ -179,12 +180,19 @@ export const migrateTuiTheme = <T extends Record<string, any>>(config: T): T & {
   return { ...config, tuiTheme }
 }
 
-/** Move saved selections for fonts that are no longer bundled to a local family. */
+const PREVIOUS_DEFAULT_FONT = "'IBM Plex Sans Thai', 'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif"
+
+/**
+ * Move saved selections for fonts that are no longer bundled to a local family.
+ * Settings saves the default font like any other choice, so the previous default
+ * moves to the system font once; choosing it again after that is kept.
+ */
 export function migrateFontFamily<T extends Record<string, any>>(config: T): T {
   const family = config.fontFamily
   if (!family) return config
-  if (family === "'Inter', 'Noto Sans Thai', ui-sans-serif, system-ui, sans-serif") {
-    return { ...config, fontFamily: DEFAULT_CONFIG.fontFamily }
+  if (config.fontDefaultVersion !== 2) {
+    const fontFamily = family === PREVIOUS_DEFAULT_FONT ? DEFAULT_CONFIG.fontFamily : family
+    return migrateFontFamily({ ...config, fontFamily, fontDefaultVersion: 2 })
   }
   if (family === "'Noto Sans Thai', sans-serif" || family === "'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif") {
     return { ...config, fontFamily: "'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif" }

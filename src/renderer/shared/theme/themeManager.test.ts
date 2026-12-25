@@ -29,6 +29,11 @@ describe('theme surface settings', () => {
     expect(properties.get('--glass-blur')).toBe('none')
   })
 
+  it('applies the chosen font to everything that reads --font-ui', () => {
+    applyTheme({ theme: 'dark', fontFamily: 'system-ui' })
+    expect(properties.get('--font-ui')).toBe('system-ui')
+  })
+
   it('preserves enabled glass surfaces and the selected blur', () => {
     applyTheme({ theme: 'dark', surfaceStyle: 'glass', glassBlur: 'blur(24px)' })
     expect(attributes.get('data-surface')).toBe('glass')

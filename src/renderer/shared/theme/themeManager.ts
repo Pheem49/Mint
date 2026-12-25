@@ -130,6 +130,7 @@ export const applyTheme = (cfg: any): void => {
   // Typography
   if (cfg.fontFamily) {
     document.body.style.fontFamily = cfg.fontFamily
+    document.documentElement.style.setProperty('--font-ui', cfg.fontFamily)
   }
   if (cfg.fontSize) {
     document.documentElement.style.fontSize = cfg.fontSize
