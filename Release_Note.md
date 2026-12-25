@@ -1,47 +1,22 @@
-# Release Notes - Mint Agent v1.19.0
+# Release Notes - Mint Agent v1.19.1
 
-Co-op multi-agent workspaces, a Markdown memory wiki, much deeper CLI bridge support (Claude, Codex, `agy`, OpenCode) and image generation without an API key, across the CLI / TUI, Desktop UI and Web UI.
+Follow a terminal turn live from the Web and Desktop UI, plus a packaging fix for the prebuilt CLI: `mint web` now works from a standalone binary, and CLI downloads are much smaller.
+
+Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.com/Pheem49/Mint/releases/tag/v1.19.0) first, including its upgrade notes.
 
 ---
 
-## ⚠️ Before You Upgrade
-- **Plugins and Discord Rich Presence are removed**, including `mint plugins` and `/plugins`. Use MCP servers instead. `mint gmail auth` still works.
-- **ChatGPT subscription sign-in is removed.** Use OpenAI with an API key or the Codex CLI. Mint no longer reads other tools' credential files.
-- **Long-term memory is now a Markdown wiki.** Existing memory is migrated once, automatically.
-- **Auto is the new default image provider.** Setups on the old NanoBanana default, or on a provider with no key, move to Auto.
-
-## ✨ New
-- **Co-op:** teams of AI agents in channels and direct messages, each with its own model and permissions.
-- **Memory wiki:** browse, edit, search and review what Mint remembers; works with Obsidian.
-- **Images without an API key** through `agy`, with an Auto provider that picks for you.
-- **Background subagents** you can watch, message and stop one at a time.
-- **OpenCode** with a Zen API key or the OpenCode CLI.
-- **Plan review:** read the full plan, then approve, revise or keep planning.
-- **Agent questions** in one picker, including several at once.
-- **Queued messages** can be sent immediately; images can be pasted while a turn runs (TUI).
-- **Usage quotas** for the Claude, Codex and OpenCode CLIs.
-- **Images and diagrams** open and zoom; Mermaid diagrams are redesigned and export to SVG.
-- Scheduled tasks can be edited, linked folders described, and `$skill` previewed before use.
-
 ## 🔧 Improvements
-- **CLI bridges:** Claude Code and Codex permission prompts appear in Mint, so Codex can now write files after approval.
-- **CLI bridges:** sessions resume across turns and restarts, catch up after you switch models, and use fewer tokens.
-- **Activity panel:** compact run summary and token counts on "Worked for", including cache reads in the TUI / CLI.
-- **Speed:** smaller Desktop and Web bundles, less idle CPU, faster `agy` follow-ups and less typing lag in the TUI.
-- **Look:** colored TUI status bar, collapsible turn activity, cleaner header and composer, rounded desktop window.
+- **Smaller CLI downloads:** prebuilt binaries now ship as `.tar.gz` (Linux, macOS) or `.zip` (Windows), about 60% smaller. The install commands are unchanged (`release.yml`, `install.sh`, `install.ps1`).
+- **Live progress across surfaces:** a turn running in the terminal now shows its tools and thoughts in **Web UI and Desktop UI** while it runs, instead of only "Mint is responding…". If it is closed midway, the finished steps stay and the turn is marked interrupted (`orchestration/types.rs`, `memory/interactions.rs`, `shared/conversation/lifecycle.ts`, `ChatMessageItem.tsx`).
 
 ## 🐛 Fixes
-- Stop / Esc now ends the running CLI process, and queued messages are kept.
-- Codex no longer hangs on startup.
-- Failed turns, images and videos now say why (rate limit, sign-in or the provider's error).
-- Usage Analytics no longer over-counts `agy` tokens.
-- Thai and other non-ASCII text no longer breaks long agent runs.
-- Web: the image provider list loads, and editing an earlier message no longer brings old replies back.
-- The custom wiki path setting now takes effect.
-- Linux dock icon, chat header logo, overlapping chat rows, gaps in long pasted prompts and password autofill in Settings.
-
-## 🔒 Security
-- Updated Vite (remote code execution in a network-exposed dev server), `es-toolkit` and `semver`.
+- `mint web` works from the prebuilt CLI binary, which previously shipped without the web UI. npm installs were not affected (`release.yml`, `crates/mint-cli/build.rs`, `package.json`).
+- **Web UI and Desktop UI:** the bundled Inter, Noto Sans Thai and IBM Plex Sans Thai fonts load again instead of falling back to system fonts (`src/renderer/public/fonts`).
+- **Web UI and Desktop UI:** loading spinners in the tool details table and Veo Studio, and the Veo placeholder shimmer, now move (`chat.css`, `veo-studio.css`).
+- **Web UI and Desktop UI:** choosing the Inter font in Settings is kept after a restart instead of returning to the default (`shared/constants/config.ts`).
+- **Web UI and Desktop UI:** the default font is now the system font (`Default · System` in Settings). A saved previous default, IBM Plex Sans Thai, moves to it once and can be chosen again (`config.ts`, `ThemeTab.tsx`, `fonts.css`).
+- **Web UI and Desktop UI:** Cantarell is a new font choice in Settings, bundled with the app and paired with Noto Sans Thai for Thai text (`ThemeTab.tsx`, `shared/fonts.css`). The chosen font now applies to the whole interface, including Settings (`themeManager.ts`).
 
 ---
 
@@ -57,7 +32,7 @@ its checksum. Installing via `npm` remains the source-build path.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Mint.app     # desktop app
-xattr -d com.apple.quarantine ./mint-cli_macos_arm64      # CLI binary
+xattr -d com.apple.quarantine ./mint                      # CLI binary, after extracting
 ```
 
 Or right-click the app → **Open** → **Open**.
