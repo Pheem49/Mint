@@ -113,9 +113,8 @@ pub(crate) fn start_mic_recording(
     Ok(())
 }
 
-/// Stops the in-progress recording and transcribes it using whichever provider is
-/// configured for chat (`MintConfig.ai_provider`). Rejects with a clear message if
-/// that provider doesn't support audio input.
+/// Stops the in-progress recording and transcribes it with the chat provider, or with the
+/// saved Gemini API key when that provider can't take audio.
 #[tauri::command]
 pub(crate) async fn stop_mic_recording_and_transcribe(
     state: tauri::State<'_, MicRecordingState>,

@@ -710,9 +710,8 @@ export async function startMicRecording(): Promise<void> {
 }
 
 /**
- * Stops the in-progress recording and transcribes it using whichever provider is
- * configured for chat. Rejects with a clear message if that provider doesn't
- * support audio input.
+ * Stops the in-progress recording and transcribes it with the chat provider, or with the
+ * saved Gemini API key when that provider can't take audio.
  */
 export async function stopMicRecordingAndTranscribe(): Promise<string> {
   if (!isTauriRuntime()) {
@@ -2060,6 +2059,11 @@ export function installTauriAdapters() {
       return invoke('get_config')
     },
     onSettingsChanged: settingsChanged,
+    voice: {
+      startRecording: startMicRecording,
+      stopRecordingAndTranscribe: stopMicRecordingAndTranscribe,
+      cancelRecording: cancelMicRecording,
+    },
   }
 
   window.widgetAPI = {

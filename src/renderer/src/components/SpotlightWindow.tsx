@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Calculator, CloudSun, Code2, CornerDownLeft, Cpu, Globe, Music, Sparkles, type LucideIcon } from 'lucide-react'
+import { Calculator, CloudSun, Code2, CornerDownLeft, Cpu, Globe, LoaderCircle, Mic, Music, Sparkles, Square, type LucideIcon } from 'lucide-react'
 import '../css/spotlight.css'
 import { evaluateArithmetic } from '../calculator'
 import { applyTheme } from '../../shared/theme/themeManager'
+import { useNativeVoiceInput } from '../../shared/utils/useNativeVoiceInput'
 
 type SpotlightAction =
   | { type: 'open_url' | 'open_app' | 'clipboard_write'; target: string }
@@ -55,7 +56,29 @@ export default function SpotlightWindow() {
   const rootRef = useRef<HTMLDivElement>(null)
   const items = useMemo(() => spotlightItems(query), [query])
 
+  const voice = useNativeVoiceInput({
+    message: query,
+    // The words land in the input for review; clearing the transcript leaves it for problems.
+    onSetMessage: text => { setQuery(text); setSelectedIndex(0); voice.setVoiceTranscript('') },
+    startRecording: () => window.spotlightAPI.voice!.startRecording(),
+    stopRecordingAndTranscribe: () => window.spotlightAPI.voice!.stopRecordingAndTranscribe(),
+    cancelRecording: () => window.spotlightAPI.voice!.cancelRecording(),
+  })
+  const { isRecording, voiceAwaitingResponse: transcribing } = voice
+  const listening = isRecording || transcribing
+  const voiceProblem = listening ? '' : voice.voiceTranscript
+  const cancelVoice = useRef(voice.cancelRecognition)
+  const listeningRef = useRef(listening)
+  listeningRef.current = listening
+
+  const toggleVoice = () => {
+    inputRef.current?.focus()
+    if (transcribing) return
+    void (isRecording ? voice.stopRecognition() : voice.startRecognition())
+  }
+
   const hide = () => {
+    void cancelVoice.current()
     setQuery('')
     window.spotlightAPI?.hide()
   }
@@ -73,13 +96,18 @@ export default function SpotlightWindow() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
-      hide()
+      if (listeningRef.current) void cancelVoice.current()
+      else hide()
     }
+    // Leaving the window hides it, and a hidden Spotlight must never keep the microphone open.
+    const onBlur = () => { void cancelVoice.current() }
     window.addEventListener('focus', focusInput)
+    window.addEventListener('blur', onBlur)
     document.addEventListener('keydown', onKeyDown)
     focusInput()
     return () => {
       window.removeEventListener('focus', focusInput)
+      window.removeEventListener('blur', onBlur)
       document.removeEventListener('keydown', onKeyDown)
     }
   }, [])
@@ -100,6 +128,7 @@ export default function SpotlightWindow() {
   }, [selectedIndex, items])
 
   const run = async (action: SpotlightAction) => {
+    void cancelVoice.current()
     if (action.type === 'chat') {
       setQuery('')
       window.spotlightAPI?.submit(action.query)
@@ -114,7 +143,13 @@ export default function SpotlightWindow() {
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || items.length === 0) return
+    if (event.nativeEvent.isComposing) return
+    if (listening && event.key === 'Enter') {
+      event.preventDefault()
+      if (isRecording) void voice.stopRecognition()
+      return
+    }
+    if (items.length === 0) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1
@@ -138,18 +173,34 @@ export default function SpotlightWindow() {
             ref={inputRef}
             type="text"
             className="spotlight-input"
-            placeholder="Ask Mint or open something…"
+            placeholder={isRecording ? 'Listening… press Enter when done' : transcribing ? 'Turning speech into text…' : 'Ask Mint or open something…'}
             aria-label="Ask Mint or open something"
             aria-controls="spotlight-results"
             autoComplete="off"
             spellCheck={false}
             autoFocus
             value={query}
-            onChange={event => { setQuery(event.target.value); setSelectedIndex(0) }}
+            onChange={event => { setQuery(event.target.value); setSelectedIndex(0); if (voiceProblem) voice.setVoiceTranscript('') }}
             onKeyDown={handleKeyDown}
           />
+          <button
+            type="button"
+            className={`spotlight-mic ${isRecording ? 'is-recording' : ''}`}
+            aria-label={isRecording ? 'Stop and turn speech into text' : transcribing ? 'Turning speech into text' : 'Type with your voice'}
+            aria-pressed={isRecording}
+            aria-busy={transcribing}
+            onMouseDown={event => event.preventDefault()}
+            onClick={toggleVoice}
+          >
+            {isRecording
+              ? <Square size={12} fill="currentColor" aria-hidden />
+              : transcribing
+                ? <LoaderCircle className="spotlight-mic-busy" size={17} strokeWidth={1.75} aria-hidden />
+                : <Mic size={17} strokeWidth={1.75} aria-hidden />}
+          </button>
           <button type="button" className="spotlight-close" aria-label="Close" onClick={hide}>esc</button>
         </div>
+        {voiceProblem && <p className="spotlight-problem" role="alert">{voiceProblem}</p>}
         {items.length > 0 && (
           <div id="spotlight-results" className="spotlight-results" role="listbox" aria-label="Results">
             {items.map((item, index) => {

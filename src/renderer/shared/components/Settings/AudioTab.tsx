@@ -64,6 +64,14 @@ export default function AudioTab({ config, updateField, apiKey }: AudioTabProps)
           </div>
         </div>
 
+        <div className="setting-row">
+          <label>Voice typing</label>
+          <p className="hint">
+            In Mint Desktop and the CLI, your chat provider turns recorded speech into text. If it can't take audio,
+            the recording goes to Google Gemini using your Gemini API key.
+          </p>
+        </div>
+
         <div className="toggle-card">
           <div className="toggle-row">
             <div>

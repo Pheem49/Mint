@@ -50,6 +50,61 @@
   color: var(--text-muted);
 }
 
+.spotlight-mic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.spotlight-mic:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-main);
+}
+
+.spotlight-mic.is-recording {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+  animation: spotlight-recording 1.4s ease-in-out infinite;
+}
+
+.spotlight-mic[aria-busy='true'] {
+  cursor: default;
+}
+
+.spotlight-mic-busy {
+  animation: spotlight-busy 0.9s linear infinite;
+}
+
+.spotlight-problem {
+  margin: 0;
+  padding: 10px 18px 12px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@keyframes spotlight-recording {
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--danger) 14%, transparent); }
+}
+
+@keyframes spotlight-busy {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-mic.is-recording,
+  .spotlight-mic-busy { animation: none; }
+}
+
 .spotlight-close {
   flex: none;
   padding: 3px 8px;

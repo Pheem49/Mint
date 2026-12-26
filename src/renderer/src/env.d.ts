@@ -67,6 +67,8 @@ interface Window {
     resize: (width: number, height: number) => void;
     getSettings: () => Promise<any>;
     onSettingsChanged: (callback: (config: any) => void) => Promise<void>;
+    /** Desktop only; the web shell has no Spotlight window. */
+    voice?: import('../shared/utils/nativeRecordingSession').NativeRecordingBackend;
   };
   widgetAPI: {
     onStateChange: (callback: (state: any) => void) => void;
