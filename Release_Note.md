@@ -13,6 +13,9 @@ Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.co
 - **Web UI and Desktop UI:** every image from Mint, whether captured, viewed or returned by an MCP tool, now uses one card: click to open it in Tools, drag it, or download it by name, with its size and dimensions (`ViewedImages.tsx`, `McpToolResults.tsx`, `viewedImages.ts`).
 - **Faster MCP tools with CLI providers:** Mint reads a server's tool definitions once per chat instead of asking the model to repeat its command for every tool on every message, and no longer nudges the model into empty native tool calls or needless screenshots (`orchestration/mcp_review.rs`, `tools/plugins_mcp.rs`, `prompts/agent.rs`).
 
+## 🧹 Removed
+- **Mint Desktop:** three unfinished features that had no way to use them from the app: screen-watching suggestions, Smart Context (active window and selected text, with its `/api/smart-context` route), and volume, brightness, minimize and power actions. Opening links and apps from Spotlight is unchanged (`background/proactive.rs`, `native/system.rs`, `native/actions.rs`, `status_health.rs`).
+
 ## 🐛 Fixes
 - **Plan checklist on every surface:** a finished plan folds with its turn and leaves a count such as `📋 5/5`; a plan with open or failed tasks stays in view above the reply, and no longer splits the folded tools in the TUI (`chat_tui/state.rs`, `AgentActivityDrawer.tsx`, `PlanChecklistWidget.tsx`).
 - **Full-Screen TUI:** all tool activity folds under `Worked for …` when a turn ends. MCP discovery, device and image lines used to stay outside and keep earlier tools unfolded; warnings are counted on the folded line (`agent.rs`, `chat_tui/state.rs`).

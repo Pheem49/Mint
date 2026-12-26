@@ -43,8 +43,6 @@ export const DEFAULT_CONFIG = {
   thinkingEffort: 'medium' as 'low' | 'medium' | 'high' | 'extra_high',
   modelThinkingConfigs: {} as Record<string, { enabled: boolean; effort: 'low' | 'medium' | 'high' | 'extra_high' }>,
   language: 'th-TH',
-  proactiveInterval: 60,
-  proactiveCooldown: 120,
   enableVoiceReply: true,
   enableAgentCollaboration: false,
   swarmMaxParallel: 4,

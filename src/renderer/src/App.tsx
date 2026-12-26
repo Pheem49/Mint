@@ -9,7 +9,6 @@ import { listen } from './tauri'
 const SettingsWindow = lazyWithRetry(() => import('./components/SettingsWindow'))
 const SpotlightWindow = lazy(() => import('./components/SpotlightWindow'))
 const WidgetWindow = lazy(() => import('./components/WidgetWindow'))
-const ProactiveGlow = lazy(() => import('./components/ProactiveGlow'))
 const ScreenPicker = lazy(() => import('./components/ScreenPicker'))
 const LiveTranslateControls = lazy(() => import('./components/LiveTranslateControls'))
 const MintDashboard = lazyWithRetry(() => import('./components/MintDashboard'))
@@ -62,7 +61,7 @@ export default function App() {
     return () => window.removeEventListener('vite:preloadError', handlePreloadError)
   }, [])
 
-  // Auxiliary overlay windows (spotlight/widget/proactive-glow/screen-picker)
+  // Auxiliary overlay windows (spotlight/widget/screen-picker)
   // belong to an already-running, already-authenticated main session, so
   // they render without their own login gate.
   if (route.startsWith('/spotlight')) {
@@ -76,13 +75,6 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <WidgetWindow />
-      </Suspense>
-    )
-  }
-  if (route.startsWith('/proactive-glow')) {
-    return (
-      <Suspense fallback={null}>
-        <ProactiveGlow />
       </Suspense>
     )
   }

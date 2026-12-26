@@ -1,4 +1,3 @@
-use crate::native::system::{SmartContext, run_system_automation, smart_context};
 use mint_core::{KnowledgeStore, create_folder, find_paths, load_config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,8 +15,6 @@ pub struct DesktopAction {
     pub server: String,
     #[serde(default)]
     pub args: Value,
-    #[serde(default)]
-    pub approved: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,9 +71,6 @@ pub fn execute_action(
         "mcp_tool" => mint_core::call_mcp_tool(config, &action.server, &action.target, action.args)
             .map(|result| success(&result.to_string()))
             .map_err(|error| error.to_string()),
-        "system_automation" => {
-            run_system_automation(&action.target, action.approved).map(|message| success(&message))
-        }
         "create_folder" => create_folder(std::path::Path::new(&action.target), config)
             .map(|path| success(&format!("created {}", path.display())))
             .map_err(|error| error.to_string()),
@@ -123,7 +117,7 @@ pub fn integration_status(config: &mint_core::MintConfig) -> Value {
         .unwrap_or_default();
     json!({
         "automation": {
-            "supportedActions": ["open_url", "open_app", "search", "system_info", "system_automation", "find_path", "create_folder", "learn_file"],
+            "supportedActions": ["open_url", "open_app", "search", "system_info", "find_path", "create_folder", "learn_file"],
             "approvalRequired": true
         },
         "mcp": {
@@ -195,9 +189,4 @@ mod tests {
 pub(crate) fn run_desktop_action(action: DesktopAction) -> Result<ActionResult, String> {
     let config = load_config().map_err(|error| error.to_string())?;
     execute_action(&config, action)
-}
-
-#[tauri::command]
-pub(crate) async fn get_smart_context() -> SmartContext {
-    smart_context().await
 }

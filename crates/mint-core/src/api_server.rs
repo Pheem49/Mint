@@ -684,22 +684,6 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                     )
                     .await;
                 }
-                                ("GET", "/api/smart-context") => {
-                    routes::status_health::execute(
-                        routes::RequestCtx {
-                            method,
-                            route,
-                            query,
-                            body,
-                            request_str: &request_str,
-                            request_bytes: &request_bytes,
-                            header_end,
-                            auth_label: auth_label.clone(),
-                        },
-                        socket,
-                    )
-                    .await;
-                }
                                 ("GET", "/api/interactions" | "/api/conversation-snapshot" | "/api/conversation-changes") => {
                     routes::sessions::execute(
                         routes::RequestCtx {
@@ -1686,55 +1670,6 @@ fn system_info() -> Value {
     })
 }
 
-fn smart_context() -> Value {
-    let active_window = active_window();
-    let current_app = active_window.as_ref().map(|window| {
-        json!({
-            "name": window["appName"],
-            "processName": window["processName"],
-            "pid": window["pid"]
-        })
-    });
-    json!({
-        "capturedAt": unix_timestamp().to_string(),
-        "platform": std::env::consts::OS,
-        "host": hostname(),
-        "activeWindow": active_window,
-        "currentApp": current_app,
-        "browser": Value::Null,
-        "selectedText": selected_text(),
-    })
-}
-
-fn active_window() -> Option<Value> {
-    let id = command_output("xdotool", &["getactivewindow"])?;
-    let title = command_output("xdotool", &["getwindowname", &id]).unwrap_or_default();
-    let pid = command_output("xdotool", &["getwindowpid", &id]).unwrap_or_default();
-    let process_name = command_output("ps", &["-p", &pid, "-o", "comm="]).unwrap_or_default();
-    Some(json!({
-        "id": id,
-        "title": title,
-        "appName": process_name,
-        "processName": process_name,
-        "pid": pid.parse::<u32>().ok(),
-        "platform": std::env::consts::OS
-    }))
-}
-
-fn selected_text() -> String {
-    [
-        ("wl-paste", vec!["--primary", "--no-newline"]),
-        ("xclip", vec!["-selection", "primary", "-out"]),
-        ("xsel", vec!["--primary", "--output"]),
-    ]
-    .into_iter()
-    .find_map(|(program, args)| command_output(program, &args))
-    .unwrap_or_default()
-    .chars()
-    .take(2000)
-    .collect()
-}
-
 fn picture_bytes(filename: &str) -> Result<(String, Vec<u8>), String> {
     if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
         return Err("invalid picture path".into());
@@ -1924,13 +1859,6 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
 
 fn hostname() -> String {
     command_output("hostname", &[]).unwrap_or_else(|| "unknown".into())
-}
-
-fn unix_timestamp() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default()
 }
 
 fn encode_query(query: &str) -> String {
@@ -2129,17 +2057,6 @@ mod tests {
         let value = success_json("done");
         assert_eq!(value["success"], true);
         assert_eq!(value["message"], "done");
-    }
-
-    #[test]
-    fn unix_timestamp_is_recent_and_monotonic_enough() {
-        let before = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let ts = unix_timestamp();
-        assert!(ts >= before);
-        assert!(ts < before + 5);
     }
 
     #[test]

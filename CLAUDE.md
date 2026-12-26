@@ -49,7 +49,7 @@ debuginfo.
 - **`apps/mint-companion`** — optional Tauri/React character app; it connects to running Mint processes through `mint-companion-protocol`, without linking `mint-core`. For Companion transport, lifecycle, packaging, or GUI changes, read `docs/MINT_COMPANION.md`.
 - **`crates/mint-companion-protocol`** — shared local wire types; changes also invalidate CLI/Desktop launcher build caches.
 - **`src-tauri`** — the `mint-desktop` binary (lib crate `mint_desktop_lib`). Tauri IPC
-  commands, tray, global shortcuts, screen capture, proactive suggestions, headless task queue.
+  commands, tray, global shortcuts, screen capture, headless task queue.
   `src/lib.rs` exposes the entrypoint and existing public state types. `src/app/` owns
   startup/shutdown, command registration, tray and shortcuts. `src/commands/` groups
   domain IPC adapters; `src/native/` owns platform IO and native window/terminal state;

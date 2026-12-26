@@ -2,7 +2,6 @@ use crate::app::shortcuts::install_shortcuts;
 use crate::app::tray::install_tray;
 use crate::background::events::start_system_events;
 use crate::background::headless::start_headless_queue;
-use crate::background::proactive::start_loop as start_proactive_loop;
 use crate::commands::approvals::ApprovalsState;
 use crate::commands::voice::{GeminiLiveState, MicRecordingState};
 use crate::native::terminal::TerminalSessions;
@@ -198,7 +197,6 @@ pub fn run() {
             install_shortcuts(app.handle())?;
             start_system_events(app.handle().clone());
             start_headless_queue(app.handle().clone());
-            start_proactive_loop(app.handle().clone());
             commands::subagents::start_subagent_live_forwarder(app.handle().clone());
             tauri::async_runtime::spawn(async {
                 mint_core::companion::start();
@@ -382,15 +380,12 @@ pub fn run() {
             native::capture::read_clipboard_image,
             native::capture::capture_translation_frame,
             native::capture::translate_captured_frame,
-            native::actions::get_smart_context,
             native::capture::start_live_translate,
             native::capture::open_live_translate_controls,
             native::capture::live_translate_geometry,
             native::capture::set_live_translate_passthrough,
             native::windows::submit_spotlight,
             native::windows::set_ai_state,
-            background::proactive::toggle_proactive,
-            background::proactive::save_behavior_context,
             background::headless::run_next_queued_task,
             app::lifecycle::exit_app,
             commands::conversation::save_system_interaction,

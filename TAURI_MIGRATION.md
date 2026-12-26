@@ -56,10 +56,10 @@ sudo apt-get install -y \
 3. Chat and settings UI. Rust-backed dashboard, event-stream delivery, and settings adapter migrated.
 4. AI providers and local memory. Provider calls, SQLite conversation context, and orchestration migrated.
 5. Desktop integrations. Native tray, global shortcuts, widget, spotlight, screen selection capture,
-   live Gemini translation, workflow monitor, smart context, allowlisted desktop actions,
-   system automation, transient MCP stdio tool calls, Telegram long-polling, Discord Gateway,
+   live Gemini translation, workflow monitor, allowlisted desktop actions,
+   transient MCP stdio tool calls, Telegram long-polling, Discord Gateway,
    Slack Socket Mode, LINE webhook, WhatsApp Cloud API webhook, selected HTTP plugins, local
-   plugins, safe Chromium DevTools automation, proactive screen suggestions, picture library,
+   plugins, safe Chromium DevTools automation, picture library,
    Google TTS URL generation, multimodal Gemini chat, system event monitoring, opt-in headless
    task processing, PDF/DOCX/XLSX local knowledge extraction, and read-only native code workspace
    inspection migrated. Signed Tauri update check and explicitly approved installation are
@@ -70,7 +70,6 @@ sudo apt-get install -y \
 ## ⚠️ Remaining Compatibility Work
 
 - Exercise signed updater installation against a published release endpoint and public key.
-- Package a browser extension that serves the optional smart-context fallback endpoint.
 
 ## 🔗 Webhook Forwarding
 
@@ -97,12 +96,3 @@ cloudflared tunnel --url http://127.0.0.1:3001
 Register the resulting HTTPS URL in Meta Webhooks. Configure `whatsappCloudAccessToken`,
 `whatsappPhoneNumberId`, `whatsappVerifyToken`, `whatsappAppSecret`, and
 `enableWhatsappBridge`. The verify token must match Meta's subscription request.
-
-## 🧩 Browser Extension Context Fallback
-
-When Chromium remote debugging is unavailable, Mint attempts to read the active tab from
-`http://127.0.0.1:3212/context`. A browser extension helper may serve JSON in this format:
-
-```json
-{ "title": "Active page", "url": "https://example.com/" }
-```

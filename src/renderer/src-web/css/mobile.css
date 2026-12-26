@@ -467,7 +467,6 @@
   }
 
   #chat-form,
-  .smart-context-bar,
   .user-message .message-bubble,
   .app-body .img-studio-controls,
   .app-body .img-studio-results,
@@ -484,8 +483,7 @@
     background: var(--mobile-reading-bg);
   }
 
-  #chat-form,
-  .smart-context-bar {
+  #chat-form {
     border-color: var(--border-default);
   }
 

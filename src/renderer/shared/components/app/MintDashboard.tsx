@@ -233,7 +233,6 @@ const MOCK_WELCOME_INTERACTION = {
 
 
 import { isSupportedDocument } from '../../utils/documentTypes'
-import { useProactiveSuggestions } from '@/proactiveSuggestions'
 
 const WorkspacePanel = lazy(() => import('@/components/WorkspacePanel'))
 const ToolSurfacePage = lazy(() => import('../workspace/ToolSurfacePage'))
@@ -641,7 +640,6 @@ export default function MintDashboard() {
   ), [recentWorkspacePaths, workspacePath, chatSessions])
   const chatEnd = useRef<HTMLDivElement | null>(null)
   const lastNativePasteTimeRef = useRef(0)
-  const { proactiveSuggestion, dismissProactiveSuggestion, handleProactiveAction } = useProactiveSuggestions((message) => setError(message))
   const startupReady = dashboardDataReady || startupTimedOut
 
   const handleUpdateSettingsField = async (field: string, value: any) => {
@@ -2006,28 +2004,6 @@ export default function MintDashboard() {
           onNewChatInProject={stableNewChatInProject}
         />
         <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'coop' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
-          {proactiveSuggestion && (
-            <div className="proactive-bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100 }}>
-              <div className="proactive-header">
-                <span className="proactive-icon">✨</span>
-                <div className="proactive-message">{proactiveSuggestion.message}</div>
-                <button className="proactive-dismiss-btn" onClick={dismissProactiveSuggestion}>
-                  Dismiss
-                </button>
-              </div>
-              <div className="proactive-chips">
-                {proactiveSuggestion.suggestions?.map((sug: any, i: number) => (
-                  <button
-                    key={i}
-                    className="suggestion-chip"
-                    onClick={() => handleProactiveAction(sug.action)}
-                  >
-                    {sug.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           {view === 'workspace' && (
             <Suspense fallback={<LazyPanelFallback />}>
               <WorkspacePanel

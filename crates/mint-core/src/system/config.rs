@@ -1486,8 +1486,6 @@ fn runtime_extra_defaults() -> BTreeMap<String, Value> {
         "browserExecutable": "",
         "browserViewportWidth": 1440,
         "browserViewportHeight": 900,
-        "proactiveInterval": 60,
-        "proactiveCooldown": 120,
         "enableHeadlessTaskQueue": false,
         "enableAutoUpdate": false,
         "updaterEndpoint": "",

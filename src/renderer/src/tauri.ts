@@ -1979,42 +1979,7 @@ export function installTauriAdapters() {
       },
       onSettingsChanged: () => {},
       startVision: () => {},
-      getSmartContext: async () => {
-        try {
-          const res = await authFetch(`${API_BASE}/smart-context`);
-          return await res.json();
-        } catch (e) {
-          return {};
-        }
-      },
-      onProactiveSuggestion: async () => () => {},
       onProactiveNotification: async () => () => {},
-      toggleProactive: () => {},
-      recordBehavior: () => {},
-      executeProactiveAction: async (action: any) => {
-        try {
-          const res = await authFetch(`${API_BASE}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action)
-          });
-          return await res.json();
-        } catch (e) {
-          return { success: false, message: String(e) };
-        }
-      },
-      executeApprovedAction: async (action: any) => {
-        try {
-          const res = await authFetch(`${API_BASE}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action)
-          });
-          return await res.json();
-        } catch (e) {
-          return { success: false, message: String(e) };
-        }
-      },
       onSpotlightToChat: async () => () => {},
       notifyAiResponse: (preview: string, chatId?: string) => sendBrowserNotification(preview, chatId, openNotificationChat),
       clearAiNotifications: clearBrowserNotifications,
@@ -2028,10 +1993,6 @@ export function installTauriAdapters() {
   const settingsChanged = async (callback: (config: any) => void) => {
     const { listen } = await import('@tauri-apps/api/event')
     void listen<any>('settings-changed', (event) => callback(event.payload))
-  }
-  const executeAction = async (action: any, approved = false) => {
-    const { invoke } = await import('@tauri-apps/api/core')
-    return invoke('run_desktop_action', { action: { ...action, approved } })
   }
 
   window.settingsApi = {
@@ -2182,28 +2143,10 @@ export function installTauriAdapters() {
       const { invoke } = await import('@tauri-apps/api/core')
       return invoke('start_live_translate')
     },
-    getSmartContext: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return invoke('get_smart_context')
-    },
-    onProactiveSuggestion: async (callback) => {
-      const { listen } = await import('@tauri-apps/api/event')
-      return listen<any>('proactive-suggestion', (event) => callback(event.payload))
-    },
     onProactiveNotification: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<any>('proactive-notification', (event) => callback(event.payload))
     },
-    toggleProactive: async (enabled) => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return void invoke('toggle_proactive', { enabled })
-    },
-    recordBehavior: async (context) => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return void invoke('save_behavior_context', { context })
-    },
-    executeProactiveAction: (action) => executeAction(action),
-    executeApprovedAction: (action) => executeAction(action, true),
     onSpotlightToChat: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<string>('spotlight-to-chat', (event) => callback(event.payload))
