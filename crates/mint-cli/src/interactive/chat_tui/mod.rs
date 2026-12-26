@@ -77,10 +77,10 @@ use self::{
     state::clip_text,
     thought::{ThinkingSegment, shimmer_thinking_line, thought_tail},
     transcript::{TranscriptLayout, highlighted_user_content},
-    watermark::{WATERMARK_HEIGHT, WATERMARK_WIDTH, mint_m_watermark, watermark_animation_at},
+    watermark::{WATERMARK_HEIGHT, WATERMARK_WIDTH, mintlet_face_at, mintlet_watermark},
 };
 #[cfg(test)]
-use self::{selection::NativeClipboard, watermark::WATERMARK_FRAME_COUNT};
+use self::{selection::NativeClipboard, watermark::MintletFace};
 use super::composer::{
     CollapsedPaste, input_row_start, match_composer_suggestions, wrap_input_visual_into_rows,
 };
@@ -718,7 +718,8 @@ impl ChatTui {
         let mut redraw = true;
         let mut painted_notice_visible = false;
         let mut reported_mod_viewport = None;
-        let mut watermark_started: Option<std::time::Instant> = None;
+        let mintlet_idle_since = std::time::Instant::now();
+        let mut mintlet_clicked: Option<std::time::Instant> = None;
         const DOUBLE_PRESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
         loop {
@@ -738,23 +739,19 @@ impl ChatTui {
             let watermark_visible = state.transcript.is_empty()
                 && state.dialog.is_none()
                 && state.thought_modal.is_none();
-            if state.watermark_animating && watermark_visible {
-                let started = *watermark_started.get_or_insert_with(std::time::Instant::now);
-                match watermark_animation_at(started.elapsed()).0 {
-                    Some(frame) if frame != state.watermark_frame => {
-                        state.watermark_frame = frame;
-                        redraw = true;
-                    }
-                    None => {
-                        state.watermark_frame = 0;
-                        state.watermark_animating = false;
-                        watermark_started = None;
-                        redraw = true;
-                    }
-                    _ => {}
+            // Hold still while text is selected: a repaint can drop the selection.
+            let mintlet_moving = watermark_visible
+                && !state.selection_mode
+                && self.mouse_selection.range().is_none();
+            if mintlet_moving {
+                let (face, _) = mintlet_face_at(
+                    mintlet_idle_since.elapsed(),
+                    mintlet_clicked.map(|clicked| clicked.elapsed()),
+                );
+                if face != state.mintlet_face {
+                    state.mintlet_face = face;
+                    redraw = true;
                 }
-            } else {
-                watermark_started = None;
             }
 
             if let Some(time) = last_ctrl_d {
@@ -892,18 +889,8 @@ impl ChatTui {
                 batched_events = 0;
             }
 
-            let watermark_animating = state.watermark_animating && watermark_visible;
             if !has_queued_event {
-                let poll_interval = if watermark_animating {
-                    let elapsed = watermark_started
-                        .expect("active watermark has a start time")
-                        .elapsed();
-                    watermark_animation_at(elapsed)
-                        .1
-                        .unwrap_or(elapsed)
-                        .saturating_sub(elapsed)
-                        .min(std::time::Duration::from_millis(250))
-                } else if self.mouse_selection.dragging
+                let mut poll_interval = if self.mouse_selection.dragging
                     || last_ctrl_d.is_some()
                     || state.active_notice().is_some()
                 {
@@ -911,6 +898,13 @@ impl ChatTui {
                 } else {
                     std::time::Duration::from_millis(250)
                 };
+                if mintlet_moving {
+                    let (_, next) = mintlet_face_at(
+                        mintlet_idle_since.elapsed(),
+                        mintlet_clicked.map(|clicked| clicked.elapsed()),
+                    );
+                    poll_interval = poll_interval.min(next);
+                }
                 if !event::poll(poll_interval)? {
                     let recently_typing = last_key_at
                         .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2));
@@ -972,9 +966,7 @@ impl ChatTui {
                             .is_some_and(|area| area.contains(Position::new(m.column, m.row)))
                     {
                         self.clear_mouse_selection();
-                        state.watermark_frame = 0;
-                        state.watermark_animating = true;
-                        watermark_started = Some(std::time::Instant::now());
+                        mintlet_clicked = Some(std::time::Instant::now());
                         continue;
                     }
                     if self.handle_selection_mouse(m, &mut state, true)? {

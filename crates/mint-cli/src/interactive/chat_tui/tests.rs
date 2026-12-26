@@ -369,55 +369,36 @@ mod dialog_tests {
     }
 
     #[test]
-    fn mint_watermark_frames_fit_available_terminal_height() {
+    fn mintlet_fits_available_terminal_height() {
+        let faces = [
+            MintletFace::Prompt,
+            MintletFace::PromptCursorOff,
+            MintletFace::Wink,
+            MintletFace::Happy,
+        ];
         for height in [3, 7, WATERMARK_HEIGHT as usize] {
-            for frame in 0..WATERMARK_FRAME_COUNT {
-                let text = mint_m_watermark(Some(frame), height);
+            for face in faces {
+                let text = mintlet_watermark(face, height);
                 assert_eq!(text.lines.len(), height);
-                assert!(text.lines.iter().all(|line| {
-                    line.spans
-                        .iter()
-                        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
-                        .sum::<usize>()
-                        == WATERMARK_WIDTH as usize
-                }));
+                assert!(text.lines.iter().all(|line| line.width() == height * 2));
             }
         }
-        assert_ne!(
-            mint_m_watermark(Some(0), WATERMARK_HEIGHT as usize),
-            mint_m_watermark(Some(6), WATERMARK_HEIGHT as usize)
-        );
-        let front = mint_m_watermark(None, WATERMARK_HEIGHT as usize);
-        assert_eq!(front.lines[8].spans[19].content.as_ref(), " ");
-        let back = mint_m_watermark(Some(WATERMARK_FRAME_COUNT / 2), WATERMARK_HEIGHT as usize);
-        assert_eq!(back.lines[8].spans[19].content.as_ref(), "⣿");
+        let drawn = faces.map(|face| mintlet_watermark(face, WATERMARK_HEIGHT as usize));
+        for (index, face) in drawn.iter().enumerate() {
+            assert!(!drawn[..index].contains(face));
+        }
     }
 
     #[test]
-    fn watermark_animation_eases_to_leaf_holds_then_continues_forward_to_m() {
-        let at = |ms| watermark_animation_at(std::time::Duration::from_millis(ms));
-        assert_eq!(at(0).0, Some(0));
-        // Slower movement near the endpoints, faster through the middle.
-        assert_eq!(at(300).0, Some(2));
-        assert_eq!(at(1500).0, Some(50));
-        assert_eq!(at(2700).0, Some(98));
-        assert_eq!(
-            at(3000),
-            (Some(100), Some(std::time::Duration::from_millis(4000)))
-        );
-        assert_eq!(
-            at(3999),
-            (Some(100), Some(std::time::Duration::from_millis(4000)))
-        );
-        assert_eq!(at(4000).0, Some(100));
-        assert_eq!(at(4300).0, Some(102));
-        assert_eq!(at(5500).0, Some(150));
-        assert_eq!(at(6700).0, Some(198));
-        assert_eq!(
-            at(6999),
-            (Some(0), Some(std::time::Duration::from_millis(7000)))
-        );
-        assert_eq!(at(7000), (None, None));
+    fn mintlet_blinks_at_rest_and_greets_a_click() {
+        let ms = std::time::Duration::from_millis;
+        let at = |idle, click: Option<u64>| mintlet_face_at(ms(idle), click.map(ms));
+        assert_eq!(at(0, None), (MintletFace::Prompt, ms(600)));
+        assert_eq!(at(700, None), (MintletFace::PromptCursorOff, ms(500)));
+        assert_eq!(at(1200, None).0, MintletFace::Prompt);
+        assert_eq!(at(700, Some(0)), (MintletFace::Wink, ms(900)));
+        assert_eq!(at(700, Some(1000)), (MintletFace::Happy, ms(800)));
+        assert_eq!(at(1300, Some(1800)).0, MintletFace::Prompt);
     }
 
     #[test]

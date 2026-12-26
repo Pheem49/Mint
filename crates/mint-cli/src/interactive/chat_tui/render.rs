@@ -590,10 +590,7 @@ impl ChatViewState {
                     watermark_width,
                     watermark_height,
                 );
-                let watermark = mint_m_watermark(
-                    self.watermark_animating.then_some(self.watermark_frame),
-                    watermark_height as usize,
-                );
+                let watermark = mintlet_watermark(self.mintlet_face, watermark_height as usize);
                 frame.render_widget(
                     Paragraph::new(watermark).alignment(ratatui::layout::Alignment::Center),
                     area,
