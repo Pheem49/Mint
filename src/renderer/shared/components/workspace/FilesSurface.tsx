@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { PanelRight } from 'lucide-react'
+import { Folder, PanelRight } from 'lucide-react'
 import type { ArtifactFile } from '../../utils/artifacts'
 
 const ArtifactPreviewPanel = lazy(() => import('./ArtifactPreviewPanel').then(m => ({ default: m.ArtifactPreviewPanel })))
@@ -21,7 +21,7 @@ interface Props {
   children: ReactNode
 }
 
-/** The Files tab: the list alone, or the open file with the list on its right. */
+/** The Files tab: the open file, or an empty place for it, with the list on its right. */
 export default function FilesSurface({ artifact, workspacePath, onCloseFile, children }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(() => Math.max(MIN_WIDTH, Number(read(WIDTH_KEY)) || DEFAULT_WIDTH))
@@ -36,6 +36,7 @@ export default function FilesSurface({ artifact, workspacePath, onCloseFile, chi
   const finish = () => { if (drag.current) { drag.current = null; save(WIDTH_KEY, String(width)) } }
   const toggleList = () => { save(OPEN_KEY, String(!listOpen)); setListOpen(!listOpen) }
 
+  // With nothing open, the empty side keeps its place, so opening a file moves nothing.
   return (
     <div
       ref={root}
@@ -43,8 +44,8 @@ export default function FilesSurface({ artifact, workspacePath, onCloseFile, chi
       style={{ '--files-list-width': `${width}px` } as CSSProperties}
     >
       <div className="files-surface-layout">
-        {artifact && (
-          <div className="files-surface-viewer">
+        <div className="files-surface-viewer">
+          {artifact ? (
             <Suspense fallback={null}>
               <ArtifactPreviewPanel
                 inToolsTab
@@ -60,9 +61,15 @@ export default function FilesSurface({ artifact, workspacePath, onCloseFile, chi
                 }
               />
             </Suspense>
-          </div>
-        )}
-        {artifact && listOpen && (
+          ) : (
+            <div className="files-surface-empty">
+              <Folder size={26} strokeWidth={1.5} aria-hidden="true" />
+              <strong>Open files appear here</strong>
+              <span>Pick a file from the list</span>
+            </div>
+          )}
+        </div>
+        {(!artifact || listOpen) && (
           <div
             className="files-surface-resizer"
             role="separator"

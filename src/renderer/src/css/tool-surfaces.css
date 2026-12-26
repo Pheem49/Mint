@@ -1111,9 +1111,23 @@ body.is-tool-resizing .assistant-workspace {
 /* Files tab: the open file, with the list on its right. */
 .files-surface { width: 100%; height: 100%; container: files-surface / inline-size; }
 .files-surface-layout { display: flex; width: 100%; height: 100%; min-width: 0; }
-.files-surface-list { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.files-surface-list { min-width: 0; min-height: 0; }
 .files-surface-viewer { flex: 1 1 0; min-width: 0; min-height: 0; --preview-width: 100%; }
-.files-surface.has-file .files-surface-list { flex: 0 1 var(--files-list-width, 240px); }
+.files-surface-list { flex: 0 1 var(--files-list-width, 240px); }
+.files-surface-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 16px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  text-align: center;
+}
+.files-surface-empty > svg { margin-bottom: 8px; }
+.files-surface-empty > strong { color: var(--text-primary); font-size: 0.84rem; font-weight: 500; }
 .files-surface.is-list-hidden .files-surface-list { display: none; }
 
 .files-surface-resizer {
@@ -1130,6 +1144,8 @@ body.is-tool-resizing .assistant-workspace {
 /* Too narrow for two columns: the file above, the list below. */
 @container files-surface (max-width: 459px) {
   .files-surface-layout { flex-direction: column; }
+  .files-surface:not(.has-file) .files-surface-viewer { display: none; }
+  .files-surface:not(.has-file) .files-surface-list { flex: 1 1 auto; }
   .files-surface.has-file .files-surface-list { flex: 0 0 42%; border-top: 1px solid var(--border-subtle); }
   .files-surface-resizer { display: none; }
 }

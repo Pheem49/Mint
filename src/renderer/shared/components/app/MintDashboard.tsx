@@ -2,7 +2,7 @@ import { createWorkspacePreview, createWorkspacePreviewOpener } from '../../util
 import { shouldNotify } from '../../utils/notificationSettings'
 import { deliverNotification, receiveProactiveNotification } from '../../utils/notifications'
 import '../../css/notification-notice.css'
-import { lazy, Suspense, type ChangeEvent, type CSSProperties, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, type ChangeEvent, type CSSProperties, type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   mergeFileChanges,
   parseFileChangesFromProgress,
@@ -247,9 +247,11 @@ const ImageStudioPanel = lazy(() => import('../studio/ImageStudioPanel'))
 const VeoStudioPanel = lazy(() => import('../studio/VeoStudioPanel'))
 const CommandPalette = lazy(() => import('./CommandPalette').then(({ CommandPalette: Component }) => ({ default: Component })))
 
-// With a file open, the panel grows to this, while the chat keeps at least the second.
-const FILE_VIEW_WIDTH = 720
-const FILE_VIEW_CHAT_MIN = 520
+// Until it is resized by hand, the desktop panel opens this wide, with room for a
+// file beside the list, while the chat keeps at least the second.
+const TOOLS_PANEL_WIDTH = 720
+const TOOLS_PANEL_CHAT_MIN = 520
+const TOOLS_PANEL_DEFAULT = 440
 const LAST_TOOL_KEY = 'mint:last-tool'
 const REOPENABLE_TOOLS = new Set<ToolSurface['kind']>(['files', 'terminal', 'sources', 'mods', 'background', 'usage'])
 
@@ -603,7 +605,6 @@ export default function MintDashboard() {
   const [toolsPanelOpen, setToolsPanelOpen] = useState(false)
   const [filesFocusRequest, setFilesFocusRequest] = useState(0)
   const browseRequest = useRef(0)
-  const widenedPanel = useRef<{ from: number; to: number } | null>(null)
   const toolsPanelAllowed = view === 'chat'
   const showToolsPanel = toolsPanelOpen && toolsPanelAllowed
   const activeTool = showToolsPanel ? (toolSurfaces.find(surface => surface.id === activeSurfaceId) ?? toolSurfaces[0])?.kind : undefined
@@ -622,15 +623,35 @@ export default function MintDashboard() {
   const [backgroundPanelTarget, setBackgroundPanelTarget] = useState<HTMLDivElement | null>(null)
   const [livePanelTarget, setLivePanelTarget] = useState<HTMLDivElement | null>(null)
   const [backgroundTaskCount, setBackgroundTaskCount] = useState(0)
-  const [terminalRightWidth, setTerminalRightWidth] = useState(() => {
-    const saved = Number(window.localStorage.getItem('mint:terminal-right-width'))
-    return saved >= 280 && saved <= 900 ? saved : 440
+  const panelWidthKey = isDesktopApp ? 'mint:tools-panel-width' : 'mint:terminal-right-width'
+  const [savedPanelWidth] = useState(() => {
+    const saved = Number(window.localStorage.getItem(panelWidthKey))
+    return saved >= 280 && saved <= 1200 ? saved : 0
   })
+  const panelResizedByHand = useRef(savedPanelWidth > 0)
+  const [terminalRightWidth, setTerminalRightWidth] = useState(savedPanelWidth || TOOLS_PANEL_DEFAULT)
   const terminalSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem('mint:sidebar-width'))
     return saved >= SIDEBAR_MIN_WIDTH && saved <= SIDEBAR_MAX_WIDTH ? saved : SIDEBAR_DEFAULT_WIDTH
   })
+
+  // The chat reflows once, when the panel opens. Picking another tool or a file
+  // after that never moves it again.
+  useLayoutEffect(() => {
+    if (!isDesktopApp || !showToolsPanel || panelResizedByHand.current) return
+    const room = document.querySelector('.app-body')?.getBoundingClientRect().width ?? window.innerWidth
+    const free = Math.round(room - (sidebarCollapsed ? 66 : sidebarWidth) - TOOLS_PANEL_CHAT_MIN)
+    setTerminalRightWidth(Math.max(TOOLS_PANEL_DEFAULT, Math.min(TOOLS_PANEL_WIDTH, free)))
+  }, [showToolsPanel])
+  const resizeToolsPanel = (size: number) => {
+    panelResizedByHand.current = true
+    setTerminalRightWidth(size)
+    if (terminalSaveTimeoutRef.current) clearTimeout(terminalSaveTimeoutRef.current)
+    terminalSaveTimeoutRef.current = setTimeout(() => {
+      window.localStorage.setItem(panelWidthKey, String(size))
+    }, 250)
+  }
 
   const [agentMode, setAgentMode] = useState(() => window.localStorage.getItem('mint:agent-mode') === 'true')
   const [planMode, setPlanMode] = useState(() => window.localStorage.getItem('mint:plan-mode') === 'true')
@@ -967,15 +988,6 @@ export default function MintDashboard() {
       return
     }
     if (!previewObjectUrls.current.accept(artifact)) return
-    if (files.kind === 'files' && !files.artifact) {
-      // The list alone fits a narrow panel; a file beside it needs more room.
-      const room = document.querySelector('.app-body')?.getBoundingClientRect().width ?? window.innerWidth
-      const wide = Math.min(FILE_VIEW_WIDTH, Math.round(room - (sidebarCollapsed ? 66 : sidebarWidth) - FILE_VIEW_CHAT_MIN))
-      if (wide > terminalRightWidth) {
-        widenedPanel.current = { from: terminalRightWidth, to: wide }
-        setTerminalRightWidth(wide)
-      }
-    }
     const title = path.split('/').pop() || path
     setToolSurfaces(current => current.map(surface => surface.kind === 'files' ? { ...surface, title, artifact } : surface))
   }
@@ -985,13 +997,6 @@ export default function MintDashboard() {
     setToolSurfaces(current => current.map(surface => surface.kind === 'files' ? { id: surface.id, kind: 'files', title: 'Files' } : surface))
   }
   const browsedFile = toolSurfaces.find((surface): surface is Extract<ToolSurface, { kind: 'files' }> => surface.kind === 'files')?.artifact
-  useEffect(() => {
-    if (browsedFile || !widenedPanel.current) return
-    const { from, to } = widenedPanel.current
-    widenedPanel.current = null
-    // Give the room back, unless the panel was resized by hand meanwhile.
-    setTerminalRightWidth(current => current === to ? from : current)
-  }, [browsedFile])
   // A file of the previous project does not belong beside the new project's list.
   useEffect(() => {
     if (browsedFile && normalizeWorkspacePath(browsedFile.workspacePath) !== normalizeWorkspacePath(workspacePath)) closeBrowsedFile()
@@ -2139,20 +2144,8 @@ export default function MintDashboard() {
               ) : undefined}
               onOpenSideChat={() => { setActiveSurfaceId(null); setToolsPanelOpen(false) }}
               onClosePanel={closeToolsPanel}
-              onResizeTerminal={(size) => {
-                setTerminalRightWidth(size)
-                if (terminalSaveTimeoutRef.current) clearTimeout(terminalSaveTimeoutRef.current)
-                terminalSaveTimeoutRef.current = setTimeout(() => {
-                  window.localStorage.setItem('mint:terminal-right-width', String(size))
-                }, 250)
-              }}
-              onResizePanel={(size) => {
-                setTerminalRightWidth(size)
-                if (terminalSaveTimeoutRef.current) clearTimeout(terminalSaveTimeoutRef.current)
-                terminalSaveTimeoutRef.current = setTimeout(() => {
-                  window.localStorage.setItem('mint:terminal-right-width', String(size))
-                }, 250)
-              }}
+              onResizeTerminal={resizeToolsPanel}
+              onResizePanel={resizeToolsPanel}
             />
           </Suspense>
         )}
