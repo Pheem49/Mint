@@ -109,7 +109,8 @@ pub fn read_image(
         base64::engine::general_purpose::STANDARD.encode(bytes)
     ))
 }
-const MAX_CHILDREN: usize = 400;
+/// Entries listed per folder. The rest are counted in `hidden`, never dropped silently.
+const MAX_CHILDREN: usize = 5000;
 const COLLAPSED: &[&str] = &[
     ".git",
     "node_modules",
@@ -127,6 +128,13 @@ pub struct WorkspaceTreeEntry {
     pub path: String,
     pub kind: String,
     pub children: Vec<WorkspaceTreeEntry>,
+    /// Entries of this folder left out of `children`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,13 +159,15 @@ pub fn snapshot(operation: &WorkspaceOperation) -> Result<WorkspaceSnapshot, Str
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| root.display().to_string());
+    let (children, hidden) = children(&root, &root, 0)?;
     Ok(WorkspaceSnapshot {
         path: root.display().to_string(),
         tree: WorkspaceTreeEntry {
             name,
             path: ".".into(),
             kind: "directory".into(),
-            children: children(&root, &root, 0)?,
+            children,
+            hidden,
         },
         git: crate::git::read_branch_info(&root)?,
         revision: operation.revision,
@@ -247,9 +257,13 @@ fn canonical_root(root: &Path) -> Result<PathBuf, String> {
         Err("workspace is not a directory".into())
     }
 }
-fn children(root: &Path, dir: &Path, depth: usize) -> Result<Vec<WorkspaceTreeEntry>, String> {
+fn children(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+) -> Result<(Vec<WorkspaceTreeEntry>, usize), String> {
     if depth >= MAX_DEPTH {
-        return Ok(vec![]);
+        return Ok((vec![], 0));
     }
     let mut entries = fs::read_dir(dir)
         .map_err(|e| e.to_string())?
@@ -267,14 +281,15 @@ fn children(root: &Path, dir: &Path, depth: usize) -> Result<Vec<WorkspaceTreeEn
         })
         .collect::<Vec<_>>();
     entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let hidden = entries.len().saturating_sub(MAX_CHILDREN);
     entries.truncate(MAX_CHILDREN);
-    entries
+    let entries = entries
         .into_iter()
         .map(|(name, path, is_dir)| {
-            let children = if is_dir && !COLLAPSED.contains(&name.as_str()) {
+            let (children, hidden) = if is_dir && !COLLAPSED.contains(&name.as_str()) {
                 children(root, &path, depth + 1)?
             } else {
-                vec![]
+                (vec![], 0)
             };
             Ok(WorkspaceTreeEntry {
                 name,
@@ -285,9 +300,11 @@ fn children(root: &Path, dir: &Path, depth: usize) -> Result<Vec<WorkspaceTreeEn
                     .to_string(),
                 kind: if is_dir { "directory" } else { "file" }.into(),
                 children,
+                hidden,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((entries, hidden))
 }
 
 #[cfg(test)]

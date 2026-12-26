@@ -277,6 +277,8 @@ export interface WorkspaceTreeEntry {
   path: string
   kind: 'file' | 'directory'
   children: WorkspaceTreeEntry[]
+  /** Entries of a very large folder that were left out of `children`. */
+  hidden?: number
 }
 export interface WorkspaceSnapshot { path: string; tree: WorkspaceTreeEntry; git: GitBranchInfo; revision: number }
 export interface WorkspaceMediaSource { url: string; fallbackUrl?: string; mimeType: string; byteLength?: number; objectUrl?: boolean; range?: boolean }

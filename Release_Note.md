@@ -28,6 +28,7 @@ Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.co
 
 ## 🐛 Fixes
 - **Live calls:** the call shows "Listening" as soon as it is ready instead of "Thinking" until the first reply, pausing the microphone mid-sentence no longer leaves Mint waiting for the rest, and an error keeps its reason instead of "Live connection closed" (`useLiveSession.ts`, `shared/live/session.ts`).
+- **Workspace:** folders list up to 5,000 entries instead of 400, and say how many more there are (`workspace.rs`).
 - **Desktop UI:** a calmer title bar. The Back and Forward arrows dim when there is nowhere to go, the Tools button matches its neighbours, window buttons show their circle on hover, and the duplicate Workspace button is gone; Workspace stays in the sidebar (`DesktopTitlebar.tsx`, `historyPosition.ts`).
 - **Desktop UI:** the sign-in and loading screens now have the title bar, so the window can be moved, resized, minimized and closed before signing in (`AuthGate.tsx`, `DesktopWindow.tsx`).
 - **Web UI and Desktop UI:** Skills, MCP servers, Scheduled tasks, Linked folders and Code hub no longer slide under the sidebar in windows narrower than about 1,700px (`app-shell.css`).
