@@ -300,7 +300,7 @@ fn build_cli_agent_system_prompt(
 
     if !mint_actions.is_empty() {
         prompt.push_str(&format!(
-            "\n\nMint-only actions (ONLY when needed, reply with a single JSON object `{{\"thought\":\"...\",\"action\":\"<name>\",\"input\":{{...}}}}` instead of plain text):\n{}",
+            "\n\nMint-only actions (ONLY when needed, reply with a single JSON object `{{\"thought\":\"...\",\"action\":\"<name>\",\"input\":{{...}}}}` instead of plain text). These actions are not in your callable tool list: write the JSON as your message text, and never call a native tool to send, prepare or test it. After an mcp_tool action, confirm the outcome from its returned text; take a screenshot only when the user asks for one or the text cannot show the result:\n{}",
             mint_actions.join("\n")
         ));
     }
@@ -843,6 +843,7 @@ mod headless_playbook_tests {
             "memory_recall",
             "memory_write",
             "plain Markdown",
+            "write the JSON as your message text",
             "Alice",
         ] {
             assert!(
