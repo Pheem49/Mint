@@ -134,8 +134,25 @@ fn raise_on_pointer_press(window: &tauri::WebviewWindow) {
 )))]
 fn raise_on_pointer_press(_window: &tauri::WebviewWindow) {}
 
+/// WebKitGTK plays Web Audio (Live replies, read-aloud) through GStreamer's `pulsesink` with a
+/// fixed 80ms buffer. Bluetooth outputs need more than that, and the sound is dropped: the call
+/// looks fine but is silent. `pipewiresink` plays correctly there. Raising its rank only makes
+/// it the first choice, so systems without PipeWire still fall back to `pulsesink`.
+#[cfg(target_os = "linux")]
+fn prefer_pipewire_audio() {
+    const RANK: &str = "GST_PLUGIN_FEATURE_RANK";
+    if std::env::var_os(RANK).is_none() {
+        // SAFETY: first statement of `run`, before any other thread exists.
+        unsafe { std::env::set_var(RANK, "pipewiresink:MAX") };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefer_pipewire_audio() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    prefer_pipewire_audio();
     if std::env::args().nth(1).as_deref() == Some("--mint-mod-host") {
         if let Err(error) = mint_core::mods::worker_main() {
             eprintln!("{error}");
