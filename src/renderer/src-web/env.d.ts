@@ -37,7 +37,6 @@ interface Window {
     getSettings: () => Promise<any>;
     saveSettings: (config: any) => Promise<any>;
     onSettingsChanged: (callback: (data: any) => void) => void;
-    startVision: () => Promise<any>;
     onProactiveNotification: (callback: (data: any) => void) => void;
     onSpotlightToChat: (callback: (query: string) => void) => void;
     notifyAiResponse: (preview: string, chatId?: string) => Promise<void>;

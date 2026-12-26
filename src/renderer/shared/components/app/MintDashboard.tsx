@@ -1358,16 +1358,6 @@ export default function MintDashboard() {
     setScreenCaptureOpen(true)
   }
 
-  async function startLiveTranslation() {
-    setScreenCaptureOpen(false)
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    try {
-      await window.api.startVision()
-    } catch (reason) {
-      setError(errorMessage(reason))
-    }
-  }
-
   function attachScreenCapture(image: string) {
     void createTrimmedImagePreview(image)
       .catch(() => image)
@@ -1833,7 +1823,7 @@ export default function MintDashboard() {
     onRemoveVideo: conversationActions.removeVideo,
     onRemoveDocument: () => conversationActions.attachDocument(null),
     onStartWebSearch: startWebSearch,
-    onCaptureScreen: captureScreen,
+    onCaptureScreen: isDesktopApp ? captureScreen : undefined,
     onSetAgentMode: updateAgentMode,
     onSetPlanMode: isDesktopApp ? updatePlanMode : undefined,
     onSetProvider: changeProvider,
@@ -1893,8 +1883,7 @@ export default function MintDashboard() {
           <ScreenCaptureDialog
             onClose={() => setScreenCaptureOpen(false)}
             onAttach={attachScreenCapture}
-            capture={() => captureScreenForChat(isDesktopApp)}
-            onLiveTranslate={isDesktopApp ? () => { void startLiveTranslation() } : undefined}
+            capture={captureScreenForChat}
           />
         </Suspense>
       )}

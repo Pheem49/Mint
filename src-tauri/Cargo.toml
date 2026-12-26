@@ -15,7 +15,6 @@ tauri-build = { version = "2", features = [] }
 base64.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
-image.workspace = true
 mint-core = { path = "../crates/mint-core" }
 portable-pty = "0.9"
 notify-rust = "4.18"
@@ -34,7 +33,6 @@ tauri-plugin-updater = "2"
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 uuid.workspace = true
-x11rb = { version = "0.13", features = ["composite"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 gtk = "0.18"

@@ -181,7 +181,8 @@ interface ChatPanelContract {
   onRemoveVideo: (idx: number) => void
   onRemoveDocument: () => void
   onStartWebSearch: () => void
-  onCaptureScreen: () => void
+  /** Desktop only: without it the composer has no capture button. */
+  onCaptureScreen?: () => void
   onSetAgentMode: (enabled: boolean) => void
   /** Desktop only — see `planMode`. */
   onSetPlanMode?: (enabled: boolean) => void
@@ -2326,12 +2327,14 @@ export default function ChatPanel({
           <input id="vision-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={onSelectImage} style={{ display: 'none' }} />
           <input id="video-file-input" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska" onChange={onSelectVideo} style={{ display: 'none' }} />
           <input id="document-file-input" type="file" accept={SUPPORTED_DOCUMENT_ACCEPT} onChange={onSelectDocument} style={{ display: 'none' }} />
-          <button id="screen-capture-btn" type="button" onClick={onCaptureScreen} aria-label="Capture screen">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="15" rx="2" />
-              <path d="M8 22h8M12 18v4M7 10h10M12 5v10" />
-            </svg>
-          </button>
+          {onCaptureScreen && (
+            <button id="screen-capture-btn" type="button" onClick={onCaptureScreen} aria-label="Capture screen">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="15" rx="2" />
+                <path d="M8 22h8M12 18v4M7 10h10M12 5v10" />
+              </svg>
+            </button>
+          )}
           <div className="chat-composer-pills">
             <ModelSelectorPopover
               activeProvider={status?.activeProvider ?? ''}

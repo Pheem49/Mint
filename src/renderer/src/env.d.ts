@@ -40,7 +40,6 @@ interface Window {
     getSettings: () => Promise<any>;
     saveSettings: (config: any) => Promise<any>;
     onSettingsChanged: (callback: (data: any) => void) => Promise<void>;
-    startVision: () => Promise<any>;
     onProactiveNotification: (callback: (data: any) => void) => Promise<Unlisten>;
     onSpotlightToChat: (callback: (query: string) => void) => Promise<Unlisten>;
     notifyAiResponse: (preview: string, chatId?: string) => Promise<void>;
@@ -68,9 +67,6 @@ interface Window {
     resize: (width: number, height: number) => void;
     getSettings: () => Promise<any>;
     onSettingsChanged: (callback: (config: any) => void) => Promise<void>;
-  };
-  screenPickerApi: {
-    closePicker: () => void;
   };
   widgetAPI: {
     onStateChange: (callback: (state: any) => void) => void;

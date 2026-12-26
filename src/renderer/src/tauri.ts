@@ -1876,10 +1876,6 @@ export function installTauriAdapters() {
       startDragging: async () => {},
     };
 
-    (window as any).screenPickerApi = {
-      closePicker: () => {},
-    };
-
     (window as any).api = {
       sendMessage: async (message: string, imageDataUri?: string | null, audioDataUri?: string | null, documentAttachment?: DocumentAttachment | null) => {
         try {
@@ -1976,7 +1972,6 @@ export function installTauriAdapters() {
         }
       },
       onSettingsChanged: () => {},
-      startVision: () => {},
       onProactiveNotification: async () => () => {},
       onSpotlightToChat: async () => () => {},
       notifyAiResponse: (preview: string, chatId?: string) => sendBrowserNotification(preview, chatId, openNotificationChat),
@@ -2087,14 +2082,6 @@ export function installTauriAdapters() {
     },
   }
 
-  window.screenPickerApi = {
-    closePicker: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      const { getCurrentWindow } = await import('@tauri-apps/api/window')
-      return invoke('close_desktop_window', { label: getCurrentWindow().label })
-    },
-  }
-
   window.api = {
     sendMessage: (message, imageDataUri, audioDataUri, documentAttachment) => sendChatMessage(message, imageDataUri, audioDataUri, undefined, documentAttachment),
     closeWindow: async () => {
@@ -2137,10 +2124,6 @@ export function installTauriAdapters() {
       return invoke('update_config', { config })
     },
     onSettingsChanged: settingsChanged,
-    startVision: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return invoke('start_live_translate')
-    },
     onProactiveNotification: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<any>('proactive-notification', (event) => callback(event.payload))

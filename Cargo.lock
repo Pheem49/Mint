@@ -3501,7 +3501,6 @@ dependencies = [
  "futures-util",
  "gdkx11",
  "gtk",
- "image",
  "mint-core",
  "notify-rust",
  "portable-pty",
@@ -3518,7 +3517,6 @@ dependencies = [
  "tokio-tungstenite",
  "uuid",
  "webkit2gtk",
- "x11rb",
 ]
 
 [[package]]

@@ -800,8 +800,7 @@
 }
 
 #send-btn,
-#chat-tool-btn,
-#screen-capture-btn {
+#chat-tool-btn {
   background: var(--accent);
   color: var(--text-on-accent);
   border: none;
@@ -817,27 +816,23 @@
 }
 
 #send-btn:hover,
-#chat-tool-btn:hover,
-#screen-capture-btn:hover {
+#chat-tool-btn:hover {
   background: var(--accent-hover);
   transform: scale(1.05);
 }
 
 #send-btn:active,
-#chat-tool-btn:active,
-#screen-capture-btn:active {
+#chat-tool-btn:active {
   transform: scale(0.95);
 }
 
-#chat-tool-btn,
-#screen-capture-btn {
+#chat-tool-btn {
   background: var(--btn-gray-bg, transparent);
   color: var(--btn-gray-fg, var(--text-muted));
   border: 1px solid var(--btn-gray-border, var(--border));
 }
 
-#chat-tool-btn:hover,
-#screen-capture-btn:hover {
+#chat-tool-btn:hover {
   background: var(--btn-gray-bg-hover, color-mix(in srgb, var(--accent) 15%, transparent));
   color: var(--interactive-fg, #ffffff);
   border-color: var(--accent-border, color-mix(in srgb, var(--accent) 40%, transparent));
@@ -4142,7 +4137,6 @@ input:checked + .slider:before {
 }
 
 #chat-form:not(:has(.mint-attachment)) .chat-tool-menu-wrap,
-#chat-form:not(:has(.mint-attachment)) #screen-capture-btn,
 #chat-form:not(:has(.mint-attachment)) .chat-provider-select,
 #chat-form:not(:has(.mint-attachment)) .chat-composer-pills,
 #chat-form:not(:has(.mint-attachment)) #send-btn {
@@ -4211,8 +4205,7 @@ input:checked + .slider:before {
   color: var(--text-soft);
 }
 
-#chat-tool-btn,
-#screen-capture-btn {
+#chat-tool-btn {
   width: 30px;
   height: 30px;
   border-radius: 7px;
@@ -4220,8 +4213,7 @@ input:checked + .slider:before {
   color: var(--text-muted, var(--text-soft));
 }
 
-#chat-tool-btn:hover,
-#screen-capture-btn:hover {
+#chat-tool-btn:hover {
   background: var(--bg-surface-hover, rgba(255, 255, 255, 0.06));
   color: var(--text-main);
 }
@@ -4244,29 +4236,19 @@ input:checked + .slider:before {
   cursor: pointer;
 }
 
-#screen-capture-btn {
-  grid-column: 2;
-  grid-row: 3;
-  border: 0;
-  cursor: pointer;
-}
-
 #chat-tool-btn,
-#send-btn,
-#screen-capture-btn {
+#send-btn {
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
   will-change: transform;
 }
 
 #chat-tool-btn:hover,
-#send-btn:hover:not(:disabled),
-#screen-capture-btn:hover {
+#send-btn:hover:not(:disabled) {
   transform: scale(1.08);
 }
 
 #chat-tool-btn:active,
-#send-btn:active:not(:disabled),
-#screen-capture-btn:active {
+#send-btn:active:not(:disabled) {
   transform: scale(0.92);
 }
 
@@ -4449,8 +4431,7 @@ input:checked + .slider:before {
   transform: none;
 }
 
-#chat-tool-btn:hover,
-#screen-capture-btn:hover {
+#chat-tool-btn:hover {
   background: var(--btn-gray-bg-hover, var(--panel-raised));
   border-color: var(--accent-border, var(--btn-gray-border-hover));
   color: #ffffff;
@@ -4925,15 +4906,13 @@ input:checked + .slider:before {
   opacity: 1;
 }
 
-[data-theme="light"] #chat-tool-btn,
-[data-theme="light"] #screen-capture-btn {
+[data-theme="light"] #chat-tool-btn {
   background: #f1f5f9;
   border: 1px solid rgba(15, 23, 42, 0.1);
   color: #334155;
 }
 
-[data-theme="light"] #chat-tool-btn:hover,
-[data-theme="light"] #screen-capture-btn:hover {
+[data-theme="light"] #chat-tool-btn:hover {
   background: #e2e8f0;
   color: #0f172a;
 }

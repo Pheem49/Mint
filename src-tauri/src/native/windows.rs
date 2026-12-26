@@ -1,4 +1,3 @@
-use crate::native::capture::reset_live_translate_interaction;
 use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
@@ -11,15 +10,6 @@ pub fn open_desktop_window(app: &AppHandle, kind: &str) -> Result<(), String> {
     let (label, route, width, height, always_on_top, skip_taskbar) = match kind {
         "spotlight" => ("spotlight", "spotlight", SPOTLIGHT_WIDTH, 102.0, true, true),
         "widget" => ("widget", "widget", 150.0, 150.0, true, true),
-        "screen-picker" => ("screen-picker", "screen-picker", 1280.0, 800.0, true, true),
-        "live-translate-controls" => (
-            "live-translate-controls",
-            "live-translate-controls",
-            880.0,
-            76.0,
-            true,
-            true,
-        ),
         other => return Err(format!("unsupported desktop window '{other}'")),
     };
 
@@ -41,9 +31,6 @@ pub fn open_desktop_window(app: &AppHandle, kind: &str) -> Result<(), String> {
         .transparent(true)
         .always_on_top(always_on_top)
         .skip_taskbar(skip_taskbar);
-    if kind == "screen-picker" {
-        builder = builder.fullscreen(true);
-    }
     if kind == "spotlight" {
         builder = builder.visible(false);
     }
@@ -200,18 +187,7 @@ pub(crate) fn hide_desktop_window(app: AppHandle, label: String) -> Result<(), S
 
 #[tauri::command]
 pub(crate) fn close_desktop_window(app: AppHandle, label: String) -> Result<(), String> {
-    close_window(&app, &label)?;
-    if label == "screen-picker" {
-        if let Some(controls) = app.get_webview_window("live-translate-controls") {
-            let _ = controls.close();
-        }
-        reset_live_translate_interaction();
-        if let Some(main) = app.get_webview_window("main") {
-            main.show().map_err(|error| error.to_string())?;
-            main.set_focus().map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
+    close_window(&app, &label)
 }
 
 #[tauri::command]
