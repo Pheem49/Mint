@@ -14,6 +14,8 @@ Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.co
 - **Faster MCP tools with CLI providers:** Mint reads a server's tool definitions once per chat instead of asking the model to repeat its command for every tool on every message, and no longer nudges the model into empty native tool calls or needless screenshots (`orchestration/mcp_review.rs`, `tools/plugins_mcp.rs`, `prompts/agent.rs`).
 
 ## 🐛 Fixes
+- **Plan checklist on every surface:** a finished plan folds with its turn and leaves a count such as `📋 5/5`; a plan with open or failed tasks stays in view above the reply, and no longer splits the folded tools in the TUI (`chat_tui/state.rs`, `AgentActivityDrawer.tsx`, `PlanChecklistWidget.tsx`).
+- **Full-Screen TUI:** all tool activity folds under `Worked for …` when a turn ends. MCP discovery, device and image lines used to stay outside and keep earlier tools unfolded; warnings are counted on the folded line (`agent.rs`, `chat_tui/state.rs`).
 - MCP tool definitions now reach a resumed Claude, Codex, Antigravity or OpenCode session. Previously Mint said they were loaded without sending them, so the model had to guess the arguments (`orchestration/agent_loop.rs`).
 - `mint web` works from the prebuilt CLI binary, which previously shipped without the web UI. npm installs were not affected (`release.yml`, `crates/mint-cli/build.rs`, `package.json`).
 - **Web UI and Desktop UI:** the bundled Inter, Noto Sans Thai and IBM Plex Sans Thai fonts load again instead of falling back to system fonts (`src/renderer/public/fonts`).

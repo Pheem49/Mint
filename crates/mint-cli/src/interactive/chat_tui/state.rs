@@ -924,6 +924,7 @@ impl ChatViewState {
                 rendered_width: default_width,
                 speaker_header: None,
                 collapsible_activity: true,
+                plan_progress: None,
             };
         }
     }
@@ -1479,7 +1480,7 @@ impl ChatViewState {
             if !matches!(event, mint_core::AgentProgress::ExecutionUpdate { .. }) {
                 if let Some(notes) = crate::agent::mcp_progress_notes(&event) {
                     for note in notes {
-                        self.push_notice(note);
+                        self.push_activity_notice(note);
                     }
                 }
             }
@@ -1772,7 +1773,15 @@ impl ChatViewState {
         if text.is_empty() {
             return;
         }
-        let entry = TranscriptEntry::new(TranscriptRole::Notice, text);
+        let mut entry = TranscriptEntry::new(TranscriptRole::Notice, text);
+        let completed = plan
+            .tasks
+            .iter()
+            .filter(|task| task.status == "completed")
+            .count();
+        entry.plan_progress = Some((completed, plan.tasks.len()));
+        // A finished plan folds with the turn; open tasks stay in view.
+        entry.collapsible_activity = completed == plan.tasks.len();
         if let Some(idx) = self.active_plan_entry
             && idx < self.transcript.len()
         {
@@ -2198,6 +2207,8 @@ impl ChatViewState {
         let mut duration: Option<String> = None;
         let mut thought_duration: Option<String> = None;
         let mut tool_count = 0usize;
+        let mut warning_count = 0usize;
+        let mut plan_progress: Option<(usize, usize)> = None;
         let mut status_badge: Option<&'static str> = None;
 
         for &idx in entry_indices {
@@ -2205,8 +2216,14 @@ impl ChatViewState {
                 tool_count += 1;
                 continue;
             }
+            if let Some(progress) = self.transcript[idx].plan_progress {
+                plan_progress = Some(progress);
+                continue;
+            }
             let text = Self::entry_first_plain_line(&self.transcript[idx]).trim();
-            if let Some(rest) = text.strip_prefix("Thought · ") {
+            if text.starts_with("[Warning] ") {
+                warning_count += 1;
+            } else if let Some(rest) = text.strip_prefix("Thought · ") {
                 let elapsed = rest.split(" (").next().unwrap_or(rest).trim();
                 if !elapsed.is_empty() && elapsed != "time unavailable" {
                     thought_duration = Some(elapsed.to_owned());
@@ -2260,8 +2277,19 @@ impl ChatViewState {
             let noun = if tool_count == 1 { "tool" } else { "tools" };
             parts.push(format!("{tool_count} {noun}"));
         }
+        if let Some((completed, total)) = plan_progress {
+            parts.push(format!("📋 {completed}/{total}"));
+        }
         if let Some(badge) = status_badge {
             parts.push(badge.to_owned());
+        }
+        if warning_count > 0 {
+            let noun = if warning_count == 1 {
+                "warning"
+            } else {
+                "warnings"
+            };
+            parts.push(format!("⚠ {warning_count} {noun}"));
         }
         if parts.is_empty() {
             "Turn activity".to_owned()
@@ -2275,14 +2303,25 @@ impl ChatViewState {
         let live_thought_active = self.live_thought().is_some();
         let mut i = 0usize;
         while i < self.transcript.len() {
-            if !self.is_collapsible_activity_entry(i) {
+            // A plan with open tasks belongs to the turn but stays visible, so it
+            // must not cut off the activity on its other side.
+            let in_turn = |index: usize| {
+                self.is_collapsible_activity_entry(index)
+                    || self
+                        .transcript
+                        .get(index)
+                        .is_some_and(|entry| entry.plan_progress.is_some())
+            };
+            if !in_turn(i) {
                 i += 1;
                 continue;
             }
             let start = i;
             let mut indices = Vec::new();
-            while i < self.transcript.len() && self.is_collapsible_activity_entry(i) {
-                indices.push(i);
+            while in_turn(i) {
+                if self.is_collapsible_activity_entry(i) {
+                    indices.push(i);
+                }
                 i += 1;
             }
             // Only collapse once the turn has a completed Assistant reply right after it
@@ -2639,7 +2678,6 @@ impl ChatViewState {
                     }
                     lines.push(Line::default());
                 }
-                continue;
             }
             if grouped_entries.contains(&entry_index) {
                 continue;

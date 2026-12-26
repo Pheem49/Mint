@@ -271,6 +271,10 @@ mod dialog_tests {
                 .count(),
             1
         );
+        // The finished turn folds its device activity; open it to read it.
+        let groups = state.compute_turn_activity_groups();
+        assert_eq!(groups.len(), 1);
+        state.toggle_activity_group(groups[0].key);
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal
             .draw(|frame| {
@@ -4065,6 +4069,136 @@ mod swarm_panel_tests {
             .collect();
         assert!(recollapsed.contains("▸ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
         assert!(!recollapsed.contains("Checking Google Drive latency"));
+    }
+
+    fn plan_turn(before: bool, statuses: [&str; 2]) -> ChatViewState {
+        let plan = serde_json::from_value(serde_json::json!({
+            "objective":"Ship it",
+            "tasks":[
+                {"id":"1","title":"Write code","status":statuses[0]},
+                {"id":"2","title":"Run tests","status":statuses[1]}
+            ]
+        }))
+        .unwrap();
+        let mut state = ChatViewState::default();
+        state.push_user("Do the work".into());
+        if before {
+            state.push_activity_notice("Reading files");
+        }
+        state.upsert_active_plan_card(&plan);
+        state.push_activity_notice("Editing files");
+        state.push_notice("✓ Verified in 9s · 2 tools");
+        state
+    }
+
+    fn screen(state: &mut ChatViewState) -> String {
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer
+            .content
+            .chunks(buffer.area.width as usize)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn plan_card_stays_visible_while_the_turn_runs() {
+        let mut state = plan_turn(true, ["completed", "completed"]);
+        assert!(state.compute_turn_activity_groups().is_empty());
+        assert!(screen(&mut state).contains("Plan: Ship it"));
+    }
+
+    #[test]
+    fn finished_plan_folds_with_the_turn_and_leaves_its_count() {
+        let mut state = plan_turn(true, ["completed", "completed"]);
+        state.push_assistant("All done.");
+        let folded = screen(&mut state);
+        assert!(!folded.contains("Plan: Ship it"), "{folded}");
+        assert!(!folded.contains("Reading files"), "{folded}");
+        let groups = state.compute_turn_activity_groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[0].summary_label,
+            "Worked for 9s · 📋 2/2 · ✓ Verified"
+        );
+        state.toggle_activity_group(groups[0].key);
+        assert!(screen(&mut state).contains("Plan: Ship it"));
+    }
+
+    #[test]
+    fn unfinished_plan_stays_below_the_folded_activity() {
+        for (before, last) in [(true, "pending"), (false, "failed"), (true, "in_progress")] {
+            let mut state = plan_turn(before, ["completed", last]);
+            state.push_assistant("Stopped early.");
+            let folded = screen(&mut state);
+            assert!(!folded.contains("Reading files"), "{folded}");
+            assert!(!folded.contains("Editing files"), "{folded}");
+            assert_eq!(folded.matches("Worked for").count(), 1, "{folded}");
+            let position = |text: &str| folded.find(text).unwrap_or_else(|| panic!("{folded}"));
+            assert!(position("Worked for") < position("Plan: Ship it"));
+            assert!(position("Plan: Ship it") < position("Stopped early."));
+        }
+    }
+
+    /// MCP notes sit between tool cards; one left outside splits the turn and
+    /// only the part next to the reply folds.
+    #[test]
+    fn mcp_notes_fold_with_the_turn_live_and_replayed() {
+        let input = serde_json::json!({"server":"Playwright","tool":"browser_click"});
+        let events = serde_json::json!([
+            {"type":"Thought","data":{"thought":"Opening the song"}},
+            {"type":"ToolDiscovery","data":{"server":"Playwright","tool":"browser_click","message":"Tool definition ready"}},
+            {"type":"ToolStart","data":{"callId":"a","action":"mcp_tool","input":input}},
+            {"type":"ToolEnd","data":{"callId":"a","action":"mcp_tool","input":input,"result":"ok","status":"success","elapsed_ms":5}},
+            {"type":"ToolStart","data":{"callId":"b","action":"view_image","input":{"path":"shot.png"}}},
+            {"type":"ToolArtifacts","data":{"callId":"b","warnings":["Preview skipped"],"artifacts":[
+                {"id":"1","name":"shot.png","mimeType":"image/png","kind":"image","size":1,"chatId":"c","callId":"b","server":"view_image"}]}},
+            {"type":"ToolEnd","data":{"callId":"b","action":"view_image","input":{"path":"shot.png"},"result":"ok","status":"success","elapsed_ms":5}},
+        ]);
+
+        let mut replayed = ChatViewState::default();
+        replayed.push_user("Next song".into());
+        replayed.push_saved_activity(Some(&events), "completed");
+
+        let mut live = ChatViewState::default();
+        live.push_user("Next song".into());
+        let tui = TuiHandle {
+            state: Arc::new(Mutex::new(live)),
+            interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
+            queued: Arc::new(Mutex::new(Vec::new())),
+        };
+        for event in events.as_array().unwrap() {
+            let event: mint_core::AgentProgress = serde_json::from_value(event.clone()).unwrap();
+            if let mint_core::AgentProgress::Thought { thought, .. } = &event {
+                tui.push_activity_notice(thought.clone());
+            } else if !crate::agent::publish_mcp_progress(Some(&tui), &event) {
+                tui.tool_progress(&event);
+            }
+        }
+        let live = std::mem::take(&mut *tui.state.lock().unwrap());
+
+        for (name, mut state) in [("replayed", replayed), ("live", live)] {
+            state.push_notice("✓ Verified in 9s · 2 tools");
+            state.push_assistant("Playing now.");
+            let groups = state.compute_turn_activity_groups();
+            assert_eq!(groups.len(), 1, "{name}");
+            assert_eq!(
+                groups[0].entry_indices.len(),
+                state.transcript.len() - 2,
+                "{name}: everything between the message and the reply folds"
+            );
+            assert_eq!(
+                groups[0].summary_label, "Worked for 9s · 2 tools · ✓ Verified · ⚠ 1 warning",
+                "{name}"
+            );
+        }
     }
 
     #[test]

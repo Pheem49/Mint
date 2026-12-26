@@ -658,7 +658,8 @@ pub(crate) fn publish_mcp_progress(
     };
     for note in notes {
         if let Some(tui) = tui {
-            tui.push_notice(note);
+            // Part of the tool activity, so it folds with the turn.
+            tui.push_activity_notice(note);
         } else {
             println!("{note}");
         }
