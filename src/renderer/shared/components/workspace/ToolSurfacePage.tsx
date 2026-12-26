@@ -3,9 +3,10 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode, DragEvent as ReactDragEvent } from 'react'
 import { detectArtifactType, type ArtifactFile } from '../../utils/artifacts'
 import type { FileChange } from '../../types'
-import { ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, Layers, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
+import { Folder, ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, Layers, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import { WORKSPACE_FILE_MIME, parseWorkspaceFileDrag, setWorkspaceDragData, type WorkspaceFileDrag } from '../../utils/workspaceDrag'
 import type { PlanSurfaceStatus } from './PlanViewerPanel'
+import FilesSurface from './FilesSurface'
 
 const TerminalDock = lazy(() => import('./TerminalDock'))
 
@@ -19,9 +20,12 @@ export type ToolSurface =
   | { id: string; kind: 'review'; title: string; reviewTitle: string; changes: FileChange[] }
   | { id: string; kind: 'plan'; title: string; plan: string; status?: PlanSurfaceStatus }
   | { id: string; kind: 'terminal'; title: string }
+  | { id: string; kind: 'files'; title: string; artifact?: ArtifactFile }
   | { id: string; kind: 'sources' | 'mods' | 'background' | 'live' | 'usage'; title: string }
 
 interface Props {
+  /** False keeps only the terminals, out of sight, so what runs in them goes on. */
+  open?: boolean
   surfaces: ToolSurface[]
   activeSurfaceId: string | null
   workspacePath?: string | null
@@ -44,6 +48,8 @@ interface Props {
   backgroundTaskCount?: number
   sourceCount?: number
   sourcesContent?: ReactNode
+  filesContent?: ReactNode
+  onCloseFile?: () => void
   onOpenSources: () => void
   onOpenMods: () => void
   onOpenBackgroundTasks: () => void
@@ -57,6 +63,7 @@ interface Props {
 
 function surfaceIcon(surface: ToolSurface | ToolSurface['kind']) {
   const kind = typeof surface === 'string' ? surface : surface.kind
+  if (kind === 'files' && !(typeof surface === 'object' && surface.kind === 'files' && surface.artifact)) return <Folder size={13} aria-hidden="true" />
   if (kind === 'sources') return <Paperclip size={13} aria-hidden="true" />
   if (kind === 'mods') return <Puzzle size={13} aria-hidden="true" />
   if (kind === 'background') return <ListTodo size={13} aria-hidden="true" />
@@ -81,7 +88,7 @@ function surfaceIcon(surface: ToolSurface | ToolSurface['kind']) {
       </svg>
     )
   }
-  if (typeof surface === 'object' && surface.kind === 'preview') {
+  if (typeof surface === 'object' && (surface.kind === 'preview' || surface.kind === 'files') && surface.artifact) {
     const type = surface.artifact.type || detectArtifactType(surface.artifact.path)
     if (type === 'image') {
       return <ImageIcon size={13} strokeWidth={2.2} aria-hidden="true" style={{ verticalAlign: '-1px' }} />
@@ -96,6 +103,7 @@ function surfaceIcon(surface: ToolSurface | ToolSurface['kind']) {
 }
 
 export default function ToolSurfacePage({
+  open = true,
   surfaces,
   activeSurfaceId,
   workspacePath,
@@ -118,6 +126,8 @@ export default function ToolSurfacePage({
   backgroundTaskCount = 0,
   sourceCount = 0,
   sourcesContent,
+  filesContent,
+  onCloseFile,
   onOpenSources,
   onOpenMods,
   onOpenBackgroundTasks,
@@ -127,7 +137,8 @@ export default function ToolSurfacePage({
   onLivePanelTarget,
   onDropWorkspaceFile,
 }: Props) {
-  const active = surfaces.find((surface) => surface.id === activeSurfaceId) ?? surfaces[0] ?? null
+  const active = open ? surfaces.find((surface) => surface.id === activeSurfaceId) ?? surfaces[0] ?? null : null
+  const filesSurface = !open ? undefined : surfaces.find((surface): surface is Extract<ToolSurface, { kind: 'files' }> => surface.kind === 'files')
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [tabsSwitcherOpen, setTabsSwitcherOpen] = useState(false)
   const [tabsSwitcherAlignRight, setTabsSwitcherAlignRight] = useState(false)
@@ -140,11 +151,14 @@ export default function ToolSurfacePage({
   const [dropError, setDropError] = useState('')
   const [openingFiles, setOpeningFiles] = useState(0)
   const dragDepth = useRef(0)
-  const acceptsFile = (event: ReactDragEvent) => Boolean(onDropWorkspaceFile && event.dataTransfer.types.includes(WORKSPACE_FILE_MIME))
-  const resetDrag = () => { dragDepth.current = 0; setDraggingFile(false); setWorkspaceDragActive(false) }
+  // A file dragged out of this panel is on its way to the chat, not back here.
+  const draggedFromPanel = useRef(false)
+  const acceptsFile = (event: ReactDragEvent) => Boolean(onDropWorkspaceFile && !draggedFromPanel.current && event.dataTransfer.types.includes(WORKSPACE_FILE_MIME))
+  const resetDrag = () => { dragDepth.current = 0; draggedFromPanel.current = false; setDraggingFile(false); setWorkspaceDragActive(false) }
   useEffect(() => {
     const start = (event: DragEvent) => {
-      if (onDropWorkspaceFile && event.dataTransfer?.types.includes(WORKSPACE_FILE_MIME)) setWorkspaceDragActive(true)
+      draggedFromPanel.current = Boolean(panelRef.current?.contains(event.target as Node))
+      if (!draggedFromPanel.current && onDropWorkspaceFile && event.dataTransfer?.types.includes(WORKSPACE_FILE_MIME)) setWorkspaceDragActive(true)
     }
     window.addEventListener('dragstart', start)
     window.addEventListener('dragend', resetDrag)
@@ -169,6 +183,7 @@ export default function ToolSurfacePage({
   }, [active?.id])
 
   useEffect(() => {
+    if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
 
@@ -180,7 +195,7 @@ export default function ToolSurfacePage({
           tabsSwitcherWrapRef.current?.querySelector<HTMLButtonElement>('.tool-surface-tabs-switcher-btn')?.focus()
         } else if (switcherOpen) {
           setSwitcherOpen(false)
-          newTabWrapRef.current?.querySelector<HTMLButtonElement>('.tool-surface-dropdown-btn')?.focus()
+          newTabWrapRef.current?.querySelector<HTMLButtonElement>('.tool-surface-new-tab-btn')?.focus()
         } else if (tabMenuState) {
           setTabMenuState(null)
         } else {
@@ -210,9 +225,15 @@ export default function ToolSurfacePage({
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClosePanel, switcherOpen, tabMenuState, tabsSwitcherOpen, surfaces, active?.id, onSelect])
+  }, [open, onClosePanel, switcherOpen, tabMenuState, tabsSwitcherOpen, surfaces, active?.id, onSelect])
 
   const [isEntering, setIsEntering] = useState(true)
+  useEffect(() => {
+    if (open) { setIsEntering(true); return }
+    setSwitcherOpen(false)
+    setTabsSwitcherOpen(false)
+    setTabMenuState(null)
+  }, [open])
   const [isResizing, setIsResizing] = useState(false)
   const resizeCleanupRef = useRef<(() => void) | null>(null)
 
@@ -233,18 +254,18 @@ export default function ToolSurfacePage({
 
     let frameId: number | null = null
     let latestWidth = startWidth
+    // Only the width changes while dragging; the app learns the result on release.
+    const layout = panelRef.current?.closest<HTMLElement>('.app-body') ?? document.documentElement
 
     const onMove = (moveEvent: MouseEvent) => {
       const deltaX = startX - moveEvent.clientX
       const maxWidth = Math.min(1200, window.innerWidth - 120)
       latestWidth = Math.max(280, Math.min(maxWidth, startWidth + deltaX))
 
-      document.documentElement.style.setProperty('--tool-surface-width', `${Math.round(latestWidth)}px`)
-
       if (frameId == null) {
         frameId = requestAnimationFrame(() => {
           frameId = null
-          onResizePanel(Math.round(latestWidth))
+          layout.style.setProperty('--tool-surface-width', `${Math.round(latestWidth)}px`)
         })
       }
     }
@@ -259,7 +280,8 @@ export default function ToolSurfacePage({
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevUserSelect
       document.body.classList.remove('is-tool-resizing')
-      document.documentElement.style.removeProperty('--tool-surface-width')
+      if (layout === document.documentElement) layout.style.removeProperty('--tool-surface-width')
+      else layout.style.setProperty('--tool-surface-width', `${Math.round(latestWidth)}px`)
       resizeCleanupRef.current = null
       setIsResizing(false)
       onResizePanel(Math.round(latestWidth))
@@ -327,9 +349,9 @@ export default function ToolSurfacePage({
     ] : []),
     ...(desktopTools ? [
     { label: 'Review', title: 'Review changes', shortcut: 'Ctrl+Shift+G', icon: <IconReview />, className: 'is-review', action: onOpenReview },
-    { label: 'Terminal', title: 'Integrated terminal', shortcut: 'Ctrl + `', icon: <IconTerminal />, className: 'is-terminal', action: onOpenTerminal },
+    { label: 'Terminal', title: 'Integrated terminal', shortcut: 'Ctrl+Shift+`', icon: <IconTerminal />, className: 'is-terminal', action: onOpenTerminal },
     { label: 'Browser', title: 'Browser (Co-browsing with AI)', shortcut: 'Ctrl+T', icon: <IconBrowser />, className: 'is-browser', action: onOpenBrowser },
-    { label: 'Workspace', title: 'Workspace files', shortcut: 'Ctrl+P', icon: <IconFiles />, className: 'is-files', action: onOpenFiles },
+    { label: 'Files', title: 'Workspace files', shortcut: 'Ctrl+P', icon: <IconFiles />, className: 'is-files', action: onOpenFiles },
     ] : []),
   ]
 
@@ -459,29 +481,10 @@ export default function ToolSurfacePage({
     }
   }
 
-  const handleAddNewTab = () => {
-    if (active?.kind === 'sources' || active?.kind === 'mods' || active?.kind === 'background' || active?.kind === 'usage') {
-      toggleSwitcher()
-      return
-    }
-    if (active?.kind === 'review') {
-      onOpenReview()
-    } else if (active?.kind === 'preview') {
-      onDuplicate(active.id)
-    } else {
-      onOpenTerminal()
-    }
-  }
-
-  const newTabTooltip = active?.kind === 'sources' || active?.kind === 'mods' || active?.kind === 'background' || active?.kind === 'usage' ? 'Open a tool' : active?.kind === 'review'
-    ? 'New Review Tab'
-    : active?.kind === 'preview'
-    ? 'Duplicate Preview Tab'
-    : 'New Terminal Tab (Ctrl+`)'
-
   return (
     <section
       ref={panelRef}
+      hidden={!open}
       className={`tool-surface-page ${isEntering ? 'is-entering' : ''} ${isMaximized ? 'is-maximized' : ''} ${isResizing ? 'is-resizing' : ''}`}
       onAnimationEnd={() => setIsEntering(false)}
       aria-label="Tools"
@@ -516,7 +519,7 @@ export default function ToolSurfacePage({
           onKeyDown={handleResizeKeyDown}
         />
       )}
-      {!active && (
+      {open && !active && (
         <header className="tool-surface-launcher-header">
           <span>Tools</span>
           <button type="button" onClick={onClosePanel} aria-label="Close tools panel" title="Close tools panel">
@@ -550,7 +553,7 @@ export default function ToolSurfacePage({
                 const isPreview = surface.kind === 'preview' && Boolean(surface.artifact?.path)
                 return (
                   <div
-                    className={`tool-surface-tab ${surface.id === active.id ? 'is-active' : ''}`}
+                    className={`tool-surface-tab ${surface.id === active.id ? 'is-active' : ''} ${surface.kind === 'files' && !surface.artifact ? 'is-files' : ''}`}
                     key={surface.id}
                     draggable={isPreview}
                     onDragStart={isPreview ? (event) => {
@@ -602,27 +605,15 @@ export default function ToolSurfacePage({
           <div className="tool-surface-new-tab-wrap" ref={newTabWrapRef}>
             <button
               type="button"
-              className="tool-surface-new-tab-btn"
-              onClick={handleAddNewTab}
-              onContextMenu={(e) => { e.preventDefault(); toggleSwitcher() }}
-              title={newTabTooltip}
-              aria-label={newTabTooltip}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className={`tool-surface-dropdown-btn ${switcherOpen ? 'is-active' : ''}`}
+              className={`tool-surface-new-tab-btn ${switcherOpen ? 'is-active' : ''}`}
               onClick={(e) => { e.stopPropagation(); toggleSwitcher() }}
-              title="Switch tool or open page"
-              aria-label="Switch tool"
+              title="Open a tool"
+              aria-label="Open a tool"
               aria-haspopup="menu"
               aria-expanded={switcherOpen}
             >
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6" />
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
               </svg>
             </button>
             {switcherOpen && (
@@ -635,7 +626,8 @@ export default function ToolSurfacePage({
               </div>
             )}
           </div>
-          {surfaces.length > 0 && (
+          {/* With one or two tabs, the strip already shows them all. */}
+          {surfaces.length > 2 && (
             <div className="tool-surface-tabs-switcher-wrap" ref={tabsSwitcherWrapRef}>
               <button
                 type="button"
@@ -746,7 +738,8 @@ export default function ToolSurfacePage({
                   </svg>
                 )}
               </button>
-              <button
+              {/* On Desktop the title bar button right above closes the panel. */}
+              {!desktopTools && <button
                 type="button"
                 className="tool-surface-action-btn is-close"
                 onClick={onClosePanel}
@@ -756,7 +749,7 @@ export default function ToolSurfacePage({
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M18 6 6 18M6 6l12 12" />
                 </svg>
-              </button>
+              </button>}
             </div>
           </div>
           {tabMenuState && (() => {
@@ -774,7 +767,7 @@ export default function ToolSurfacePage({
                 }}
                 role="menu"
               >
-                {targetSurface?.kind !== 'sources' && targetSurface?.kind !== 'mods' && targetSurface?.kind !== 'background' && targetSurface?.kind !== 'live' && (
+                {targetSurface?.kind !== 'files' && targetSurface?.kind !== 'usage' && targetSurface?.kind !== 'sources' && targetSurface?.kind !== 'mods' && targetSurface?.kind !== 'background' && targetSurface?.kind !== 'live' && (
                   <button type="button" role="menuitem" onClick={() => { onDuplicate(tabMenuState.id); setTabMenuState(null) }}>
                     Duplicate tab
                   </button>
@@ -817,7 +810,13 @@ export default function ToolSurfacePage({
       )}
 
       <div className={`tool-surface-content${active ? '' : ' is-launcher'}`}>
-        {!active && renderLauncher()}
+        {open && !active && renderLauncher()}
+        {/* Stays mounted behind other tabs, so the list keeps its place. */}
+        {filesSurface && (
+          <div key="files" className="tool-surface-panel-host" hidden={active?.kind !== 'files'}>
+            <FilesSurface artifact={filesSurface.artifact} workspacePath={workspacePath || undefined} onCloseFile={() => onCloseFile?.()}>{filesContent}</FilesSurface>
+          </div>
+        )}
         {active?.kind === 'sources' && <div className="tool-surface-sources">{sourcesContent}</div>}
         {active?.kind === 'mods' && <div key="mods" className="tool-surface-panel-host" ref={onModsPanelTarget} />}
         {active?.kind === 'background' && <div key="background" className="tool-surface-panel-host" ref={onBackgroundPanelTarget} />}

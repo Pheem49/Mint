@@ -5,7 +5,7 @@ import { useAuthUser } from './AuthGate'
 import { runtimePlatform } from '../../platform'
 import { getProjectInfo, promoteProjectToTop, sortProjectGroups } from '../../utils/sidebarProjects'
 
-export type DashboardView = 'chat' | 'coop' | 'pictures' | 'workspace' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'cron' | 'link' | 'code'
+export type DashboardView = 'chat' | 'coop' | 'pictures' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'cron' | 'link' | 'code'
 
 interface ChatSessionItem {
   id: string
@@ -35,7 +35,9 @@ interface DashboardSidebarProps {
   isSearchOpen: boolean
   onSetSearchOpen: (open: boolean) => void
   /** Desktop only — web has no local workspace-folder concept to browse. */
-  showWorkspaceTab?: boolean
+  /** Desktop only: shows or hides the workspace files beside the chat. */
+  onOpenFiles?: () => void
+  filesOpen?: boolean
   /**
    * Web only — web surfaces Image Studio/Veo Studio as top-level sidebar
    * buttons; desktop tucks them inside the "More" popover instead. Real UX
@@ -65,7 +67,8 @@ function DashboardSidebar({
   onSetView,
   isSearchOpen,
   onSetSearchOpen,
-  showWorkspaceTab,
+  onOpenFiles,
+  filesOpen = false,
   promoteMediaStudios,
   activeWorkspacePath,
   recentWorkspacePaths,
@@ -520,8 +523,8 @@ function DashboardSidebar({
           </button>
         </>
       )}
-      {showWorkspaceTab && (
-        <button className={`sidebar-top-action ${view === 'workspace' ? 'is-active' : ''}`} onClick={() => onSetView('workspace')} title="Workspace">
+      {onOpenFiles && (
+        <button className="sidebar-top-action" onClick={onOpenFiles} aria-pressed={filesOpen} title={filesOpen ? 'Hide workspace files' : 'Show workspace files'}>
           <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 6h7l2 2h9v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path>

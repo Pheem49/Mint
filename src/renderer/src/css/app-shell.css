@@ -451,17 +451,17 @@ h1 {
               transform 0.22s ease;
 }
 
-/* Workspace is a two-pane working view: files on the left, conversation on
-   the right. The file tree and conversation share the workspace. */
-.assistant-workspace.workspace-open {
-  grid-template-columns: var(--workspace-panel-width, 400px) minmax(0, 1fr);
+@media (prefers-reduced-motion: reduce) {
+  .assistant-workspace {
+    transition: none;
+  }
+
 }
 
-.assistant-workspace.workspace-open.is-workspace-resizing { transition: none; }
+.app-body.sidebar-collapsed .assistant-workspace {
+  margin-left: calc(var(--sidebar-collapsed-width) + var(--sidebar-content-gap));
+}
 
-.assistant-workspace.workspace-open[data-workspace-stacked="true"] {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 0.4fr) minmax(0, 0.6fr);
 /* Skills, MCP servers, Scheduled tasks, Linked folders and Code hub: the
    sidebar floats over the page, so leave room for it. */
 @media (min-width: 761px) {
@@ -473,42 +473,6 @@ h1 {
   .app-body.sidebar-collapsed .web-view-scroll {
     margin-left: var(--sidebar-collapsed-width);
   }
-}
-
-  gap: 0;
-}
-
-.assistant-workspace.workspace-open[data-workspace-stacked="true"] .chat-panel-split-wrapper {
-  grid-column: 1;
-  grid-row: 2;
-}
-
-.assistant-workspace.workspace-open .workspace-panel {
-  grid-column: 1;
-  grid-row: 1;
-}
-
-.assistant-workspace.workspace-open .chat-panel-split-wrapper {
-  grid-column: 2;
-  grid-row: 1;
-  width: 100%;
-  min-width: 0;
-  justify-self: stretch;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .assistant-workspace {
-    transition: none;
-  }
-
-}
-
-.assistant-workspace.workspace-open .message {
-  max-width: 100%;
-}
-
-.app-body.sidebar-collapsed .assistant-workspace {
-  margin-left: calc(var(--sidebar-collapsed-width) + var(--sidebar-content-gap));
 }
 
 .app-body.pictures-open .assistant-workspace {
@@ -770,7 +734,6 @@ h1 {
 .assistant-workspace.chat-only .conversation-panel.is-empty {
   grid-template-rows: auto minmax(0, 1fr) auto;
   align-content: stretch;
-    transform: translateY(-50%);
   justify-content: stretch;
   width: min(840px, calc(100% - 64px));
   margin: 0 auto;
@@ -807,14 +770,15 @@ h1 {
     right: 0;
     left: 0;
     margin: 0;
+    transform: translateY(-50%);
     pointer-events: none;
   }
 
-  .assistant-workspace:not(.workspace-open) .conversation-panel.is-empty {
+  .assistant-workspace .conversation-panel.is-empty {
     position: static;
   }
 
-  .assistant-workspace:not(.workspace-open) .conversation-panel.is-empty .chat-header {
+  .assistant-workspace .conversation-panel.is-empty .chat-header {
     position: absolute;
     top: 16px;
     left: 50%;
@@ -824,7 +788,7 @@ h1 {
     transform: translateX(-50%);
   }
 
-  .assistant-workspace:not(.workspace-open) .conversation-panel.is-empty .input-area {
+  .assistant-workspace .conversation-panel.is-empty .input-area {
     position: absolute;
     top: auto;
     bottom: 16px;
@@ -832,21 +796,6 @@ h1 {
     width: min(840px, calc(100% - 64px));
     margin: 0;
     transform: translateX(-50%);
-  }
-
-  .assistant-workspace.workspace-open .conversation-panel.is-empty {
-    position: relative;
-  }
-
-  .assistant-workspace.workspace-open .conversation-panel.is-empty .input-area {
-    position: absolute;
-    top: auto;
-    right: 0;
-    bottom: 16px;
-    left: 0;
-    width: auto;
-    margin: 0;
-    transform: none;
   }
 }
 

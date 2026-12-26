@@ -116,6 +116,8 @@ async function run() {
   let before = calls.length
   await drop('photo.png'); await until(() => document.querySelector<HTMLImageElement>('.artifact-preview-panel img')?.naturalWidth)
   check(calls.length === before && document.querySelectorAll('[role="tab"]').length === 3, 'dropping an open file selects its existing tab without reloading')
+  document.querySelector<HTMLButtonElement>('[aria-label="More file actions"]')!.click()
+  await delay()
   document.querySelector<HTMLButtonElement>('[title="Reload content from file"]')!.click()
   await until(() => calls.length === before + 1)
   await until(() => document.querySelector<HTMLImageElement>('.artifact-preview-panel img')?.naturalWidth)
@@ -141,7 +143,7 @@ async function run() {
   check(!folder.types.includes(WORKSPACE_FILE_MIME) && !document.querySelector('.tool-surface-drag-shield'), 'folders are not treated as previewable files')
   window.dispatchEvent(new DragEvent('dragend'))
   document.querySelector<HTMLButtonElement>('#switch-root')!.click()
-  await until(() => document.querySelector('.workspace-root-row')?.textContent?.includes('mint-drop-b'))
+  await until(() => document.querySelector('.workspace-panel h2')?.textContent?.includes('mint-drop-b'))
   await drop('photo.png'); await until(() => document.querySelectorAll('[role="tab"]').length === 7)
   check(calls.includes('image:/tmp/mint-drop-b:photo.png'), 'same filename from another Workspace opens its own pinned preview')
   check(document.querySelector<HTMLTextAreaElement>('textarea')?.value === 'Keep my draft', 'preview drops preserve the chat draft')

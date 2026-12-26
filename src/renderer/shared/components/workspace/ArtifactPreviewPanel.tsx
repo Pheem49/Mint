@@ -12,12 +12,23 @@ import {
   Undo2,
   Redo2,
   Wrench,
+  Code,
+  Copy,
+  Check,
+  Download,
+  ExternalLink,
+  Link,
+  RefreshCw,
+  Monitor,
+  Tablet,
+  Smartphone,
 } from 'lucide-react'
 import { openArtifactInBrowser } from '../../utils/artifactBrowser'
 import { runtimePlatform } from '../../platform'
 import { renderFormattedMessage } from '../../utils/markdown'
 import { renderHighlightedCode } from '../../utils/syntaxHighlight'
 import { ChatCodeBlock } from '../chat/ChatCodeBlock'
+import MoreMenu, { type MoreMenuItem } from './MoreMenu'
 import WorkspaceFileInfo from './WorkspaceFileInfo'
 import WorkspaceMediaPreview from './WorkspaceMediaPreview'
 import { CanvasSelectionBar } from './CanvasSelectionBar'
@@ -79,6 +90,8 @@ interface Props {
   onRejectProposal?: () => void
   /** Shown under a Tools tab, which already names the file and closes it. */
   inToolsTab?: boolean
+  /** Extra buttons at the end of the header. */
+  headerActions?: React.ReactNode
 }
 
 export function ArtifactPreviewPanel({
@@ -92,6 +105,7 @@ export function ArtifactPreviewPanel({
   onAcceptProposal,
   onRejectProposal,
   inToolsTab = false,
+  headerActions,
 }: Props) {
   const filePath = artifact?.path || ''
   const fileName = useMemo(() => {
@@ -137,6 +151,7 @@ export function ArtifactPreviewPanel({
   const currentArtifact = useRef(artifact)
   currentArtifact.current = artifact
   const [copied, setCopied] = useState<boolean>(false)
+  const [textCopied, setTextCopied] = useState(false)
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null)
 
   const [reloadRevision, setReloadRevision] = useState(0)
@@ -309,7 +324,132 @@ export function ArtifactPreviewPanel({
     }
   }
 
+  const handleDownload = () => {
+    const downloadUrl = artifact?.url || mediaUrl || (content ? `data:text/plain;charset=utf-8,${encodeURIComponent(content)}` : '')
+    if (!downloadUrl) return
+    const a = document.createElement('a')
+    a.href = downloadUrl
+    a.download = fileName || 'download'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+  }
+
+  const versionControls = isEditable && history.versions.length > 1 && (
+                <div className="canvas-toolbar-group">
+                  <select
+                    className="canvas-version-select"
+                    aria-label="Canvas version"
+                    value={history.activeVersion}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      history.selectVersion(v)
+                      const target = history.versions.find((item) => item.version === v)
+                      if (target) {
+                        setContent(target.content)
+                        if (artifact && onArtifactChange) {
+                          onArtifactChange({ ...artifact, content: target.content })
+                        }
+                      }
+                    }}
+                  >
+                    {history.versions.map((v) => (
+                      <option key={v.version} value={v.version}>
+                        v{v.version} · {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Undo canvas version"
+                    disabled={!history.canUndo}
+                    onClick={() => {
+                      history.undo()
+                      const prev = history.versions[history.activeVersion - 2]
+                      if (prev) setContent(prev.content)
+                    }}
+                  >
+                    <Undo2 size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Redo canvas version"
+                    disabled={!history.canRedo}
+                    onClick={() => {
+                      history.redo()
+                      const next = history.versions[history.activeVersion]
+                      if (next) setContent(next.content)
+                    }}
+                  >
+                    <Redo2 size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              )
+
+  const canCopyText = isEditable && !(artifactType === 'svg' && artifact?.url && !content)
+  const handleCopyText = async () => {
+    try {
+      await navigator.clipboard.writeText(content)
+      setTextCopied(true)
+      setTimeout(() => setTextCopied(false), 1800)
+    } catch { /* The clipboard may be unavailable. */ }
+  }
+
+  const modes = [
+    ...(isDualMode ? [{ id: 'preview' as const, label: 'Preview', icon: <Eye size={15} aria-hidden="true" /> }] : []),
+    ...(isEditable ? [
+      { id: 'code' as const, label: 'Code', icon: <Code size={15} aria-hidden="true" /> },
+      { id: 'edit' as const, label: 'Edit', icon: <Pencil size={14} aria-hidden="true" /> },
+    ] : []),
+  ]
+  const fileUrl = artifact?.url || mediaUrl
+  const moreItems: MoreMenuItem[] = [
+    { label: copied ? 'Path copied' : 'Copy path', icon: <Link size={14} />, onSelect: () => { void handleCopyPath() } },
+    ...(!mediaPreview ? [{ label: 'Reload', title: 'Reload content from file', icon: <RefreshCw size={14} />, disabled: loading, onSelect: () => { void fetchContent(true) } }] : []),
+    ...(fileUrl || content ? [{ label: 'Download', title: `Download ${fileName}`, icon: <Download size={14} />, onSelect: handleDownload }] : []),
+    ...(artifactType === 'html'
+      ? [{ label: 'Open in browser', icon: <ExternalLink size={14} />, disabled: openingBrowser, onSelect: () => { void handleOpenInMintBrowser() } }]
+      : fileUrl ? [{ label: 'Open in new window', icon: <ExternalLink size={14} />, onSelect: () => { window.open(fileUrl, '_blank', 'noopener,noreferrer') } }] : []),
+    ...(artifactType === 'html' && activeTab === 'preview' ? ([
+      ['desktop', 'Desktop width', <Monitor size={14} />], ['tablet', 'Tablet width', <Tablet size={14} />], ['mobile', 'Mobile width', <Smartphone size={14} />],
+    ] as const).map(([id, label, icon]) => ({ label, icon, checked: viewport === id, onSelect: () => setViewport(id) })) : []),
+  ]
+  const folder = filePath.replace(/\\/g, '/').slice(0, -fileName.length)
+
   if (!artifact) return null
+
+  // Under a Tools tab: one quiet row, with the path on the left and actions on the right.
+  const tabHeader = (
+    <header className="tool-header file-header">
+      <button
+        type="button"
+        className="file-header-path artifact-preview-header-drag"
+        onClick={() => { void handleCopyPath() }}
+        draggable={Boolean(filePath)}
+        onDragStart={event => setWorkspaceDragData(event.dataTransfer, { path: filePath, root: sourceWorkspace, url: imageUrl || artifact.url })}
+        aria-label={copied ? 'Path copied' : 'Copy path'}
+        title={`${filePath}\nClick to copy path, or drag to chat`}
+      >
+        {copied ? 'Path copied' : <bdi><span className="file-header-folder">{folder}</span>{fileName}</bdi>}
+      </button>
+      {artifactType === 'image' && imageDimensions && <span className="file-header-note" title="Image dimensions (width × height)">{imageDimensions.width} × {imageDimensions.height}</span>}
+      {activeTab === 'edit' && versionControls}
+      {modes.length > 0 && (
+        <div className="file-header-modes" role="group" aria-label="View">
+          {modes.map(mode => (
+            <button key={mode.id} type="button" className="tool-header-btn" aria-label={mode.label} title={mode.label} aria-pressed={activeTab === mode.id} onClick={() => setActiveTab(mode.id)}>{mode.icon}</button>
+          ))}
+        </div>
+      )}
+      {canCopyText && (
+        <button type="button" className="tool-header-btn" onClick={() => { void handleCopyText() }} aria-label={textCopied ? 'Copied' : 'Copy content'} title={textCopied ? 'Copied' : 'Copy content'}>
+          {textCopied ? <Check size={15} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        </button>
+      )}
+      {headerActions}
+      <MoreMenu label="More file actions" items={moreItems} />
+    </header>
+  )
 
   return (
     <aside
@@ -328,8 +468,7 @@ export function ArtifactPreviewPanel({
         overflow: 'hidden',
       }}
     >
-      {/* Header */}
-      <header
+      {inToolsTab ? tabHeader : <header
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -378,7 +517,7 @@ export function ArtifactPreviewPanel({
             {renderArtifactTypeIcon(artifactType)}
           </span>
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            {!inToolsTab && <span
+            <span
               style={{
                 fontWeight: 600,
                 fontSize: '0.86rem',
@@ -390,7 +529,7 @@ export function ArtifactPreviewPanel({
               title={filePath}
             >
               {fileName}
-            </span>}
+            </span>
             <button
               type="button"
               onClick={handleCopyPath}
@@ -541,56 +680,7 @@ export function ArtifactPreviewPanel({
                         : 'Preview'}
                 </span>
               </div>
-              {isEditable && history.versions.length > 1 && (
-                <div className="canvas-toolbar-group">
-                  <select
-                    className="canvas-version-select"
-                    aria-label="Canvas version"
-                    value={history.activeVersion}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      history.selectVersion(v)
-                      const target = history.versions.find((item) => item.version === v)
-                      if (target) {
-                        setContent(target.content)
-                        if (artifact && onArtifactChange) {
-                          onArtifactChange({ ...artifact, content: target.content })
-                        }
-                      }
-                    }}
-                  >
-                    {history.versions.map((v) => (
-                      <option key={v.version} value={v.version}>
-                        v{v.version} · {v.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    aria-label="Undo canvas version"
-                    disabled={!history.canUndo}
-                    onClick={() => {
-                      history.undo()
-                      const prev = history.versions[history.activeVersion - 2]
-                      if (prev) setContent(prev.content)
-                    }}
-                  >
-                    <Undo2 size={13} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Redo canvas version"
-                    disabled={!history.canRedo}
-                    onClick={() => {
-                      history.redo()
-                      const next = history.versions[history.activeVersion]
-                      if (next) setContent(next.content)
-                    }}
-                  >
-                    <Redo2 size={13} aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+              {versionControls}
               {artifactType === 'image' && imageDimensions && (
                 <div
                   style={{
@@ -740,16 +830,7 @@ export function ArtifactPreviewPanel({
           {(artifact?.url || mediaUrl || content) && (
             <button
               type="button"
-              onClick={() => {
-                const downloadUrl = artifact?.url || mediaUrl || (content ? `data:text/plain;charset=utf-8,${encodeURIComponent(content)}` : '')
-                if (!downloadUrl) return
-                const a = document.createElement('a')
-                a.href = downloadUrl
-                a.download = fileName || 'download'
-                document.body.appendChild(a)
-                a.click()
-                document.body.removeChild(a)
-              }}
+              onClick={handleDownload}
               title={`Download ${fileName}`}
               aria-label={`Download ${fileName}`}
               style={{
@@ -799,8 +880,7 @@ export function ArtifactPreviewPanel({
             </button>
           )}
 
-          {!inToolsTab && (
-            <button
+          <button
               type="button"
               onClick={onClose}
               title="Close preview Panel"
@@ -820,9 +900,8 @@ export function ArtifactPreviewPanel({
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
             </button>
-          )}
         </div>
-      </header>
+      </header>}
 
       {browserError && (
         <div role="alert" style={{ padding: '8px 14px', fontSize: '0.8rem', color: 'var(--status-error, #f87171)', flexShrink: 0 }}>
@@ -871,8 +950,8 @@ export function ArtifactPreviewPanel({
         ) : (artifactType === 'audio' || artifactType === 'video') && (artifact.url || mediaUrl) ? (
           <WorkspaceMediaPreview key={artifact.url || mediaUrl} kind={artifactType} url={artifact.url || mediaUrl} fallbackUrl={artifact.fallbackUrl || mediaFallbackUrl} path={filePath} root={sourceWorkspace} mimeType={artifact.mimeType} />
         ) : activeTab === 'code' ? (
-          <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
-            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers />
+          <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: inToolsTab ? 0 : '12px' }}>
+            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers bare={inToolsTab} />
           </div>
         ) : artifactType === 'html' ? (
           <div
@@ -1041,8 +1120,8 @@ export function ArtifactPreviewPanel({
             {renderFormattedMessage(content)}
           </div>
         ) : (
-          <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: '12px' }}>
-            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers />
+          <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: inToolsTab ? 0 : '12px' }}>
+            <ChatCodeBlock code={content} language={language} defaultShowLineNumbers bare={inToolsTab} />
           </div>
         )}
       </div>

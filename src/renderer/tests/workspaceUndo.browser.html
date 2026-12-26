@@ -4,12 +4,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import WorkspacePanel from '/src/components/WorkspacePanel.tsx';
-import DesktopTitlebar from '/shared/components/DesktopTitlebar.tsx';
+import DesktopTitlebar from '/shared/components/app/DesktopTitlebar.tsx';
 import { installWorkspacePlatform } from '/shared/platform.ts';
 let entries = [{ id: 'first', label: 'Undo Move to Trash: note.txt', path: 'note.txt', kind: 'trash' }];
 let undoCalls = 0, trashCalls = 0, confirmCalls = 0, textCommands = [];
 let confirmation;
-let showWorkspaceCalls = 0, pickWorkspaceCalls = 0;
 window.__TAURI_INTERNALS__ = { invoke: async (command) => {
   if (command === 'plugin:dialog|message') { confirmCalls++; return new Promise(resolve => confirmation = resolve); }
   return false;
@@ -35,8 +34,8 @@ installWorkspacePlatform({
   createWorkspaceFile: noop, createWorkspaceFolder: noop,
 });
 createRoot(document.getElementById('root')).render(React.createElement(React.Fragment, null,
-  React.createElement(DesktopTitlebar, { sidebarCollapsed: false, onToggleSidebar: noop, onNewChat: noop, onOpenWorkspace: () => { pickWorkspaceCalls++; }, onShowWorkspace: () => { showWorkspaceCalls++; },
-    onOpenTerminal: noop, onOpenBrowser: noop, toolsPanelOpen: false, onToggleToolsPanel: noop,
+  React.createElement(DesktopTitlebar, { sidebarCollapsed: false, onToggleSidebar: noop, onNewChat: noop, onOpenWorkspace: noop,
+    onOpenTerminal: noop, onOpenBrowser: noop, onOpenFiles: noop, onOpenReview: noop, toolsPanelOpen: false, onToggleToolsPanel: noop,
     onOpenSettings: noop, onCheckForUpdates: noop, onShowAbout: noop, workspacePath: root, workspaceActive: true,
     workspaceRevision: 0, sending: false, onWorkspaceUndoError: noop, onRefreshWorkspace: noop }),
   React.createElement('textarea', { id: 'composer' }),
@@ -51,11 +50,6 @@ function click(element) { element.dispatchEvent(new MouseEvent('mousedown', { bu
 function openMenu() { document.querySelector('.workspace-tree-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 })); }
 function button(container, label) { return [...document.querySelectorAll(container + ' button')].find(element => (element.querySelector('span')?.textContent || element.textContent) === label); }
 try {
-  await until(() => document.querySelector('[aria-label="Show workspace"]'));
-  click(document.querySelector('[aria-label="Show workspace"]'));
-  assert(showWorkspaceCalls === 1 && pickWorkspaceCalls === 0, 'folder button must show Workspace without launching a folder picker');
-  assert(!document.querySelector('.workspace-context-popover'), 'folder button must not open a context popover');
-  ok('titlebar folder opens Workspace directly');
   if (!new URLSearchParams(location.search).has('titlebar')) {
   await until(() => document.querySelector('.workspace-tree-row') && document.querySelector('.workspace-undo-bar button'));
   const composer = document.getElementById('composer'); composer.focus(); await sleep();

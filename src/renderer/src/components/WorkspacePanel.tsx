@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { forwardRef, useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import { FilePlus, FolderPlus, RefreshCw, Search, X } from 'lucide-react'
+import MoreMenu from '@shared/components/workspace/MoreMenu'
+import { filterWorkspaceTree, flattenWorkspaceTree, TREE_FILTER_LIMIT } from '@shared/utils/workspaceTreeFilter'
 import { createPortal } from 'react-dom'
 import WorkspacePreviewActions from '@shared/components/workspace/WorkspacePreviewActions'
-import WorkspacePaneResizer from '@shared/components/workspace/WorkspacePaneResizer'
 import { WorkspaceSnapshotReader } from '@shared/utils/workspaceSnapshot'
 import { detectArtifactType } from '@shared/utils/artifacts'
 import { workspacePlatform } from '@shared/platform'
@@ -13,18 +16,18 @@ import {
   materialFolderIcon,
   materialFileIcon,
   getExtension as extension,
-  folderOpenIcon
 } from '../../shared/utils/fileIcons'
 
 
 interface WorkspacePanelProps {
+  /** Show a clicked file beside the list. Without it, files open through onOpenPreview. */
+  onBrowseFile?: (root: string, path: string) => Promise<void>
+  openFile?: string
+  /** Raised to move the cursor into the filter box. */
+  focusRequest?: number
   onOpenPreview?: (root: string, path: string) => Promise<void>
   onOpenHtml?: (root: string, path: string, mode: 'external' | 'mint') => Promise<void>
-  agentMode: boolean
-  sending: boolean
   workspacePath: string
-  onEnableAgentMode: () => void
-  onSetMessage: (message: string) => void
   onWorkspaceReady: (path: string) => void
   refreshRevision?: number
 }
@@ -48,80 +51,26 @@ interface WorkspaceMenu {
   trigger: HTMLButtonElement
 }
 
-interface TreeNodeProps {
+const ROW_HEIGHT = 29
+
+interface WorkspaceTreeHandle {
+  /** Move from the filter box into the list. */
+  focusFirst: () => void
+  openFirstFile: () => void
+}
+
+interface WorkspaceTreeProps {
   workspacePath: string
-  entry: WorkspaceTreeEntry
-  level: number
-  expanded: Set<string>
-  onToggle: (path: string) => void
-  onOpenFile?: (entry: WorkspaceTreeEntry) => void
+  entries: WorkspaceTreeEntry[]
+  hidden?: number
+  filter: string
+  openFile?: string
+  scrollRef: RefObject<HTMLDivElement | null>
+  onOpenFile: (entry: WorkspaceTreeEntry) => void
   onContextMenu: (event: React.MouseEvent<HTMLButtonElement>, entry: WorkspaceTreeEntry) => void
 }
 
-function TreeNode({ workspacePath, entry, level, expanded, onToggle, onOpenFile, onContextMenu }: TreeNodeProps) {
-  const open = expanded.has(entry.path)
-  const isDirectory = entry.kind === 'directory'
-  const hasChildren = entry.children.length > 0
-  const fileExtension = extension(entry.name)
-  const fileLabel = FILE_LABEL[fileExtension] || ''
-  const materialIcon = isDirectory ? materialFolderIcon(entry.name, open) : materialFileIcon(entry.name, fileExtension)
-  const dragText = `@${entry.path}`
-
-  return (
-    <div className="workspace-tree-node">
-      <button
-        type="button"
-        className={`workspace-tree-row ${isDirectory ? 'is-directory' : 'is-file'}`}
-        style={{ paddingLeft: `${level * 16 + 8}px` }}
-        onClick={() => {
-          if (isDirectory) {
-            if (hasChildren) onToggle(entry.path)
-          } else {
-            onOpenFile?.(entry)
-          }
-        }}
-        onContextMenu={(event) => onContextMenu(event, entry)}
-        aria-haspopup="menu"
-        aria-expanded={isDirectory ? open : undefined}
-        title={entry.path}
-        draggable
-        onDragStart={(event) => {
-          setWorkspaceDragData(event.dataTransfer, {
-            path: entry.path,
-            root: workspacePath,
-            kind: isDirectory ? 'directory' : 'file',
-          })
-        }}
-      >
-        <span
-          className={`workspace-tree-chevron ${isDirectory && hasChildren ? '' : 'is-spacer'}`}
-          data-open={open}
-          aria-hidden="true"
-        >
-          {isDirectory && hasChildren ? '' : null}
-        </span>
-        <span className={`workspace-tree-icon material-icon ${isDirectory ? 'folder' : fileExtension || 'file'}`} aria-hidden="true">
-          {materialIcon ? <img src={materialIcon} alt="" draggable={false} /> : isDirectory ? '' : fileLabel}
-        </span>
-        <span className="workspace-tree-name">{entry.name}</span>
-      </button>
-      {isDirectory && open && hasChildren && (
-        <div className="workspace-tree-children">
-          {entry.children.map((child) => (
-            <TreeNode key={child.path} workspacePath={workspacePath} entry={child} level={level + 1} expanded={expanded} onToggle={onToggle} onOpenFile={onOpenFile} onContextMenu={onContextMenu} />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function WorkspaceTree({ workspacePath, entries, onOpenFile, onContextMenu }: {
-  workspacePath: string
-  entries: WorkspaceTreeEntry[]
-  onOpenFile?: TreeNodeProps['onOpenFile']
-  onContextMenu: TreeNodeProps['onContextMenu']
-}) {
+const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>(function WorkspaceTree({ workspacePath, entries, hidden, filter, openFile, scrollRef, onOpenFile, onContextMenu }, ref) {
   const storageKey = `mint:workspace-expanded-folders:${encodeURIComponent(workspacePath)}`
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     try {
@@ -129,19 +78,157 @@ function WorkspaceTree({ workspacePath, entries, onOpenFile, onContextMenu }: {
       return new Set(Array.isArray(saved) ? saved.filter((path): path is string => typeof path === 'string') : [])
     } catch { return new Set() }
   })
+  const filtering = Boolean(filter.trim())
+  const result = useMemo(() => filterWorkspaceTree(entries, filter), [entries, filter])
+  // Folders of a filtered list start open, and closing one is forgotten with the filter.
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  useEffect(() => setClosed(new Set()), [filter])
+  const shown = useMemo(
+    () => filtering ? new Set([...result.open].filter(path => !closed.has(path))) : expanded,
+    [filtering, result, closed, expanded],
+  )
+  const rows = useMemo(() => flattenWorkspaceTree(result.entries, shown), [result, shown])
+
   const toggle = (path: string) => {
-    const next = new Set(expanded)
-    if (next.has(path)) next.delete(path)
-    else next.add(path)
+    const next = new Set(filtering ? closed : expanded)
+    if (!next.delete(path)) next.add(path)
+    if (filtering) { setClosed(next); return }
     setExpanded(next)
     try { window.localStorage.setItem(storageKey, JSON.stringify([...next])) } catch { /* Keep this view usable when storage is unavailable. */ }
   }
-  return <div className="workspace-tree">
-    {entries.map(entry => <TreeNode key={entry.path} workspacePath={workspacePath} entry={entry} level={0} expanded={expanded} onToggle={toggle} onOpenFile={onOpenFile} onContextMenu={onContextMenu} />)}
-  </div>
-}
 
-export default function WorkspacePanel({ agentMode, sending, workspacePath, onEnableAgentMode, onSetMessage, onWorkspaceReady, refreshRevision = 0, onOpenHtml, onOpenPreview }: WorkspacePanelProps) {
+  // The row in use stays drawn while scrolled away, or focus and drags would be lost with it.
+  const [held, setHeld] = useState<string | null>(null)
+  const heldIndex = useMemo(() => held === null ? -1 : rows.findIndex(row => row.entry.path === held && !row.hidden), [held, rows])
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 12,
+    // Room for the note that can sit above the rows.
+    scrollPaddingStart: 8,
+    scrollPaddingEnd: 36,
+    getItemKey: index => `${rows[index].hidden ? 'hidden:' : ''}${rows[index].entry.path}`,
+    rangeExtractor: range => {
+      const indexes = defaultRangeExtractor(range)
+      return heldIndex < 0 || indexes.includes(heldIndex) ? indexes : [...indexes, heldIndex].sort((a, b) => a - b)
+    },
+  })
+
+  const listRef = useRef<HTMLDivElement>(null)
+  const pendingFocus = useRef<number | null>(null)
+  // Runs at once when the row is already drawn, else after the render that draws it.
+  const focusPending = () => {
+    if (pendingFocus.current === null) return
+    const row = listRef.current?.querySelector<HTMLButtonElement>(`.workspace-tree-row[data-index="${pendingFocus.current}"]`)
+    if (!row) return
+    pendingFocus.current = null
+    row.focus({ preventScroll: true })
+  }
+  const focusRow = (index: number) => {
+    pendingFocus.current = index
+    setHeld(rows[index].entry.path)
+    virtualizer.scrollToIndex(index)
+    focusPending()
+  }
+  useLayoutEffect(focusPending)
+  useImperativeHandle(ref, () => ({
+    focusFirst: () => { if (rows.length) focusRow(0) },
+    openFirstFile: () => {
+      const index = rows.findIndex(row => row.entry.kind === 'file')
+      if (index < 0) return
+      focusRow(index)
+      onOpenFile(rows[index].entry)
+    },
+  }))
+
+  // Arrow keys walk the rows. With a file open beside the list, the next file is
+  // shown as it is reached, except HTML, which starts a preview server.
+  const handleKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const index = Number((event.target as HTMLElement).closest<HTMLElement>('.workspace-tree-row')?.dataset.index ?? -1)
+    const entry = rows[index]?.entry
+    if (!entry) return
+    if (entry.children.length && event.key === (shown.has(entry.path) ? 'ArrowLeft' : 'ArrowRight')) {
+      event.preventDefault()
+      toggle(entry.path)
+      return
+    }
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (!step) return
+    event.preventDefault()
+    let next = index + step
+    while (rows[next]?.hidden) next += step
+    if (!rows[next]) return
+    focusRow(next)
+    const target = rows[next].entry
+    if (openFile && target.kind === 'file' && detectArtifactType(target.name) !== 'html') onOpenFile(target)
+  }
+
+  if (filtering && !rows.length) return <div className="workspace-tree-empty" role="status">No files match “{filter.trim()}”.</div>
+  return <div className="workspace-tree" onKeyDown={handleKeys}>
+    {result.truncated && <div className="workspace-tree-note" role="status">Showing the first {TREE_FILTER_LIMIT.toLocaleString()} matches</div>}
+    <div ref={listRef} className="workspace-tree-rows" style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map(({ index, key, start }) => {
+        const { entry, level, hidden: more } = rows[index]
+        const style = { transform: `translateY(${start}px)`, paddingLeft: `${level * 16 + 8}px` }
+        if (more) return <div key={key} className="workspace-tree-more" style={style}>{more.toLocaleString()} more not shown</div>
+        const open = shown.has(entry.path)
+        const isDirectory = entry.kind === 'directory'
+        const hasChildren = entry.children.length > 0
+        const fileExtension = extension(entry.name)
+        const icon = isDirectory ? materialFolderIcon(entry.name, open) : materialFileIcon(entry.name, fileExtension)
+        return (
+          <button
+            key={key}
+            type="button"
+            data-index={index}
+            className={`workspace-tree-row ${isDirectory ? 'is-directory' : 'is-file'} ${entry.path === openFile ? 'is-open' : ''}`}
+            aria-current={entry.path === openFile || undefined}
+            style={style}
+            onClick={() => {
+              if (!isDirectory) onOpenFile(entry)
+              else if (hasChildren) toggle(entry.path)
+            }}
+            onFocus={() => setHeld(entry.path)}
+            onContextMenu={(event) => onContextMenu(event, entry)}
+            aria-haspopup="menu"
+            aria-expanded={isDirectory ? open : undefined}
+            title={entry.path}
+            draggable
+            onDragStart={(event) => {
+              setHeld(entry.path)
+              setWorkspaceDragData(event.dataTransfer, {
+                path: entry.path,
+                root: workspacePath,
+                kind: isDirectory ? 'directory' : 'file',
+              })
+            }}
+          >
+            <span className={`workspace-tree-chevron ${isDirectory && hasChildren ? '' : 'is-spacer'}`} data-open={open} aria-hidden="true" />
+            <span className={`workspace-tree-icon material-icon ${isDirectory ? 'folder' : fileExtension || 'file'}`} aria-hidden="true">
+              {icon ? <img src={icon} alt="" draggable={false} /> : isDirectory ? '' : FILE_LABEL[fileExtension] || ''}
+            </span>
+            <span className="workspace-tree-name">{entry.name}</span>
+          </button>
+        )
+      })}
+    </div>
+    {Boolean(hidden) && <div className="workspace-tree-note">{hidden!.toLocaleString()} more not shown</div>}
+  </div>
+})
+
+export default function WorkspacePanel({ workspacePath, onWorkspaceReady, refreshRevision = 0, onOpenHtml, onOpenPreview, onBrowseFile, openFile, focusRequest = 0 }: WorkspacePanelProps) {
+  const [filter, setFilter] = useState('')
+  const deferredFilter = useDeferredValue(filter)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const treeRef = useRef<WorkspaceTreeHandle>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!focusRequest) return
+    // The tab strip takes focus when a tab opens; go after it.
+    const frame = requestAnimationFrame(() => { filterRef.current?.focus(); filterRef.current?.select() })
+    return () => cancelAnimationFrame(frame)
+  }, [focusRequest])
   const [tree, setTree] = useState<WorkspaceTreeEntry | null>(null)
   const [revision, setRevision] = useState(0)
   const revisionRef = useRef(0)
@@ -276,6 +363,15 @@ export default function WorkspacePanel({ agentMode, sending, workspacePath, onEn
     finally { setMutationPending(false) }
   }
 
+  // Reading a file does not change the workspace, so quick clicks are never held back.
+  const browseEntry = async (entry: WorkspaceTreeEntry) => {
+    if (!onBrowseFile) { await previewEntry(entry); return }
+    const root = normalizeWorkspacePath(workspacePath)
+    setError('')
+    try { await onBrowseFile(root, entry.path) }
+    catch (reason) { if (mountedRef.current && normalizeWorkspacePath(workspacePathRef.current) === root) setError(reason instanceof Error ? reason.message : String(reason)) }
+  }
+
   const openPreview = () => {
     if (menu) void previewEntry(menu.entry)
   }
@@ -385,44 +481,39 @@ export default function WorkspacePanel({ agentMode, sending, workspacePath, onEn
 
   return (
     <section className="workspace-panel" id="workspace-file-panel">
-      <WorkspacePaneResizer />
-      <header className="workspace-panel-header">
-        <div className="workspace-title-group">
-          <span className="workspace-title-icon material-icon folder" aria-hidden="true">
-            <img src={folderOpenIcon} alt="" draggable={false} />
-          </span>
-          <div className="workspace-title-copy">
-            <h2 title={workspacePath || 'Workspace'}>{tree?.name || workspacePath.split(/[\\/]/).filter(Boolean).pop() || 'Workspace'}</h2>
-          </div>
-          <span className="workspace-agent-pill" data-state={sending ? 'thinking' : agentMode ? 'agent' : 'idle'}>
-            {sending ? 'Running' : agentMode ? 'Agent mode' : 'Manual'}
-          </span>
+
+      <header className="tool-header workspace-list-header">
+        <h2 className="visually-hidden">{tree?.name || workspacePath.split(/[\\/]/).filter(Boolean).pop() || 'Workspace'}</h2>
+        <div className="workspace-filter">
+          <Search size={14} aria-hidden="true" />
+          <input
+            ref={filterRef}
+            type="text"
+            value={filter}
+            placeholder="Filter files"
+            aria-label="Filter files"
+            spellCheck={false}
+            onChange={event => setFilter(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && filter) { event.preventDefault(); setFilter('') }
+              else if (event.key === 'ArrowDown') { event.preventDefault(); treeRef.current?.focusFirst() }
+              else if (event.key === 'Enter' && filter) { event.preventDefault(); treeRef.current?.openFirstFile() }
+            }}
+          />
+          {filter && <button type="button" aria-label="Clear filter" title="Clear filter" onClick={() => { setFilter(''); filterRef.current?.focus() }}><X size={13} aria-hidden="true" /></button>}
         </div>
-        <div className="workspace-panel-actions" aria-label="Workspace actions">
-          <button type="button" onClick={handleCreateFile} disabled={!workspacePath.trim()} aria-label="New file" title="New file">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 11v6M9 14h6"/></svg>
-          </button>
-          <button type="button" onClick={handleCreateFolder} disabled={!workspacePath.trim()} aria-label="New folder" title="New folder">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/></svg>
-          </button>
-          <button type="button" onClick={refresh} disabled={!workspacePath.trim()} aria-label="Refresh workspace" title="Refresh workspace">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.55-2.6L20 12M4 12l2.85 5.6A7 7 0 0 0 18.4 15"/></svg>
-          </button>
-        </div>
+        <MoreMenu label="Workspace actions" items={[
+          { label: 'New file', icon: <FilePlus size={14} />, disabled: !workspacePath.trim(), onSelect: () => { void handleCreateFile() } },
+          { label: 'New folder', icon: <FolderPlus size={14} />, disabled: !workspacePath.trim(), onSelect: () => { void handleCreateFolder() } },
+          { label: 'Refresh', title: 'Refresh workspace', icon: <RefreshCw size={14} />, disabled: !workspacePath.trim(), onSelect: () => { void refresh() } },
+        ]} />
       </header>
 
-      <div className="workspace-tree-shell">
+      <div className="workspace-tree-shell" ref={shellRef}>
         {(error || history.error) && <div className="workspace-history-error" role="alert">{error || history.error}</div>}
         {tree ? (
           <>
-            <div className="workspace-root-row">
-              <span className="workspace-tree-chevron" data-open="true" aria-hidden="true" />
-              <span className="workspace-tree-icon material-icon folder" aria-hidden="true">
-                <img src={folderOpenIcon} alt="" draggable={false} />
-              </span>
-              <span>{tree.name}</span>
-            </div>
-            <WorkspaceTree key={normalizeWorkspacePath(workspacePath)} workspacePath={normalizeWorkspacePath(workspacePath)} entries={tree.children} onOpenFile={(entry) => { void previewEntry(entry) }} onContextMenu={handleContextMenu} />
+            <WorkspaceTree ref={treeRef} scrollRef={shellRef} hidden={tree.hidden} key={normalizeWorkspacePath(workspacePath)} workspacePath={normalizeWorkspacePath(workspacePath)} entries={tree.children} filter={deferredFilter} openFile={openFile} onOpenFile={(entry) => { void browseEntry(entry) }} onContextMenu={handleContextMenu} />
           </>
         ) : (
           <div className="workspace-tree-empty">Select a project to show workspace files.</div>

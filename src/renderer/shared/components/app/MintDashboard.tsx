@@ -1,4 +1,4 @@
-import { createWorkspacePreviewOpener } from '../../utils/workspacePreview'
+import { createWorkspacePreview, createWorkspacePreviewOpener } from '../../utils/workspacePreview'
 import { shouldNotify } from '../../utils/notificationSettings'
 import { deliverNotification, receiveProactiveNotification } from '../../utils/notifications'
 import '../../css/notification-notice.css'
@@ -43,7 +43,7 @@ import {
   createObjectUrlPreview,
   applyThemeStyles,
 } from '../../utils/ui'
-import { workspacePaths } from '../../utils/workspaces'
+import { normalizeWorkspacePath, workspacePaths } from '../../utils/workspaces'
 import { workspaceListPreferences } from '../../utils/workspaceListPreferences'
 import { executeSlashCommand } from '../../utils/slashCommandProcessor'
 import { captureScreenForChat } from '../../utils/screenCapture'
@@ -247,6 +247,12 @@ const ImageStudioPanel = lazy(() => import('../studio/ImageStudioPanel'))
 const VeoStudioPanel = lazy(() => import('../studio/VeoStudioPanel'))
 const CommandPalette = lazy(() => import('./CommandPalette').then(({ CommandPalette: Component }) => ({ default: Component })))
 
+// With a file open, the panel grows to this, while the chat keeps at least the second.
+const FILE_VIEW_WIDTH = 720
+const FILE_VIEW_CHAT_MIN = 520
+const LAST_TOOL_KEY = 'mint:last-tool'
+const REOPENABLE_TOOLS = new Set<ToolSurface['kind']>(['files', 'terminal', 'sources', 'mods', 'background', 'usage'])
+
 function LazyPanelFallback() {
   return <div className="auth-gate-loading" style={{ minHeight: 160 }}>Loading panel…</div>
 }
@@ -422,6 +428,11 @@ export default function MintDashboard() {
 
   const changeView = (newView: any, targetConversationId?: string) => {
     setMobileSidebarOpen(false)
+    // Workspace files live in the tools panel, beside the conversation.
+    if (newView === 'workspace') {
+      if (isDesktopApp) openUtilitySurface('files')
+      newView = 'chat'
+    }
     setViewState((prev) => {
       const next = typeof newView === 'function' ? newView(prev) : newView
       if (next === 'settings') {
@@ -434,10 +445,7 @@ export default function MintDashboard() {
         }
         return prev
       }
-      const requestedView: DashboardView = (next === 'veo_studio' ? 'veo' : next) as DashboardView
-      // The Web app can select a project for chat context, but its local file
-      // browser is Desktop-only. Keep any Workspace navigation on Web in chat.
-      const mappedView: DashboardView = !isDesktopApp && requestedView === 'workspace' ? 'chat' : requestedView
+      const mappedView: DashboardView = (next === 'veo_studio' ? 'veo' : next) as DashboardView
       const targetPath = getCleanPathForView(mappedView, targetConversationId || conversationId)
       if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath)
@@ -589,12 +597,20 @@ export default function MintDashboard() {
     return () => previewObjectUrls.current.dispose()
   }, [])
   useEffect(() => {
-    previewObjectUrls.current.update(toolSurfaces.flatMap(surface => surface.kind === 'preview' ? [surface.artifact] : []))
+    previewObjectUrls.current.update(toolSurfaces.flatMap(surface => (surface.kind === 'preview' || surface.kind === 'files') && surface.artifact ? [surface.artifact] : []))
   }, [toolSurfaces])
   const [activeSurfaceId, setActiveSurfaceId] = useState<string | null>(null)
   const [toolsPanelOpen, setToolsPanelOpen] = useState(false)
-  const toolsPanelAllowed = view === 'chat' || view === 'workspace'
+  const [filesFocusRequest, setFilesFocusRequest] = useState(0)
+  const browseRequest = useRef(0)
+  const widenedPanel = useRef<{ from: number; to: number } | null>(null)
+  const toolsPanelAllowed = view === 'chat'
   const showToolsPanel = toolsPanelOpen && toolsPanelAllowed
+  const activeTool = showToolsPanel ? (toolSurfaces.find(surface => surface.id === activeSurfaceId) ?? toolSurfaces[0])?.kind : undefined
+  const filesVisible = activeTool === 'files'
+  useEffect(() => {
+    if (activeTool && REOPENABLE_TOOLS.has(activeTool)) window.localStorage.setItem(LAST_TOOL_KEY, activeTool)
+  }, [activeTool])
   const sessionSourcesRefreshKey = `${interactions.length}:${interactions[interactions.length - 1]?.id ?? ''}`
   const sessionSources = useSessionSources(
     conversationId,
@@ -772,10 +788,6 @@ export default function MintDashboard() {
     return () => window.clearTimeout(timer)
   }, [])
 
-  useEffect(() => {
-    if (view === 'workspace' && !agentMode) updateAgentMode(true)
-  }, [view, agentMode])
-
   const showToast = (nextMessage: string) => {
     setToastMessage(nextMessage)
     setTimeout(() => setToastMessage((current) => current === nextMessage ? '' : current), 3000)
@@ -835,9 +847,11 @@ export default function MintDashboard() {
     })
   }
 
-  const openUtilitySurface = (kind: 'sources' | 'mods' | 'background' | 'live' | 'usage') => {
+  const openUtilitySurface = (kind: 'files' | 'sources' | 'mods' | 'background' | 'live' | 'usage') => {
     openToolsPanel()
-    const title = kind === 'sources'
+    const title = kind === 'files'
+      ? 'Files'
+      : kind === 'sources'
       ? 'Sources'
       : kind === 'mods'
       ? 'Mods'
@@ -848,6 +862,24 @@ export default function MintDashboard() {
       : 'Background tasks'
     setToolSurfaces(current => current.some(surface => surface.id === kind) ? current : [...current, { id: kind, kind, title }])
     setActiveSurfaceId(kind)
+    if (kind === 'files') setFilesFocusRequest(request => request + 1)
+  }
+
+  // Reopen where the user left off. The list of tools is one click away behind "+".
+  const toggleToolsPanel = () => {
+    if (showToolsPanel) {
+      setToolsPanelOpen(false)
+      return
+    }
+    if (toolSurfacesRef.current.length > 0) {
+      openToolsPanel()
+      return
+    }
+    const last = window.localStorage.getItem(LAST_TOOL_KEY)
+    if (last === 'terminal' && isDesktopApp) openTerminalSurface()
+    else if (last === 'sources' || last === 'mods' || last === 'background' || last === 'usage') openUtilitySurface(last)
+    else if (isDesktopApp && workspacePath) openUtilitySurface('files')
+    else openToolsPanel()
   }
 
   const closeToolsPanel = () => {
@@ -863,7 +895,7 @@ export default function MintDashboard() {
     setToolSurfaces((current) => {
       const source = current.find((surface) => surface.id === id)
       if (!source) return current
-      if (source.kind === 'sources' || source.kind === 'mods' || source.kind === 'background' || source.kind === 'live' || source.kind === 'usage') return current
+      if (source.kind === 'files' || source.kind === 'sources' || source.kind === 'mods' || source.kind === 'background' || source.kind === 'live' || source.kind === 'usage') return current
       const duplicateId = `${source.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`
       const duplicate = { ...source, id: duplicateId, title: `${source.title} copy` } as ToolSurface
       setActiveSurfaceId(duplicateId)
@@ -911,13 +943,64 @@ export default function MintDashboard() {
     setActiveSurfaceId(id)
   }
 
+  const previewApi = {
+    readWorkspaceFile: (file: string, workspace?: string) => runtimePlatform.readWorkspaceFile(file, workspace),
+    readWorkspaceImage: (file: string, workspace: string) => runtimePlatform.readWorkspaceImage(file, workspace),
+    readWorkspaceMedia: (file: string, workspace: string) => runtimePlatform.readWorkspaceMedia(file, workspace),
+    startHtmlPreview: (workspace: string, file: string) => workspacePlatform.startHtmlPreview(workspace, file),
+  }
+
+  // Show a file inside the Files tab, replacing the one before it, so going
+  // through a folder does not leave a tab behind for every file.
+  const browseWorkspaceFile = async (root: string, path: string) => {
+    const request = ++browseRequest.current
+    const openFile = toolSurfacesRef.current.find(surface => surface.kind === 'files')
+    if (openFile?.kind === 'files' && openFile.artifact?.path === path && openFile.artifact.workspacePath === root) return
+    const artifact = await createWorkspacePreview(root, path, previewApi).catch(error => {
+      if (browseRequest.current === request) throw error
+      return null
+    })
+    if (!artifact) return
+    const files = toolSurfacesRef.current.find(surface => surface.kind === 'files')
+    if (browseRequest.current !== request || !files) {
+      if (artifact.objectUrl && artifact.url) URL.revokeObjectURL(artifact.url)
+      return
+    }
+    if (!previewObjectUrls.current.accept(artifact)) return
+    if (files.kind === 'files' && !files.artifact) {
+      // The list alone fits a narrow panel; a file beside it needs more room.
+      const room = document.querySelector('.app-body')?.getBoundingClientRect().width ?? window.innerWidth
+      const wide = Math.min(FILE_VIEW_WIDTH, Math.round(room - (sidebarCollapsed ? 66 : sidebarWidth) - FILE_VIEW_CHAT_MIN))
+      if (wide > terminalRightWidth) {
+        widenedPanel.current = { from: terminalRightWidth, to: wide }
+        setTerminalRightWidth(wide)
+      }
+    }
+    const title = path.split('/').pop() || path
+    setToolSurfaces(current => current.map(surface => surface.kind === 'files' ? { ...surface, title, artifact } : surface))
+  }
+
+  const closeBrowsedFile = () => {
+    browseRequest.current++
+    setToolSurfaces(current => current.map(surface => surface.kind === 'files' ? { id: surface.id, kind: 'files', title: 'Files' } : surface))
+  }
+  const browsedFile = toolSurfaces.find((surface): surface is Extract<ToolSurface, { kind: 'files' }> => surface.kind === 'files')?.artifact
+  useEffect(() => {
+    if (browsedFile || !widenedPanel.current) return
+    const { from, to } = widenedPanel.current
+    widenedPanel.current = null
+    // Give the room back, unless the panel was resized by hand meanwhile.
+    setTerminalRightWidth(current => current === to ? from : current)
+  }, [browsedFile])
+  // A file of the previous project does not belong beside the new project's list.
+  useEffect(() => {
+    if (browsedFile && normalizeWorkspacePath(browsedFile.workspacePath) !== normalizeWorkspacePath(workspacePath)) closeBrowsedFile()
+  }, [workspacePath])
+
   const openWorkspacePreview = async (root: string, path: string) => {
     openToolsPanel()
     workspacePreviewOpener.current ??= createWorkspacePreviewOpener({
-      readWorkspaceFile: (file, workspace) => runtimePlatform.readWorkspaceFile(file, workspace),
-      readWorkspaceImage: (file, workspace) => runtimePlatform.readWorkspaceImage(file, workspace),
-      readWorkspaceMedia: (file, workspace) => runtimePlatform.readWorkspaceMedia(file, workspace),
-      startHtmlPreview: (workspace, file) => workspacePlatform.startHtmlPreview(workspace, file),
+      ...previewApi,
       selectIfOpen: id => {
         if (!toolSurfacesRef.current.some(surface => surface.id === id)) return false
         setActiveSurfaceId(id)
@@ -1339,7 +1422,7 @@ export default function MintDashboard() {
   }
 
   async function selectWorkspace(path?: string, showWorkspace = false) {
-    const targetView = isDesktopApp && (showWorkspace || view === 'workspace') ? 'workspace' : 'chat'
+    const targetView = isDesktopApp && showWorkspace ? 'workspace' : 'chat'
     await conversationActions.selectProject(
       async () => {
         const selected = path || await selectLinkedFolderPath()
@@ -1372,7 +1455,8 @@ export default function MintDashboard() {
       if (action === 'New chat') {
         const next = createConversationId()
         activateConversation(next)
-        setViewState(targetView)
+        setViewState('chat')
+        if (targetView === 'workspace') openUtilitySurface('files')
 
         if (targetWorkspacePath !== undefined) {
           updateWorkspacePath(targetWorkspacePath || '')
@@ -1872,6 +1956,10 @@ export default function MintDashboard() {
   const stableSelectConversation = useLatestCallback(selectConversation)
   const stableDeleteConversation = useLatestCallback(deleteConversation)
   const stableRenameConversation = useLatestCallback(renameConversation)
+  const stableOpenFiles = useLatestCallback(() => {
+    if (filesVisible) setToolsPanelOpen(false)
+    else openUtilitySurface('files')
+  })
   const stableChangeView = useLatestCallback(changeView)
   const stableBrowseFolderForMove = useLatestCallback(handleBrowseFolderForMove)
   const stableNewChatInProject = useLatestCallback(handleNewChatInProject)
@@ -1894,24 +1982,18 @@ export default function MintDashboard() {
             onToggleSidebar={toggleSidebar}
             onNewChat={() => clearHistory('New chat')}
             onOpenWorkspace={() => selectWorkspace(undefined, true)}
-            onShowWorkspace={() => { setToolsPanelOpen(false); changeView('workspace') }}
             onOpenTerminal={openTerminalSurface}
             onOpenBrowser={() => openNativeBrowser()}
             toolsPanelOpen={showToolsPanel}
             backgroundTaskCount={backgroundTaskCount}
-            onToggleToolsPanel={() => {
-              if (!toolsPanelAllowed) {
-                changeView('chat')
-                setToolsPanelOpen(true)
-              } else {
-                setToolsPanelOpen((open) => !open)
-              }
-            }}
+            onToggleToolsPanel={toggleToolsPanel}
+            onOpenFiles={() => openUtilitySurface('files')}
+            onOpenReview={openConversationReview}
             onOpenSettings={() => changeView('settings')}
             onCheckForUpdates={checkForUpdatesFromMenu}
             onShowAbout={() => showToast('Mint Agent — AI workspace')}
             workspacePath={workspacePath}
-            workspaceActive={view === 'workspace' && !showToolsPanel}
+            workspaceActive={filesVisible}
             workspaceRevision={workspaceRefreshRevision}
             sending={sending}
             onWorkspaceUndoError={showToast}
@@ -1987,7 +2069,8 @@ export default function MintDashboard() {
           onSetView={stableChangeView}
           isSearchOpen={isSearchOpen}
           onSetSearchOpen={setIsSearchOpen}
-          showWorkspaceTab={isDesktopApp}
+          onOpenFiles={isDesktopApp ? stableOpenFiles : undefined}
+          filesOpen={filesVisible}
           promoteMediaStudios={!isDesktopApp}
           activeWorkspacePath={workspacePath}
           recentWorkspacePaths={recentWorkspacePaths}
@@ -1995,33 +2078,19 @@ export default function MintDashboard() {
           onUpdateSessionWorkspace={handleUpdateSessionWorkspace}
           onNewChatInProject={stableNewChatInProject}
         />
-        <main className={`assistant-workspace ${view === 'workspace' ? '' : 'chat-only'} ${view === 'workspace' ? 'workspace-open' : ''}`} style={(view === 'skills' || view === 'coop' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
-          {view === 'workspace' && (
-            <Suspense fallback={<LazyPanelFallback />}>
-              <WorkspacePanel
-                key={workspacePath}
-                agentMode={agentMode}
-                sending={sending}
-                workspacePath={workspacePath}
-                onEnableAgentMode={() => updateAgentMode(true)}
-                onSetMessage={conversationActions.compose}
-                onWorkspaceReady={updateWorkspacePath}
-                refreshRevision={workspaceRefreshRevision}
-                onOpenHtml={openHtmlFile}
-                onOpenPreview={openWorkspacePreview}
-              />
-            </Suspense>
-          )}
+        <main className="assistant-workspace chat-only" style={(view === 'skills' || view === 'coop' || view === 'mcp' || view === 'cron' || view === 'link' || view === 'pictures' || view === 'imagine' || view === 'veo' || view === 'code') ? { display: 'none' } : undefined}>
         <ChatPanel conversation={chatConversation} actions={chatActions} tools={{
           modsPanelTarget, onOpenMods: () => openUtilitySurface('mods'),
           livePanelTarget, onOpenLive: () => openUtilitySurface('live'), onCloseLive: () => closeToolSurface('live'),
           open: showToolsPanel, backgroundTaskCount,
-          onToggle: isDesktopApp ? undefined : () => setToolsPanelOpen(open => !open),
+          onToggle: isDesktopApp ? undefined : toggleToolsPanel,
         }} />
         </main>
-        {showToolsPanel && (
+        {/* Hidden rather than removed while a terminal is open, so its shell keeps running. */}
+        {(showToolsPanel || toolSurfaces.some(surface => surface.kind === 'terminal')) && (
           <Suspense fallback={<LazyPanelFallback />}>
             <ToolSurfacePage
+              open={showToolsPanel}
               surfaces={toolSurfaces}
               activeSurfaceId={activeSurfaceId}
               workspacePath={workspacePath}
@@ -2043,7 +2112,7 @@ export default function MintDashboard() {
               onLivePanelTarget={setLivePanelTarget}
               terminalSize={terminalRightWidth}
               onSelect={setActiveSurfaceId}
-              onClose={closeToolSurface}
+              onClose={id => { if (id === 'files' && browsedFile) closeBrowsedFile(); else closeToolSurface(id) }}
               onCloseAll={closeAllToolSurfaces}
               onDuplicate={duplicateToolSurface}
               onRename={renameToolSurface}
@@ -2051,11 +2120,23 @@ export default function MintDashboard() {
               onOpenTerminal={openTerminalSurface}
               onOpenBrowser={() => openNativeBrowser()}
               onOpenReview={openConversationReview}
-              onOpenFiles={() => {
-                setActiveSurfaceId(null)
-                setToolsPanelOpen(false)
-                changeView('workspace')
-              }}
+              onOpenFiles={() => openUtilitySurface('files')}
+              onCloseFile={closeBrowsedFile}
+              filesContent={isDesktopApp ? (
+                <Suspense fallback={<LazyPanelFallback />}>
+                  <WorkspacePanel
+                    key={workspacePath}
+                    workspacePath={workspacePath}
+                    onWorkspaceReady={updateWorkspacePath}
+                    refreshRevision={workspaceRefreshRevision}
+                    onOpenHtml={openHtmlFile}
+                    onOpenPreview={openWorkspacePreview}
+                    onBrowseFile={browseWorkspaceFile}
+                    openFile={browsedFile?.path}
+                    focusRequest={filesFocusRequest}
+                  />
+                </Suspense>
+              ) : undefined}
               onOpenSideChat={() => { setActiveSurfaceId(null); setToolsPanelOpen(false) }}
               onClosePanel={closeToolsPanel}
               onResizeTerminal={(size) => {

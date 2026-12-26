@@ -997,161 +997,70 @@
   min-height: 0;
   height: 100%;
   display: grid;
-  grid-template-rows: 54px minmax(0, 1fr);
-  padding: 0 0 20px 28px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   color: var(--text-primary);
   overflow: hidden;
-  position: relative;
-  z-index: 1;
-  animation: workspacePanelEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-@keyframes workspacePanelEnter {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-.workspace-panel-header {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 18px 0 0;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.workspace-title-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.workspace-title-icon {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
-  color: var(--text-secondary);
-}
-
-.workspace-title-icon img {
-  display: block;
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-}
-
-.workspace-title-copy {
-  min-width: 0;
-}
-
-.workspace-panel-header h2 {
-  overflow: hidden;
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 0.82rem;
-  font-weight: 500;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-agent-pill {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 20px;
-  margin-left: 4px;
-  color: var(--text-muted);
-  font-size: 0.65rem;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.workspace-agent-pill::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.72;
-}
-
-.workspace-agent-pill[data-state="agent"] {
-  color: var(--status-success);
-}
-
-.workspace-agent-pill[data-state="thinking"] {
-  color: var(--status-thinking);
-}
-
-.workspace-agent-pill[data-state="thinking"]::before {
-  animation: workspaceStatusPulse 1.1s ease-in-out infinite;
-}
-
-.workspace-panel-actions {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.workspace-panel-actions button {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  padding: 0;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.workspace-panel-actions button:hover:not(:disabled) {
-  border-color: var(--border-subtle);
-  background: var(--bg-surface-hover);
-  color: var(--text-primary);
-}
-
-.workspace-panel-actions button:active:not(:disabled) {
-  background: var(--accent-subtle);
-  color: var(--text-primary);
-}
-
-.workspace-panel-actions button:focus-visible,
 .workspace-tree-row:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
 
-.workspace-panel-actions button:disabled {
-  color: var(--text-disabled);
-  cursor: not-allowed;
-  opacity: 0.62;
+.workspace-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 6px 0 9px;
+  border-radius: var(--radius-xs, 6px);
+  background: var(--bg-surface-hover);
+  color: var(--text-muted);
+}
+
+.workspace-filter:focus-within { outline: 1px solid var(--border-focus); }
+.workspace-filter svg { flex: 0 0 auto; }
+
+.workspace-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.workspace-filter input::placeholder { color: var(--text-muted); }
+
+.workspace-filter button {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.workspace-filter button:hover { color: var(--text-primary); }
+
+.workspace-tree-note {
+  padding: 4px 8px 6px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
 }
 
 .workspace-tree-shell {
   min-width: 0;
   min-height: 0;
-  margin-right: 18px;
   overflow: auto;
   overscroll-behavior: contain;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-default);
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-width: thin;
 }
@@ -1172,7 +1081,6 @@
   background-clip: padding-box;
 }
 
-.workspace-root-row,
 .workspace-tree-row {
   width: 100%;
   min-width: 0;
@@ -1181,7 +1089,7 @@
   align-items: center;
   gap: 5px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -1190,33 +1098,31 @@
   text-align: left;
 }
 
-.workspace-root-row {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  height: 34px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border-default);
-  background: var(--bg-surface-raised);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.workspace-root-row > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .workspace-tree {
   min-width: 0;
   width: 100%;
-  padding: 5px 0 10px;
+  padding: 4px 6px 10px;
+}
+
+.workspace-tree-rows { position: relative; }
+
+.workspace-tree-more {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 29px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  line-height: 29px;
+  white-space: nowrap;
 }
 
 .workspace-tree-row {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
   height: 29px;
   padding-right: 12px;
   cursor: grab;
@@ -1229,13 +1135,9 @@
   color: var(--text-primary);
 }
 
-.workspace-tree-row:hover::after,
-.workspace-tree-row:focus-visible::after {
-  content: "";
-  position: absolute;
-  inset: 5px auto 5px 0;
-  width: 2px;
-  background: var(--accent);
+.workspace-tree-row.is-open {
+  background: var(--accent-subtle);
+  color: var(--text-primary);
 }
 
 .workspace-tree-row:active {
@@ -1257,20 +1159,18 @@
 .workspace-tree-chevron::before {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 4px;
-  width: 0;
-  height: 0;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-left: 5px solid currentColor;
-  opacity: 0.78;
-  transform-origin: 45% 50%;
+  top: 4px;
+  left: 3px;
+  width: 5px;
+  height: 5px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
   transition: transform 120ms ease;
 }
 
 .workspace-tree-chevron[data-open="true"]::before {
-  transform: rotate(90deg);
+  transform: rotate(135deg);
 }
 
 .workspace-tree-chevron.is-spacer::before {
@@ -1344,27 +1244,8 @@
   line-height: 1.55;
 }
 
-@keyframes workspaceStatusPulse {
-  0%, 100% {
-    opacity: 0.45;
-    transform: scale(0.9);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.15);
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
-  .workspace-panel {
-    animation: none;
-  }
-
-  .workspace-agent-pill[data-state="thinking"]::before {
-    animation: none;
-  }
-
-  .workspace-panel-actions button,
   .workspace-tree-row,
   .workspace-tree-chevron::before {
     transition: none;
@@ -1372,41 +1253,12 @@
 }
 
 @media (forced-colors: active) {
-  .workspace-panel-actions button:focus-visible,
   .workspace-tree-row:focus-visible {
     outline-color: Highlight;
-  }
-
-  .workspace-tree-row:hover::after,
-  .workspace-tree-row:focus-visible::after {
-    background: Highlight;
   }
 }
 
 @media (max-width: 760px) {
-
-  .workspace-panel {
-    grid-template-rows: 54px minmax(0, 1fr);
-    padding: 0 12px 12px;
-  }
-
-  .workspace-panel-header {
-    padding-right: 0;
-  }
-
-  .workspace-tree-shell {
-    margin-right: 0;
-  }
-
-  .workspace-agent-pill {
-    display: none;
-  }
-
-  .workspace-panel-actions button {
-    width: 34px;
-    height: 34px;
-    flex-basis: 34px;
-  }
 
   .workspace-tree-row {
     height: 34px;
@@ -1793,29 +1645,3 @@
   background: var(--border-subtle, rgba(255, 255, 255, 0.08));
   margin: 4px 2px;
 }
-
-/* The resize target stays inside the panel so its overflow cannot clip it. */
-.workspace-pane-resizer {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 8px;
-  z-index: 4;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-}
-.workspace-pane-resizer::after {
-  content: '';
-  position: absolute;
-  inset: 8px 3px;
-  border-radius: var(--radius-2xs, 4px);
-  background: var(--border-default);
-  transition: background 0.15s ease;
-}
-.workspace-pane-resizer:hover::after,
-.workspace-pane-resizer:focus-visible::after,
-.is-workspace-resizing .workspace-pane-resizer::after { background: var(--border-focus); }
-.workspace-pane-resizer:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.workspace-pane-resizer[hidden] { display: none; }
-@media (prefers-reduced-motion: reduce) { .workspace-pane-resizer::after { transition: none; } }
-@media (forced-colors: active) { .workspace-pane-resizer::after { background: Highlight; } }

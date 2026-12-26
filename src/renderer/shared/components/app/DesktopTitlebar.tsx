@@ -11,9 +11,10 @@ interface DesktopTitlebarProps {
   onToggleSidebar: () => void
   onNewChat: () => void
   onOpenWorkspace: () => void
-  onShowWorkspace: () => void
   onOpenTerminal: () => void
   onOpenBrowser: () => void
+  onOpenFiles: () => void
+  onOpenReview: () => void
   toolsPanelOpen: boolean
   backgroundTaskCount?: number
   onToggleToolsPanel: () => void
@@ -35,9 +36,10 @@ export default function DesktopTitlebar({
   onToggleSidebar,
   onNewChat,
   onOpenWorkspace,
-  onShowWorkspace,
   onOpenTerminal,
   onOpenBrowser,
+  onOpenFiles,
+  onOpenReview,
   toolsPanelOpen,
   backgroundTaskCount,
   onToggleToolsPanel,
@@ -149,9 +151,24 @@ export default function DesktopTitlebar({
         toggleFullscreenWindow()
         return
       }
-      if (!modifier || editing) return
+      if (!modifier) return
 
       const key = event.key.toLowerCase()
+      // These open a tool, so they also work while writing a message. A
+      // terminal keeps them: shells use Ctrl+P and Ctrl+T themselves.
+      const inTerminal = event.target instanceof Element && event.target.closest('.xterm')
+      const openTool = event.altKey || inTerminal ? undefined
+        : key === 'p' && !event.shiftKey ? onOpenFiles
+        : key === 't' && !event.shiftKey ? onOpenBrowser
+        : key === 'g' && event.shiftKey ? onOpenReview
+        : event.code === 'Backquote' && event.shiftKey ? onOpenTerminal
+        : undefined
+      if (openTool) {
+        event.preventDefault()
+        openTool()
+        return
+      }
+      if (editing) return
       if (key === 'z' && !event.shiftKey && workspaceActive) {
         event.preventDefault()
         if (!history.busy && !sending) void history.undo()
@@ -162,7 +179,6 @@ export default function DesktopTitlebar({
       else if (key === 'b') { event.preventDefault(); onToggleSidebar() }
       else if (key === ',') { event.preventDefault(); onOpenSettings() }
       else if (key === '/') { event.preventDefault(); setShortcutsOpen(true) }
-      else if (event.code === 'Backquote' && event.shiftKey) { event.preventDefault(); onOpenTerminal() }
       else if (event.code === 'Backquote') { event.preventDefault(); onToggleToolsPanel() }
       else if (key === '+' || key === '=') { event.preventDefault(); updateZoom(zoom + 0.1) }
       else if (key === '-') { event.preventDefault(); updateZoom(zoom - 0.1) }
@@ -170,7 +186,7 @@ export default function DesktopTitlebar({
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [zoom, onNewChat, onOpenWorkspace, onOpenBrowser, onOpenSettings, onToggleSidebar, onOpenTerminal, onToggleToolsPanel, workspaceActive, history.undo, history.busy, sending])
+  }, [zoom, onNewChat, onOpenWorkspace, onOpenBrowser, onOpenFiles, onOpenReview, onOpenSettings, onToggleSidebar, onOpenTerminal, onToggleToolsPanel, workspaceActive, history.undo, history.busy, sending])
 
   const runMenuAction = (action: () => void | Promise<void>) => {
     void action()
@@ -196,6 +212,8 @@ export default function DesktopTitlebar({
     View: [
       { label: sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar', shortcut: 'Ctrl+B', action: onToggleSidebar },
       { label: toolsPanelOpen ? 'Hide tools panel' : 'Show tools panel', shortcut: 'Ctrl+`', action: onToggleToolsPanel },
+      { label: 'Workspace files', shortcut: 'Ctrl+P', action: onOpenFiles },
+      { label: 'Review changes', shortcut: 'Ctrl+Shift+G', action: onOpenReview },
       { label: 'Open in default browser', shortcut: 'Ctrl+Shift+B', action: onOpenBrowser },
       { label: 'Zoom in', shortcut: 'Ctrl++', action: () => updateZoom(zoom + 0.1) },
       { label: 'Zoom out', shortcut: 'Ctrl+-', action: () => updateZoom(zoom - 0.1) },
@@ -274,6 +292,8 @@ export default function DesktopTitlebar({
               <div><dt>Open workspace</dt><dd><kbd>Ctrl+O</kbd></dd></div>
               <div><dt>Toggle sidebar</dt><dd><kbd>Ctrl+B</kbd></dd></div>
               <div><dt>Toggle tools panel</dt><dd><kbd>Ctrl+`</kbd></dd></div>
+              <div><dt>Workspace files</dt><dd><kbd>Ctrl+P</kbd></dd></div>
+              <div><dt>Review changes</dt><dd><kbd>Ctrl+Shift+G</kbd></dd></div>
               <div><dt>Open in default browser</dt><dd><kbd>Ctrl+Shift+B</kbd></dd></div>
               <div><dt>Settings</dt><dd><kbd>Ctrl+,</kbd></dd></div>
               <div><dt>Zoom</dt><dd><kbd>Ctrl++</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></dd></div>
