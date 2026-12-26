@@ -1,24 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type GeminiLiveEvent =
-  | { type: 'audioChunk'; data: string }
-  | { type: 'transcript'; role: string; text: string }
-  | { type: 'turnComplete' }
-  | { type: 'interrupted' }
-  | { type: 'toolStatus'; action: string; input: unknown; result?: string | null; error?: string | null }
-  | { type: 'approvalRequested'; token: string; approval: Record<string, unknown> }
-  | { type: 'error'; message: string }
-  | { type: 'closed' }
+import type { LiveEvent, LiveMode, LiveStartOptions } from './session'
 
-export interface GeminiLiveSideEffectCallbacks {
+export interface LiveSideEffectCallbacks {
   onTurnSaved?: () => void
   onToolActivity?: () => void
   onApprovalRequested?: (approval: { token: string; approval: Record<string, unknown> }) => void
+  /** The request can no longer be answered: its tool was cancelled or the call ended. */
+  onApprovalWithdrawn?: (token: string) => void
 }
 
-export function routeGeminiLiveSideEffects(
-  event: GeminiLiveEvent,
-  callbacks: GeminiLiveSideEffectCallbacks,
+export function routeLiveSideEffects(
+  event: LiveEvent,
+  callbacks: LiveSideEffectCallbacks,
 ) {
   switch (event.type) {
     case 'turnComplete':
@@ -165,9 +159,9 @@ export function pcm16ToBase64(pcm: Int16Array): string {
   return btoa(binary)
 }
 
-const WORKLET_PROCESSOR_NAME = 'mint-gemini-live-capture'
+const WORKLET_PROCESSOR_NAME = 'mint-live-capture'
 const WORKLET_SOURCE = `
-class MintGeminiLiveCaptureProcessor extends AudioWorkletProcessor {
+class MintLiveCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this._buffer = new Float32Array(${CAPTURE_BUFFER_SIZE});
@@ -192,36 +186,31 @@ class MintGeminiLiveCaptureProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('${WORKLET_PROCESSOR_NAME}', MintGeminiLiveCaptureProcessor);
+registerProcessor('${WORKLET_PROCESSOR_NAME}', MintLiveCaptureProcessor);
 `
 
-export interface GeminiLiveVoiceOptions extends GeminiLiveSideEffectCallbacks {
+export interface LiveSessionOptions extends LiveSideEffectCallbacks {
+  mode: LiveMode
   workspacePath?: string | null
   chatId?: string | null
   /** Starts a session and returns its id; `onEvent` fires for the session's lifetime. */
-  startSession: (onEvent: (event: GeminiLiveEvent) => void, workspacePath?: string | null, chatId?: string | null) => Promise<string>
+  startSession: (onEvent: (event: LiveEvent) => void, options: LiveStartOptions) => Promise<string>
   /** Pushes a chunk of base64-encoded PCM16 (16kHz, mono) mic audio into a running session. */
   sendAudioChunk: (sessionId: string, chunkBase64: string) => Promise<void>
   stopSession: (sessionId: string) => Promise<void>
 }
 
 /**
- * Realtime voice mode backed by Google's Gemini Live API (beta): captures mic audio,
- * streams it to a Rust-side Gemini Live session (via Tauri IPC on desktop, a WebSocket on
- * web — see the injected `startSession`/`sendAudioChunk`/`stopSession` options), and plays
- * back the model's spoken reply as it arrives. Voice-driven tool calls (video edit,
- * subtitles, etc.) are executed on the Rust side and reported here as transcript lines.
+ * A Live call as a surface sees it, whichever mode powers it: captures the microphone,
+ * streams it to the Rust session (Tauri IPC on desktop, a WebSocket on web, injected as
+ * `startSession`/`sendAudioChunk`/`stopSession`) and plays back spoken replies. Tools run
+ * on the Rust side and are reported through `activeTool`.
  *
- * Exposes the same field names as `useSpeechToText` for isRecording/voiceMode/
- * startRecognition/stopRecognition so it can be swapped in without reworking a chat
- * panel's mic button, plus its own `userTranscript`/`assistantTranscript` (kept
- * separate, not one shared line, so the user's last line stays visible under "You:"
- * once Mint starts replying under "Mint:"). `startRecognition`/`stopRecognition`/
- * `scheduleVoiceListen` are no-ops here since the Live API keeps one continuous
- * duplex stream instead of discrete listen-then-send cycles — starting/stopping is
- * driven entirely by `setVoiceMode`.
+ * `setVoiceMode` starts and ends the call. The user's and Mint's transcripts are separate
+ * so the user's last line stays visible once Mint replies.
  */
-export function useGeminiLiveVoice({
+export function useLiveSession({
+  mode,
   workspacePath,
   chatId,
   startSession,
@@ -230,7 +219,8 @@ export function useGeminiLiveVoice({
   onTurnSaved,
   onToolActivity,
   onApprovalRequested,
-}: GeminiLiveVoiceOptions) {
+  onApprovalWithdrawn,
+}: LiveSessionOptions) {
   const [isRecording, setIsRecording] = useState(false)
   const [voiceMode, setVoiceMode] = useState(false)
   // Kept separate (rather than one shared line) so the user's own speech stays
@@ -238,13 +228,13 @@ export function useGeminiLiveVoice({
   // one role's fragments overwriting the other's.
   const [userTranscript, setUserTranscript] = useState('')
   const [assistantTranscript, setAssistantTranscript] = useState('')
-  const [voiceAwaitingResponse, setVoiceAwaitingResponse] = useState(false)
+  const [connection, setConnection] = useState<'connecting' | 'ready' | 'reconnecting'>('connecting')
+  const [activeTool, setActiveTool] = useState('')
   const [isPaused, setIsPaused] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
 
   const voiceModeRef = useRef(false)
-  const voiceAwaitingResponseRef = useRef(false)
   const isPausedRef = useRef(false)
   const sessionIdRef = useRef<string | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
@@ -252,12 +242,14 @@ export function useGeminiLiveVoice({
   const generationRef = useRef(0)
   const playbackSourcesRef = useRef(new Set<AudioBufferSourceNode>())
   const stopRef = useRef<() => void>(() => {})
-  const sideEffectsRef = useRef<GeminiLiveSideEffectCallbacks>({
+  const sideEffectsRef = useRef<LiveSideEffectCallbacks>({
     onTurnSaved,
     onToolActivity,
     onApprovalRequested,
+    onApprovalWithdrawn,
   })
-  sideEffectsRef.current = { onTurnSaved, onToolActivity, onApprovalRequested }
+  sideEffectsRef.current = { onTurnSaved, onToolActivity, onApprovalRequested, onApprovalWithdrawn }
+  const approvalTokenRef = useRef<string | null>(null)
   const micStreamRef = useRef<MediaStream | null>(null)
   const captureNodesRef = useRef<{
     source: MediaStreamAudioSourceNode
@@ -276,9 +268,6 @@ export function useGeminiLiveVoice({
   useEffect(() => {
     voiceModeRef.current = voiceMode
   }, [voiceMode])
-  useEffect(() => {
-    voiceAwaitingResponseRef.current = voiceAwaitingResponse
-  }, [voiceAwaitingResponse])
 
   const ensureAudioContext = useCallback((): AudioContext => {
     if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
@@ -331,10 +320,21 @@ export function useGeminiLiveVoice({
     )
   }, [])
 
-  const handleEvent = useCallback((event: GeminiLiveEvent) => {
+  const withdrawApproval = useCallback(() => {
+    const token = approvalTokenRef.current
+    approvalTokenRef.current = null
+    if (token) sideEffectsRef.current.onApprovalWithdrawn?.(token)
+  }, [])
+
+  const handleEvent = useCallback((event: LiveEvent) => {
     switch (event.type) {
+      case 'ready':
+        setConnection('ready')
+        break
+      case 'reconnecting':
+        setConnection('reconnecting')
+        break
       case 'audioChunk':
-        setVoiceAwaitingResponse(false)
         playAudioChunk(event.data)
         break
       case 'transcript': {
@@ -362,13 +362,22 @@ export function useGeminiLiveVoice({
         assistantTurnFreshRef.current = true
         break
       case 'toolStatus':
-        assistantTurnFreshRef.current = true
-        setAssistantTranscript(event.error ? `${event.action} failed: ${event.error}` : `Running ${event.action}...`)
+        setActiveTool('')
+        // Tools run one at a time, so a finished tool's approval is settled too.
+        withdrawApproval()
+        if (event.error) {
+          assistantTurnFreshRef.current = true
+          setAssistantTranscript(`${event.action} failed: ${event.error}`)
+        }
+        break
+      case 'toolStarted':
+        setActiveTool(event.action)
         break
       case 'approvalRequested':
+        approvalTokenRef.current = event.token
         break
       case 'error':
-        console.error('Gemini Live session error', event.message)
+        console.error('Live session error', event.message)
         userTurnFreshRef.current = true
         assistantTurnFreshRef.current = true
         setAssistantTranscript(event.message)
@@ -376,17 +385,14 @@ export function useGeminiLiveVoice({
         break
       case 'closed':
         stopRef.current()
-        setIsRecording(false)
-        setVoiceAwaitingResponse(false)
-        setIsSpeaking(false)
-        sessionIdRef.current = null
         userTurnFreshRef.current = true
         assistantTurnFreshRef.current = true
-        setErrorMessage('Live connection closed')
+        // Keep the reason when an error came first.
+        setErrorMessage(current => current || 'Live connection closed')
         break
     }
-    routeGeminiLiveSideEffects(event, sideEffectsRef.current)
-  }, [playAudioChunk, stopPlayback])
+    routeLiveSideEffects(event, sideEffectsRef.current)
+  }, [playAudioChunk, stopPlayback, withdrawApproval])
 
   const stopCapture = useCallback(() => {
     if (captureNodesRef.current?.workletPort) {
@@ -412,7 +418,9 @@ export function useGeminiLiveVoice({
     const sessionId = sessionIdRef.current
     sessionIdRef.current = null
     setIsRecording(false)
-    setVoiceAwaitingResponse(false)
+    setActiveTool('')
+    setConnection('connecting')
+    withdrawApproval()
     setIsPaused(false)
     isPausedRef.current = false
     if (sessionId) {
@@ -420,9 +428,9 @@ export function useGeminiLiveVoice({
         .then(() => {
           sideEffectsRef.current.onTurnSaved?.()
         })
-        .catch((error) => console.error('Failed to stop Gemini Live session', error))
+        .catch((error) => console.error('Failed to stop Live session', error))
     }
-  }, [stopCapture, stopPlayback, stopSession])
+  }, [stopCapture, stopPlayback, stopSession, withdrawApproval])
   stopRef.current = stop
 
   const togglePause = useCallback(() => {
@@ -445,11 +453,9 @@ export function useGeminiLiveVoice({
         throw new Error('This window does not support microphone capture (navigator.mediaDevices.getUserMedia is unavailable).')
       }
 
-      console.log('[gemini-live] requesting microphone permission...')
       // Without echoCancellation, the model's own spoken reply (played back through
       // the speakers in playAudioChunk) gets picked up by the mic and re-sent to
-      // Gemini as if the user said it — causing duplicated transcripts and Gemini
-      // interrupting/looping on its own voice.
+      // the model as if the user said it, so it interrupts and answers itself.
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           sampleRate: MIC_SAMPLE_RATE,
@@ -463,17 +469,15 @@ export function useGeminiLiveVoice({
         stream.getTracks().forEach(track => track.stop())
         return
       }
-      console.log('[gemini-live] microphone granted, starting session...')
       micStreamRef.current = stream
 
       const sessionId = await startSession(event => {
         if (generation === generationRef.current) handleEvent(event)
-      }, workspacePath, chatId)
+      }, { mode, workspacePath, chatId })
       if (generation !== generationRef.current) {
         await stopSession(sessionId)
         return
       }
-      console.log('[gemini-live] session started', sessionId)
       sessionIdRef.current = sessionId
 
       const ctx = ensureAudioContext()
@@ -482,11 +486,14 @@ export function useGeminiLiveVoice({
       if (generation !== generationRef.current) { source.disconnect(); return }
 
       const forwardFloatChunk = (samples: Float32Array) => {
-        if (!sessionIdRef.current || isPausedRef.current) return
-        const pcm = downsampleToPcm16(samples, ctx.sampleRate, MIC_SAMPLE_RATE)
+        if (!sessionIdRef.current) return
+        // Paused sends silence, never speech. The service needs it to notice that the user
+        // stopped talking, and closes a session that goes quiet for about two minutes.
+        const pcm = downsampleToPcm16(
+          isPausedRef.current ? new Float32Array(samples.length) : samples, ctx.sampleRate, MIC_SAMPLE_RATE)
         if (pcm.length === 0) return
         sendAudioChunk(sessionIdRef.current, pcm16ToBase64(pcm)).catch((error) =>
-          console.error('Failed to send Gemini Live audio chunk', error),
+          console.error('Failed to send Live audio chunk', error),
         )
       }
 
@@ -541,17 +548,16 @@ export function useGeminiLiveVoice({
         captureNodesRef.current = { source, processor }
       }
       setIsRecording(true)
-      setVoiceAwaitingResponse(true)
     } catch (error) {
       if (generation !== generationRef.current) return
-      console.error('Failed to start Gemini Live voice session', error)
+      console.error('Failed to start Live session', error)
       // Keep voiceMode on so the error stays visible in the voice-mode bar instead of
       // vanishing the instant it appears; the user can dismiss it with the mic button.
       setAssistantTranscript(`Error: ${error instanceof Error ? error.message : String(error)}`)
       setErrorMessage(error instanceof Error ? error.message : String(error))
       stop()
     }
-  }, [handleEvent, workspacePath, chatId, ensureAudioContext, stop, startSession, stopSession, sendAudioChunk])
+  }, [handleEvent, mode, workspacePath, chatId, ensureAudioContext, stop, startSession, stopSession, sendAudioChunk])
 
   useEffect(() => {
     if (voiceMode) {
@@ -572,26 +578,19 @@ export function useGeminiLiveVoice({
     start()
   }, [stop, start])
 
-  const noop = useCallback(() => {}, [])
-
   return {
     isRecording,
     voiceMode,
     setVoiceMode,
     userTranscript,
     assistantTranscript,
-    voiceAwaitingResponse,
-    voiceAwaitingResponseRef,
-    voiceModeRef,
+    connection,
+    activeTool,
     isPaused,
     togglePause,
     isSpeaking,
     analyserRef,
     errorMessage,
     restart,
-    startRecognition: noop,
-    stopRecognition: noop,
-    scheduleVoiceListen: noop,
-    clearRestartTimer: noop
   }
 }

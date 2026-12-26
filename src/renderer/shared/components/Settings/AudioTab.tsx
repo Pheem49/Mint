@@ -67,8 +67,8 @@ export default function AudioTab({ config, updateField, apiKey }: AudioTabProps)
         <div className="toggle-card">
           <div className="toggle-row">
             <div>
-              <label>Enable Gemini Live (beta)</label>
-              <p className="hint">Adds real-time voice conversation with Gemini, including running Mint's tools by voice. Requires a Gemini API key.</p>
+              <label>Enable Live (beta)</label>
+              <p className="hint">Adds real-time voice conversation with Mint, including running its tools by voice. Runs on Gemini Live and requires a Gemini API key.</p>
             </div>
             <label className="settings-toggle-switch">
               <input
@@ -103,8 +103,7 @@ export default function AudioTab({ config, updateField, apiKey }: AudioTabProps)
               </SelectField>
               <p className="hint">
                 The model Gemini Live uses for realtime voice conversations.
-                "gemini-3.1-flash-live-preview" requires requesting allowlist access from Google first — if it
-                connects but never responds, try the 2.5 model instead.
+                If a model connects but never responds, your API key may not have access to it; try the default 2.5 model.
               </p>
             </div>
             {isCustomLiveModel && (

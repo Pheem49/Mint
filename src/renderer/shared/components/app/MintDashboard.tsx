@@ -1862,6 +1862,9 @@ export default function MintDashboard() {
     onReceiveApproval: (approval) => {
       conversationActions.receiveApproval(conversationId, approval)
     },
+    onWithdrawApproval: (token) => {
+      conversationActions.withdrawApproval(conversationId, token)
+    },
     onResendFrom: async (fromId: number, newPrompt: string) => {
       if (conversationActions.getSnapshot().sending) return
       setError('')

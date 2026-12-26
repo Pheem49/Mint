@@ -7,4 +7,4 @@ mod native;
 pub use app::lifecycle::run;
 pub use commands::approvals::ApprovalsState;
 pub use commands::settings::DetectedTools;
-pub use commands::voice::{GeminiLiveState, MicRecordingState};
+pub use commands::voice::{LiveState, MicRecordingState};

@@ -1,10 +1,9 @@
-//! Image, video, and audio generation/editing tools, plus the realtime
-//! Gemini Live voice session — everything that produces or transforms
+//! Image, video, and audio generation/editing tools, plus realtime
+//! Live conversations — everything that produces or transforms
 //! media rather than text.
 
 pub mod api_error;
 pub mod auto_shorts;
-pub mod gemini_live;
 pub mod image_gen;
 pub mod image_model_fetcher;
 pub mod image_models;
@@ -12,6 +11,7 @@ pub mod image_proxy;
 pub mod image_search;
 pub mod image_workflow;
 pub mod library;
+pub mod live;
 pub mod mic_transcribe;
 pub mod model_catalog;
 pub mod pictures;

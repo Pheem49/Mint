@@ -1,27 +1,29 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import GeminiLiveOverlay, { resolveLiveOverlayEscape } from './GeminiLiveOverlay'
+import LiveOverlay, { resolveLiveOverlayEscape } from './LiveOverlay'
 import {
   applyLiveTranscriptFragment,
   downsampleToPcm16,
-  routeGeminiLiveSideEffects,
+  routeLiveSideEffects,
   stopQueuedAudioPlayback,
-} from '../../utils/useGeminiLiveVoice'
+} from './useLiveSession'
+import { configuredLiveMode, resolveLiveStatus } from './session'
 
 const props = {
+  modeName: 'Gemini Live',
   userTranscript: '', assistantTranscript: '', isPaused: false,
   onTogglePause() {}, onEndCall() {}, voice: 'Puck', voices: ['Puck', 'Kore'], onChangeVoice() {},
 }
 
 describe('Live conversation', () => {
   it('shows connection progress before a microphone session exists', () => {
-    const html = renderToStaticMarkup(<GeminiLiveOverlay {...props} status={'connecting' as any} />)
+    const html = renderToStaticMarkup(<LiveOverlay {...props} status={'connecting' as any} />)
     expect(html).toContain('Connecting')
     expect(html).not.toContain('Say something to get started')
   })
   it('exposes named call controls and spoken conversation separately from the decorative orb', () => {
-    const html = renderToStaticMarkup(<GeminiLiveOverlay {...props} status="listening" userTranscript="สวัสดี" assistantTranscript="Hello" />)
+    const html = renderToStaticMarkup(<LiveOverlay {...props} status="listening" userTranscript="สวัสดี" assistantTranscript="Hello" />)
     expect(html).toContain('aria-label="Pause microphone"')
     expect(html).toContain('aria-label="End Live conversation"')
     expect(html).toContain('สวัสดี')
@@ -50,9 +52,9 @@ describe('Live conversation', () => {
   })
   it('renders an inline ApprovalCard inside the Live overlay when a voice tool requests approval', () => {
     const html = renderToStaticMarkup(
-      <GeminiLiveOverlay
+      <LiveOverlay
         {...props}
-        status="thinking"
+        status="approval"
         pendingApproval={{
           token: 'tok-1',
           approval: {
@@ -82,22 +84,22 @@ describe('Live conversation', () => {
       },
     }
 
-    routeGeminiLiveSideEffects({ type: 'turnComplete' }, callbacks)
+    routeLiveSideEffects({ type: 'turnComplete' }, callbacks)
     expect(turnsSaved).toBe(1)
 
-    routeGeminiLiveSideEffects({ type: 'interrupted' }, callbacks)
+    routeLiveSideEffects({ type: 'interrupted' }, callbacks)
     expect(turnsSaved).toBe(2)
 
-    routeGeminiLiveSideEffects({ type: 'closed' }, callbacks)
+    routeLiveSideEffects({ type: 'closed' }, callbacks)
     expect(turnsSaved).toBe(3)
 
-    routeGeminiLiveSideEffects(
+    routeLiveSideEffects(
       { type: 'toolStatus', action: 'read_file', input: { path: 'README.md' }, result: 'ok' },
       callbacks,
     )
     expect(toolActivities).toBe(1)
 
-    routeGeminiLiveSideEffects(
+    routeLiveSideEffects(
       {
         type: 'approvalRequested',
         token: 'tok-live-99',
@@ -155,19 +157,43 @@ describe('Live conversation', () => {
     expect(state.userTranscript).toBe('ขอบคุณครับ')
     expect(state.assistantTranscript).toBe('ได้ครับ กำลังอ่านไฟล์ให้ครับ')
   })
-  it('guards Escape key in GeminiLiveOverlay when voice picker or pending approval is active', () => {
+  it('guards Escape key in LiveOverlay when voice picker or pending approval is active', () => {
     expect(resolveLiveOverlayEscape({ voicePickerOpen: true, hasPendingApproval: false })).toBe('close_voice_picker')
     expect(resolveLiveOverlayEscape({ voicePickerOpen: false, hasPendingApproval: true })).toBe('ignore')
     expect(resolveLiveOverlayEscape({ voicePickerOpen: false, hasPendingApproval: false })).toBe('end_call')
   })
 
   it('renders embedded panel variant as a non-modal region without overlay backdrop', () => {
-    const html = renderToStaticMarkup(<GeminiLiveOverlay {...props} variant="panel" status="listening" />)
+    const html = renderToStaticMarkup(<LiveOverlay {...props} variant="panel" status="listening" />)
     expect(html).toContain('gemini-live-panel')
     expect(html).toContain('role="region"')
     expect(html).not.toContain('aria-modal="true"')
     expect(html).not.toContain('gemini-live-overlay')
   })
+
+  it('shows what the call is doing, with the user\'s pending decision first', () => {
+    const call = {
+      errorMessage: '', isRecording: true, connection: 'ready' as const, isPaused: false,
+      isSpeaking: false, activeTool: '', awaitingApproval: false,
+    }
+    expect(resolveLiveStatus({ ...call, connection: 'connecting' })).toBe('connecting')
+    expect(resolveLiveStatus(call)).toBe('listening')
+    expect(resolveLiveStatus({ ...call, activeTool: 'read_file' })).toBe('working')
+    expect(resolveLiveStatus({ ...call, activeTool: 'run_shell', isSpeaking: true })).toBe('speaking')
+    expect(resolveLiveStatus({ ...call, activeTool: 'run_shell', isSpeaking: true, awaitingApproval: true })).toBe('approval')
+    expect(resolveLiveStatus({ ...call, connection: 'reconnecting' })).toBe('reconnecting')
+    expect(resolveLiveStatus({ ...call, connection: 'reconnecting', isSpeaking: true })).toBe('speaking')
+    expect(resolveLiveStatus({ ...call, errorMessage: 'lost' })).toBe('error')
+  })
+
+  it('names the running tool', () => {
+    const html = renderToStaticMarkup(<LiveOverlay {...props} status="working" activeTool="read_file" />)
+    expect(html).toContain('Running read_file')
+  })
+
+  it('keeps the saved Gemini Live setting and never offers the reserved mode', () => {
+    expect(configuredLiveMode('geminiLive')).toBe('geminiLive')
+    expect(configuredLiveMode('legacy')).toBeNull()
+    expect(configuredLiveMode('computerControl')).toBeNull()
+  })
 })
-
-

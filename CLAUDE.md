@@ -91,6 +91,14 @@ delegate to this catalog; low-level fetchers retain provider IO, parsing, timeou
 cache. Keep adapters free of their own credential lookup or fallback lists. HTTP can
 serve presets with default configuration if loading saved configuration fails.
 
+**Live.** `mint_core::live` (`media/live/`) owns realtime conversations: session lifecycle,
+`LiveEvent`, tool execution beside the conversation (`tools.rs`) and saving turns
+(`turn.rs`). Each `LiveMode` is an engine under it; `gemini/` is Gemini Live, including
+reconnect and resumption. `LiveMode::ComputerControl` is reserved and unimplemented: it
+fails to start and no surface offers it. UI counterparts are in `src/renderer/shared/live/`.
+IPC command names, `/api/gemini-live` and the `geminiLive*` settings keys predate modes and
+stay as they are. Test engines with `tests/live_session.rs`, which plays Google's side.
+
 **Learned skills.** `agent/skill_inventory.rs::list_available_skills` owns database,
 global and selected-workspace discovery, location metadata and name deduplication.
 Workspace entries override global entries, which override database entries; root rules
@@ -119,7 +127,7 @@ Full design: `docs/MEMORY_ARCHITECTURE.md` — it's all in-repo, no external mem
 classification; risky actions and file writes require explicit user approval. Pending
 approvals use `orchestration/approvals.rs::ApprovalRegistry` for token ownership, delivery,
 cancellable waits and answer resolution. Web owns `PENDING_APPROVALS`; Desktop owns
-`ApprovalsState` and emits through `src-tauri/src/commands/approvals.rs` for chat and voice. Explicitly
+`ApprovalsState` and emits through `src-tauri/src/commands/approvals.rs`: an app event for chat, the session's own events for Live. Explicitly
 blank answers decline. Keep platform adapters on this shared lifecycle.
 
 **Bridges & gateway.** `integrations/channels.rs::start_channels` starts one owned loop per

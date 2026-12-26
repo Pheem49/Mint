@@ -47,7 +47,8 @@ import type { AgentProgress, ChatResponse, DiffHunk, FileChange, GitCheckpoint, 
 import { shouldShowSessionDivider, formatSessionDividerLabel, createTrimmedImagePreview } from '../../utils/ui'
 import { useVoiceInput } from '@/voiceInput'
 import VoicePill from './VoicePill'
-import { useGeminiLiveVoice } from '../../utils/useGeminiLiveVoice'
+import { LIVE_MODE_NAMES, configuredLiveMode, resolveLiveStatus } from '../../live/session'
+import { useLiveSession } from '../../live/useLiveSession'
 import { isSupportedDocument, SUPPORTED_DOCUMENT_ACCEPT } from '../../utils/documentTypes'
 import ModelSelectorPopover from './ModelSelectorPopover'
 import { worktreeTasksPlatform } from '../../platform'
@@ -77,7 +78,7 @@ const ArtifactPreviewPanel = lazy(() => import('../workspace/ArtifactPreviewPane
 const RewindModal = lazy(() => import('./RewindModal').then(m => ({ default: m.RewindModal })))
 const CodeReviewPage = lazy(() => import('../workspace/CodeReviewPage'))
 const SubagentInspectorPanel = lazy(() => import('../activity/SubagentInspectorPanel').then(m => ({ default: m.SubagentInspectorPanel })))
-const GeminiLiveOverlay = lazy(() => import('./GeminiLiveOverlay'))
+const LiveOverlay = lazy(() => import('../../live/LiveOverlay'))
 
 export function shouldProbeOllamaModels(status?: RuntimeStatus | null, settingsConfig?: any): boolean {
   return status?.activeProvider === 'ollama' || Boolean(settingsConfig?.ollamaHost || settingsConfig?.ollamaModel)
@@ -129,7 +130,7 @@ function useThrottledValue<T>(value: T, intervalMs: number): T {
 }
 
 const {
-  speechRequest, startGeminiLiveSession, sendGeminiLiveAudioChunk, stopGeminiLiveSession,
+  speechRequest, startLiveSession, sendLiveAudioChunk, stopLiveSession,
   listGitCheckpoints, rollbackGitCheckpoint, undoGitCheckpoint,
 } = conversationPlatform
 const { fetchProviderModels } = catalogPlatform
@@ -220,6 +221,7 @@ interface ChatPanelContract {
   onResendFrom?: (fromId: number, newPrompt: string) => Promise<void> | void
   onSyncHistory?: () => void
   onReceiveApproval?: (approval: { token: string; approval: Record<string, unknown> }) => void
+  onWithdrawApproval?: (token: string) => void
 }
 
 export type ConversationViewModel = Pick<ChatPanelContract,
@@ -352,6 +354,7 @@ export default function ChatPanel({
   onResendFrom,
   onSyncHistory,
   onReceiveApproval,
+  onWithdrawApproval,
   } = { ...conversation, ...actions }
   const message = useComposerDraft(initialMessage, actions.subscribeMessage, actions.getMessage)
   const streamedReply = useComposerDraft(initialStreamedReply, actions.subscribeMessage, actions.getStreamedReply)
@@ -1112,13 +1115,14 @@ export default function ChatPanel({
     onSetMessage,
   })
 
-  const geminiLiveEnabled = settingsConfig?.voiceMode === 'geminiLive'
-  const geminiLive = useGeminiLiveVoice({
+  const liveMode = configuredLiveMode(settingsConfig?.voiceMode)
+  const live = useLiveSession({
+    mode: liveMode ?? 'geminiLive',
     workspacePath,
     chatId,
-    startSession: startGeminiLiveSession,
-    sendAudioChunk: sendGeminiLiveAudioChunk,
-    stopSession: stopGeminiLiveSession,
+    startSession: startLiveSession,
+    sendAudioChunk: sendLiveAudioChunk,
+    stopSession: stopLiveSession,
     onTurnSaved: () => {
       onSyncHistory?.()
     },
@@ -1128,13 +1132,16 @@ export default function ChatPanel({
     onApprovalRequested: (approval) => {
       onReceiveApproval?.(approval)
     },
+    onApprovalWithdrawn: (token) => {
+      onWithdrawApproval?.(token)
+    },
   })
 
   useEffect(() => {
     const onTriggerVoice = () => {
-      if (geminiLiveEnabled) {
+      if (liveMode) {
         tools?.onOpenLive?.()
-        geminiLive.setVoiceMode(true)
+        live.setVoiceMode(true)
       } else {
         setVoiceMode(true)
         void startRecognition()
@@ -1142,23 +1149,23 @@ export default function ChatPanel({
     }
     window.addEventListener('mint:trigger-voice', onTriggerVoice)
     return () => window.removeEventListener('mint:trigger-voice', onTriggerVoice)
-  }, [geminiLiveEnabled, geminiLive, setVoiceMode, startRecognition])
+  }, [liveMode, live, setVoiceMode, startRecognition])
 
   const prevLiveVoiceModeRef = useRef(false)
   useEffect(() => {
-    if (geminiLive.voiceMode && !prevLiveVoiceModeRef.current) {
+    if (live.voiceMode && !prevLiveVoiceModeRef.current) {
       tools?.onOpenLive?.()
     }
-    prevLiveVoiceModeRef.current = geminiLive.voiceMode
-  }, [geminiLive.voiceMode, tools])
+    prevLiveVoiceModeRef.current = live.voiceMode
+  }, [live.voiceMode, tools])
 
   useEffect(() => {
     const onEndLive = () => {
-      geminiLive.setVoiceMode(false)
+      live.setVoiceMode(false)
     }
     window.addEventListener('mint:end-live', onEndLive)
     return () => window.removeEventListener('mint:end-live', onEndLive)
-  }, [geminiLive])
+  }, [live])
 
   const canSubmit = Boolean(message.trim() || imageAttachments.length > 0 || videoAttachments.length > 0 || documentName)
   const sendingImageMarkers = Array.from({ length: sendingImageCount }, (_, index) => `[Image #${index + 1}]`).join(' ')
@@ -1378,7 +1385,7 @@ export default function ChatPanel({
 
     // Gemini Live speaks its own replies over the realtime audio stream — skip the
     // separate browser/Google TTS pass while a live voice session is active.
-    if (!settingsConfig?.enableVoiceReply || geminiLive.voiceMode) {
+    if (!settingsConfig?.enableVoiceReply || live.voiceMode) {
       lastAutoSpokenIdRef.current = latest.id
       if (voiceMode) {
         scheduleVoiceListen(350)
@@ -1388,7 +1395,7 @@ export default function ChatPanel({
 
     lastAutoSpokenIdRef.current = latest.id
     speak(latest.aiText, Number(latest.id), true)
-  }, [interactions, sending, settingsConfig?.enableVoiceReply, geminiLive.voiceMode, voiceMode])
+  }, [interactions, sending, settingsConfig?.enableVoiceReply, live.voiceMode, voiceMode])
   useEffect(() => {
     if (!toolMenuOpen) return
     const closeMenu = (event: MouseEvent) => {
@@ -2072,7 +2079,7 @@ export default function ChatPanel({
         )}
         <form
           id="chat-form"
-          className={geminiLiveEnabled ? 'has-live-btn' : ''}
+          className={liveMode ? 'has-live-btn' : ''}
           style={{ position: 'relative' }}
           onSubmit={(event) => {
             setHistoryIndex(null)
@@ -2357,7 +2364,7 @@ export default function ChatPanel({
             id="voice-input-btn"
             className="composer-voice-pill"
             active={isRecording}
-            disabled={sending || voiceAwaitingResponse || geminiLive.voiceMode}
+            disabled={sending || voiceAwaitingResponse || live.voiceMode}
             ariaLabel="Voice input"
             title={isRecording ? 'Stop recording · Esc or slide left to cancel' : 'Tap to dictate · hold to record'}
             accentColor="var(--text-primary)"
@@ -2390,15 +2397,15 @@ export default function ChatPanel({
               }
             }}
           />
-          {geminiLiveEnabled && (
+          {liveMode && (
             <button
               id="gemini-live-btn"
               type="button"
               onClick={() => {
                 tools?.onOpenLive?.()
-                geminiLive.setVoiceMode(true)
+                live.setVoiceMode(true)
               }}
-              title="Start Gemini Live conversation"
+              title="Start a Live conversation"
               style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2452,33 +2459,23 @@ export default function ChatPanel({
           <p className="composer-voice-feedback" role="status">{voiceTranscript}</p>
         )}
       </div>
-      {geminiLive.voiceMode && (() => {
+      {live.voiceMode && (() => {
         const useSidePanel = Boolean(tools?.onOpenLive)
         if (useSidePanel && !tools?.livePanelTarget) return null
         const liveNode = (
           <Suspense fallback={null}>
-            <GeminiLiveOverlay
+            <LiveOverlay
               variant={useSidePanel ? 'panel' : 'overlay'}
-              status={
-                geminiLive.errorMessage
-                  ? 'error'
-                  : !geminiLive.isRecording
-                  ? 'connecting'
-                  : geminiLive.isPaused
-                  ? 'paused'
-                  : geminiLive.isSpeaking
-                  ? 'speaking'
-                  : geminiLive.voiceAwaitingResponse
-                  ? 'thinking'
-                  : 'listening'
-              }
-              userTranscript={geminiLive.userTranscript}
-              assistantTranscript={geminiLive.assistantTranscript}
-              isPaused={geminiLive.isPaused}
-              analyserRef={geminiLive.analyserRef}
-              onTogglePause={geminiLive.togglePause}
+              modeName={LIVE_MODE_NAMES[liveMode ?? 'geminiLive']}
+              status={resolveLiveStatus({ ...live, awaitingApproval: Boolean(pendingApproval) })}
+              activeTool={live.activeTool}
+              userTranscript={live.userTranscript}
+              assistantTranscript={live.assistantTranscript}
+              isPaused={live.isPaused}
+              analyserRef={live.analyserRef}
+              onTogglePause={live.togglePause}
               onEndCall={() => {
-                geminiLive.setVoiceMode(false)
+                live.setVoiceMode(false)
                 tools?.onCloseLive?.()
               }}
               voice={settingsConfig?.geminiLiveVoice || 'Puck'}
@@ -2487,7 +2484,7 @@ export default function ChatPanel({
               onApproval={onApproval}
               onChangeVoice={async (voiceName) => {
                 await onSetGeminiLiveVoice(voiceName)
-                geminiLive.restart()
+                live.restart()
               }}
             />
           </Suspense>

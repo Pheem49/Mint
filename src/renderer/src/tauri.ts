@@ -67,8 +67,7 @@ import type {
 } from '../shared/types'
 
 
-export type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
-import type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
+import type { LiveEvent, LiveStartOptions } from '../shared/live/session'
 
 const AUTH_TOKEN_KEY = 'mint_auth_token'
 
@@ -668,35 +667,34 @@ export const { sendChatMessage, streamChatMessage } = createConversationTranspor
 })
 
 /**
- * Starts a Gemini Live realtime voice session (beta, desktop-only). Returns a session id
- * used by `sendGeminiLiveAudioChunk`/`stopGeminiLiveSession`; `onEvent` receives audio
+ * Starts a Live session (beta). Returns a session id
+ * used by `sendLiveAudioChunk`/`stopLiveSession`; `onEvent` receives audio
  * replies, transcripts, and tool-call status for the lifetime of the session.
  */
-export async function startGeminiLiveSession(
-  onEvent: (event: GeminiLiveEvent) => void,
-  workspacePath?: string | null,
-  chatId?: string | null,
+export async function startLiveSession(
+  onEvent: (event: LiveEvent) => void,
+  { mode, workspacePath, chatId }: LiveStartOptions,
 ): Promise<string> {
   if (!isTauriRuntime()) {
-    throw new Error('Gemini Live voice mode is only available in the desktop app.')
+    throw new Error('Live is only available in the desktop app.')
   }
   const { invoke, Channel } = await import('@tauri-apps/api/core')
-  const channel = new Channel<GeminiLiveEvent>()
+  const channel = new Channel<LiveEvent>()
   channel.onmessage = onEvent
   return invoke<string>('start_gemini_live_session', {
-    request: { workspacePath, chatId },
+    request: { mode, workspacePath, chatId },
     onEvent: channel,
   })
 }
 
 /** Pushes a chunk of base64-encoded PCM16 (16kHz, mono) mic audio into a running session. */
-export async function sendGeminiLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
+export async function sendLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
   if (!isTauriRuntime()) return
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('send_gemini_live_audio_chunk', { sessionId, chunkBase64 })
 }
 
-export async function stopGeminiLiveSession(sessionId: string): Promise<void> {
+export async function stopLiveSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime()) return
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('stop_gemini_live_session', { sessionId })

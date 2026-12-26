@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-react'
-import { VoicePoweredOrb } from '../ui/voice-powered-orb'
-import { Button } from '../ui/button'
-import { ApprovalCard } from './ApprovalCard'
-import './GeminiLiveOverlay.css'
+import { VoicePoweredOrb } from '../components/ui/voice-powered-orb'
+import { Button } from '../components/ui/button'
+import { ApprovalCard } from '../components/chat/ApprovalCard'
+import type { LiveStatus } from './session'
+import './LiveOverlay.css'
 
-export interface GeminiLiveOverlayProps {
-  status: 'connecting' | 'listening' | 'speaking' | 'thinking' | 'paused' | 'error'
+export interface LiveOverlayProps {
+  /** The mode's name, shown under the generic Live title. */
+  modeName: string
+  status: LiveStatus
+  /** The tool running now, shown while `status` is `working`. */
+  activeTool?: string
   userTranscript: string
   assistantTranscript: string
   isPaused: boolean
@@ -21,15 +26,17 @@ export interface GeminiLiveOverlayProps {
   onApproval?: (approved: boolean, autoApprove?: boolean, answer?: string) => void
   variant?: 'overlay' | 'panel'
 }
-const STATUS_LABEL: Record<GeminiLiveOverlayProps['status'], string> = {
-  connecting: 'Connecting', listening: 'Listening', speaking: 'Speaking',
-  thinking: 'Thinking', paused: 'Microphone paused', error: 'Connection unavailable',
+const STATUS_LABEL: Record<LiveStatus, string> = {
+  connecting: 'Connecting', reconnecting: 'Reconnecting', listening: 'Listening', speaking: 'Speaking',
+  working: 'Working', approval: 'Approval needed', paused: 'Microphone paused', error: 'Connection unavailable',
 }
-const STATUS_HINT: Record<GeminiLiveOverlayProps['status'], string> = {
+const STATUS_HINT: Record<LiveStatus, string> = {
   connecting: 'Opening your microphone and Live session…',
+  reconnecting: 'Restoring the connection. Your conversation will continue.',
   listening: 'Speak naturally. Mint is listening.',
   speaking: 'Mint is speaking. You can interrupt at any time.',
-  thinking: 'Waiting for Mint’s response…',
+  working: 'You can keep talking while Mint works.',
+  approval: 'Review the request below. You can keep talking.',
   paused: 'Resume the microphone when you’re ready.',
   error: 'End this call and try again when you’re ready.',
 }
@@ -43,10 +50,10 @@ export function resolveLiveOverlayEscape(state: {
   return 'end_call'
 }
 
-export default function GeminiLiveOverlay({
-  status, userTranscript, assistantTranscript, isPaused, onTogglePause, onEndCall,
+export default function LiveOverlay({
+  modeName, status, activeTool, userTranscript, assistantTranscript, isPaused, onTogglePause, onEndCall,
   voice, voices, onChangeVoice, analyserRef, pendingApproval, onApproval, variant = 'overlay',
-}: GeminiLiveOverlayProps) {
+}: LiveOverlayProps) {
   const isPanel = variant === 'panel'
   const [voicePickerOpen, setVoicePickerOpen] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -107,19 +114,19 @@ export default function GeminiLiveOverlay({
       className={isPanel ? 'gemini-live-panel live-orb-dialog' : 'gemini-live-overlay live-orb-dialog'}
       role={isPanel ? 'region' : 'dialog'}
       aria-modal={isPanel ? undefined : 'true'}
-      aria-label="Gemini Live conversation"
+      aria-label={`Live conversation with ${modeName}`}
       data-status={status}
     >
       <div className="gemini-live-card">
         <header className="live-orb-header">
-          <span className="gemini-live-badge">Gemini Live</span>
+          <span className="gemini-live-badge">{modeName}</span>
           <h2>Live conversation</h2>
         </header>
         <div className="live-orb-stage">
-          <VoicePoweredOrb hue={0} animate={status !== 'paused' && status !== 'error'} enableVoiceControl={status === 'listening' || status === 'speaking' || status === 'thinking'} analyserRef={analyserRef ?? emptyAnalyser} />
+          <VoicePoweredOrb hue={0} animate={status !== 'paused' && status !== 'error'} enableVoiceControl={status === 'listening' || status === 'speaking' || status === 'working' || status === 'approval'} analyserRef={analyserRef ?? emptyAnalyser} />
         </div>
         <div className="live-orb-state">
-          <div className="gemini-live-status" role="status">{STATUS_LABEL[status]}</div>
+          <div className="gemini-live-status" role="status">{status === 'working' && activeTool ? `Running ${activeTool}` : STATUS_LABEL[status]}</div>
           <p>{STATUS_HINT[status]}</p>
         </div>
         <div className="gemini-live-transcript" aria-label="Conversation transcript" tabIndex={0}>

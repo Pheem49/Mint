@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Live orb regression</title></head>
 <body><button id="launcher">Live</button><div id="chat-host" style="position:absolute;left:80px;top:140px;width:260px;height:160px;transform:translateZ(0);overflow:hidden"><div id="root"></div></div><pre id="result">RUNNING</pre><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';
-import GeminiLiveOverlay from '../shared/components/chat/GeminiLiveOverlay';
+import LiveOverlay from '../shared/live/LiveOverlay';
 import {VoicePoweredOrb} from '../shared/components/ui/voice-powered-orb';
 import '@fontsource/prompt/400.css';import '@fontsource/prompt/500.css';
 import '../shared/theme/tokens.css';import '../src-web/css/app-shell.css';
@@ -13,7 +13,7 @@ const previousOverflow=document.body.style.overflow;
 const root=createRoot(document.getElementById('root'));
 const frames=new Map();let frameId=0;window.requestAnimationFrame=cb=>{frames.set(++frameId,cb);return frameId};window.cancelAnimationFrame=id=>frames.delete(id);
 const advance=()=>{for(let i=0;i<30;i++){const batch=[...frames.values()];frames.clear();batch.forEach(cb=>cb(performance.now()+i*16));}};
-const render=(status='listening')=>root.render(React.createElement(GeminiLiveOverlay,{status,isPaused:paused,userTranscript:'สวัสดี Mint',assistantTranscript:'Hello, how can I help?',voice,voices:['Puck','Kore'],analyserRef,onTogglePause:()=>{paused=!paused;render(paused?'paused':'listening')},onEndCall:()=>{ended=true;root.unmount()},onChangeVoice:v=>{voice=v;render()}}));
+const render=(status='listening')=>root.render(React.createElement(LiveOverlay,{modeName:'Gemini Live',status,isPaused:paused,userTranscript:'สวัสดี Mint',assistantTranscript:'Hello, how can I help?',voice,voices:['Puck','Kore'],analyserRef,onTogglePause:()=>{paused=!paused;render(paused?'paused':'listening')},onEndCall:()=>{ended=true;root.unmount()},onChangeVoice:v=>{voice=v;render()}}));
 try{
  if(location.search.includes('preview')){document.getElementById('result').style.display='none';document.getElementById('launcher').style.visibility='hidden'}
  document.getElementById('launcher').focus();render();await wait(400);advance();
@@ -42,7 +42,7 @@ try{
  let resolveMic;const stream={getTracks:()=>[{stop(){stream.stopped=true}}],stopped:false};navigator.mediaDevices.getUserMedia=()=>{micRequests++;return new Promise(r=>resolveMic=r)};
  const standalone=createRoot(document.getElementById('root'));standalone.render(React.createElement('div',{style:{width:200,height:200}},React.createElement(VoicePoweredOrb)));await wait(100);assert(micRequests===1,'standalone orb opens microphone once');standalone.unmount();resolveMic(stream);await wait(100);assert(stream.stopped,'late standalone permission releases microphone on unmount');assert(frames.size===0,'standalone orb releases RAF');
  const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){return type.startsWith('webgl')?null:original.call(this,type,...args)};
- const fallback=createRoot(document.getElementById('root'));fallback.render(React.createElement(GeminiLiveOverlay,{status:'error',isPaused:false,userTranscript:'',assistantTranscript:'Permission denied',voice:'Puck',voices:['Puck'],onTogglePause(){},onEndCall(){},onChangeVoice(){}}));await wait(100);assert(document.querySelector('.voice-powered-orb__fallback')&&document.querySelector('[aria-label="End Live conversation"]'),'graphics failure retains call status and end control');fallback.unmount();HTMLCanvasElement.prototype.getContext=original;
+ const fallback=createRoot(document.getElementById('root'));fallback.render(React.createElement(LiveOverlay,{modeName:'Gemini Live',status:'error',isPaused:false,userTranscript:'',assistantTranscript:'Permission denied',voice:'Puck',voices:['Puck'],onTogglePause(){},onEndCall(){},onChangeVoice(){}}));await wait(100);assert(document.querySelector('.voice-powered-orb__fallback')&&document.querySelector('[aria-label="End Live conversation"]'),'graphics failure retains call status and end control');fallback.unmount();HTMLCanvasElement.prototype.getContext=original;
  }
  document.getElementById('result').textContent='PASS\n'+results.join('\n');
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.message+'\n'+results.join('\n');}

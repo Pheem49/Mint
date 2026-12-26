@@ -277,9 +277,9 @@ export type RendererAdapter = MintPlatformApi & {
   listLinkedFolderNotes: RuntimeOperation
   readLinkedFolderNote: RuntimeOperation
   openLinkedFolderNote: RuntimeOperation
-  startGeminiLiveSession: RuntimeOperation
-  sendGeminiLiveAudioChunk: RuntimeOperation
-  stopGeminiLiveSession: RuntimeOperation
+  startLiveSession: RuntimeOperation
+  sendLiveAudioChunk: RuntimeOperation
+  stopLiveSession: RuntimeOperation
   generateVideo: RuntimeOperation
   getVideoGenProviders: RuntimeOperation
   convertFileSrc: RuntimeOperation
@@ -326,8 +326,8 @@ export const conversationPlatform = {
   saveInteractionAgentActivity: operation('saveInteractionAgentActivity'), streamChatMessage: operation('streamChatMessage'),
   cancelChatMessage: operation('cancelChatMessage'), submitToolApproval: operation('submitToolApproval'),
   listen: operation('listen'), readClipboardImage: operation('readClipboardImage'), getTtsUrls: operation('getTtsUrls'), speechRequest: operation('speechRequest'),
-  startGeminiLiveSession: operation('startGeminiLiveSession'), sendGeminiLiveAudioChunk: operation('sendGeminiLiveAudioChunk'),
-  stopGeminiLiveSession: operation('stopGeminiLiveSession'), listGitCheckpoints: operation('listGitCheckpoints'),
+  startLiveSession: operation('startLiveSession'), sendLiveAudioChunk: operation('sendLiveAudioChunk'),
+  stopLiveSession: operation('stopLiveSession'), listGitCheckpoints: operation('listGitCheckpoints'),
   rollbackGitCheckpoint: operation('rollbackGitCheckpoint'), undoGitCheckpoint: operation('undoGitCheckpoint'),
 }
 

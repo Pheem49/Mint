@@ -3,7 +3,7 @@ use crate::app::tray::install_tray;
 use crate::background::events::start_system_events;
 use crate::background::headless::start_headless_queue;
 use crate::commands::approvals::ApprovalsState;
-use crate::commands::voice::{GeminiLiveState, MicRecordingState};
+use crate::commands::voice::{LiveState, MicRecordingState};
 use crate::native::terminal::TerminalSessions;
 use crate::native::windows::{open_desktop_window, position_widget};
 use crate::{app, background, commands, native};
@@ -165,7 +165,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(CompanionNavigation::default())
         .manage(ApprovalsState::default())
-        .manage(GeminiLiveState::default())
+        .manage(LiveState::default())
         .manage(MicRecordingState::default())
         .manage(TerminalSessions::default())
         .manage(mint_core::avatar_bridge::AvatarBridge::new(

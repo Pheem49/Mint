@@ -239,6 +239,7 @@ pub(crate) async fn run_parallel_read_only_batch(
 // trait object is a single fixed type regardless of recursion depth, so it
 // doesn't hit that.
 
+#[cfg(test)]
 pub(crate) async fn execute_tool(
     root: &Path,
     config: &MintConfig,
@@ -804,10 +805,8 @@ async fn execute_tool_text(
     }
 }
 
-/// Bridge for callers outside this module (e.g. the Gemini Live realtime voice
-/// session) that receive an action name and raw JSON input rather than a parsed
-/// `AgentDecision`, and so can't construct one directly since its fields are
-/// private to this module.
+/// Lets tests outside this module run a tool from an action name and raw JSON input.
+#[cfg(test)]
 pub(crate) async fn execute_tool_from_json<Approve>(
     root: &Path,
     config: &MintConfig,
@@ -824,9 +823,35 @@ where
         action: action.to_string(),
         input: parse_tool_input(action, input)?,
     };
-    // No progress channel from the realtime voice session — tool-call
-    // activity isn't surfaced there the way it is in the CLI/GUI.
     execute_tool(root, config, &decision, chat_id, approve_cb, &mut |_| {}).await
+}
+
+/// Runs a tool from an action name and raw JSON input, keeping the images and status of its
+/// result. Used by Live, which reports tool activity through its own events instead of `AgentProgress`.
+pub(crate) async fn execute_tool_outcome_from_json(
+    root: &Path,
+    config: &MintConfig,
+    action: &str,
+    input: Value,
+    chat_id: &str,
+    call_id: &str,
+    approve: &mut (dyn FnMut(&AgentApproval) -> Result<ApprovalOutcome, String> + Send),
+) -> Result<crate::integrations::mcp_result::ToolOutcome, OrchestrationError> {
+    let decision = AgentDecision {
+        thought: String::new(),
+        action: action.to_string(),
+        input: parse_tool_input(action, input)?,
+    };
+    execute_tool_outcome(
+        root,
+        config,
+        &decision,
+        chat_id,
+        approve,
+        &mut |_| {},
+        call_id,
+    )
+    .await
 }
 
 #[cfg(test)]

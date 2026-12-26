@@ -667,7 +667,7 @@ export function createConversationLifecycle(
     getSnapshot: () => state,
     subscribe: (notify: () => void) => { subscribers.add(notify); return () => { subscribers.delete(notify) } },
     activate, refreshHistory, refreshSessions, syncHistory, loadOlder, sendPrompt, cancel,
-    receiveApproval, resolveApproval, clearHistory, selectProject, watch,
+    receiveApproval, withdrawApproval: removeApproval, resolveApproval, clearHistory, selectProject, watch,
     truncateFrom, resendFromInteraction,
     queuePrompt, removeQueuedPrompt, editQueuedPrompt, clearQueuedPrompts, setQueuePaused, resumeQueue, steerQueuedPrompt,
     appendInteraction: (row: Omit<InteractionMemory, 'chatId' | 'status'> & Partial<Pick<InteractionMemory, 'chatId' | 'status'>>) =>

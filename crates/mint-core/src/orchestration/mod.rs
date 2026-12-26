@@ -400,7 +400,7 @@ pub(super) fn is_observation_action(action: &str, command: &str) -> bool {
 
 // Full skill reads must reach the model exactly; other tools keep bounded output.
 // Large outputs (> 3,000 chars) are safely offloaded to .mint/scratch/tool_outputs/ when root is available.
-pub(super) fn model_tool_result(root: Option<&Path>, action: &str, result: &str) -> String {
+pub(crate) fn model_tool_result(root: Option<&Path>, action: &str, result: &str) -> String {
     if action == "read_file" && result.starts_with("[Loaded skill: ") {
         result.to_owned()
     } else {
@@ -442,7 +442,9 @@ pub use memory_skill::{
     compile_wiki_inbox, ingest_wiki_source, promote_wiki_inbox_item, run_wiki_lint,
 };
 pub use tools::execute_mod_requests;
+#[cfg(test)]
 pub(crate) use tools::execute_tool_from_json;
+pub(crate) use tools::execute_tool_outcome_from_json;
 use tools::*;
 use verification::*;
 use workspace_helpers::*;

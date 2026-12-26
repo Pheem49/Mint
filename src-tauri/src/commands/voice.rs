@@ -2,8 +2,7 @@ use crate::commands::approvals;
 use crate::commands::workspace::workspace_root;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use mint_core::{
-    GeminiLiveEvent, GeminiLiveHandle, MicRecordingHandle, load_config,
-    start_gemini_live_session as core_start_gemini_live_session,
+    LiveEvent, LiveMode, LiveSessionHandle, MicRecordingHandle, load_config, start_live_session,
     start_recording as core_start_mic_recording, stop_recording as core_stop_mic_recording,
     transcribe_recording as core_transcribe_mic_recording,
 };
@@ -14,8 +13,8 @@ use tauri::AppHandle;
 use tauri::ipc::Channel;
 
 #[derive(Default)]
-pub struct GeminiLiveState {
-    pub sessions: Mutex<HashMap<String, GeminiLiveHandle>>,
+pub struct LiveState {
+    pub sessions: Mutex<HashMap<String, LiveSessionHandle>>,
 }
 
 #[derive(Default)]
@@ -25,37 +24,41 @@ pub struct MicRecordingState {
 
 #[derive(serde::Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GeminiLiveStartRequest {
+pub(crate) struct LiveStartRequest {
     #[serde(default)]
     workspace_path: Option<String>,
     #[serde(default)]
     chat_id: Option<String>,
+    /// A `LiveMode` name; Gemini Live when absent.
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Starts a Gemini Live realtime voice session (beta, opt-in voice mode) and returns a
+/// Starts a Live session (beta, opt-in; the command names predate other modes) and returns a
 /// session id used by `send_gemini_live_audio_chunk`/`stop_gemini_live_session`. Session
 /// events (audio replies, transcripts, tool-call status) stream back through `on_event`.
-/// Tool calls triggered by voice go through the same approval flow as typed chat, reusing
-/// the existing `tool-approval-requested` event / `ApprovalsState` bridge.
+/// Tools triggered by voice use the same `ApprovalsState` as typed chat; their requests
+/// arrive as Live events.
 #[tauri::command]
 pub(crate) async fn start_gemini_live_session(
     app: AppHandle,
-    state: tauri::State<'_, GeminiLiveState>,
-    request: GeminiLiveStartRequest,
-    on_event: Channel<GeminiLiveEvent>,
+    state: tauri::State<'_, LiveState>,
+    request: LiveStartRequest,
+    on_event: Channel<LiveEvent>,
 ) -> Result<String, String> {
+    let mode = LiveMode::parse(request.mode.as_deref())?;
     let config = load_config().map_err(|error| error.to_string())?;
     let root = workspace_root(request.workspace_path.as_deref())?;
     let chat_id = request.chat_id.unwrap_or_default();
-    let session_id = format!("gemini-live-{}", COUNTER.fetch_add(1, Ordering::SeqCst));
+    let session_id = format!("live-{}", COUNTER.fetch_add(1, Ordering::SeqCst));
 
-    let approve_cb = approvals::callback(app.clone(), chat_id.clone());
+    let approve_cb = approvals::live_callback(app, on_event.clone());
 
-    let handle = core_start_gemini_live_session(config, root, chat_id, approve_cb, move |event| {
+    let handle = start_live_session(mode, config, root, chat_id, approve_cb, move |event| {
         let _ = on_event.send(event);
-    });
+    })?;
 
     state
         .sessions
@@ -67,7 +70,7 @@ pub(crate) async fn start_gemini_live_session(
 
 #[tauri::command]
 pub(crate) async fn send_gemini_live_audio_chunk(
-    state: tauri::State<'_, GeminiLiveState>,
+    state: tauri::State<'_, LiveState>,
     session_id: String,
     chunk_base64: String,
 ) -> Result<(), String> {
@@ -77,13 +80,13 @@ pub(crate) async fn send_gemini_live_audio_chunk(
     let sessions = state.sessions.lock().map_err(|e| e.to_string())?;
     let handle = sessions
         .get(&session_id)
-        .ok_or_else(|| "Gemini Live session not found".to_string())?;
+        .ok_or_else(|| "Live session not found".to_string())?;
     handle.push_audio(pcm)
 }
 
 #[tauri::command]
 pub(crate) async fn stop_gemini_live_session(
-    state: tauri::State<'_, GeminiLiveState>,
+    state: tauri::State<'_, LiveState>,
     session_id: String,
 ) -> Result<(), String> {
     state

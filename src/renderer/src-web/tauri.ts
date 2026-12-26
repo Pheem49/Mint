@@ -39,8 +39,7 @@ import type {
 } from '../shared/types'
 
 
-export type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
-import type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
+import type { LiveEvent, LiveStartOptions } from '../shared/live/session'
 
 
 export const isTauriRuntime = () => (
@@ -774,51 +773,50 @@ export async function getTtsUrls(text: string): Promise<TtsUrl[]> {
 
 // Gemini Live has no Tauri IPC to ride on in the browser build, so it talks directly to a
 // WebSocket route on the local API server (crates/mint-core/src/api_server.rs, "/api/gemini-live"),
-// which bridges to the same gemini_live::start_session used by the desktop build.
-const geminiLiveSockets = new Map<string, WebSocket>()
+// which bridges to the same Live session the desktop build uses.
+const liveSockets = new Map<string, WebSocket>()
 
-function geminiLiveWsUrl(params: URLSearchParams): string {
+function liveWsUrl(params: URLSearchParams): string {
   const wsBase = getLocalApiBase().replace(/^http/, 'ws')
   return `${wsBase}/gemini-live?${params.toString()}`
 }
 
 /**
- * Starts a Gemini Live realtime voice session (beta). Returns a session id used by
- * `sendGeminiLiveAudioChunk`/`stopGeminiLiveSession`; `onEvent` receives audio replies,
+ * Starts a Live session (beta). Returns a session id used by
+ * `sendLiveAudioChunk`/`stopLiveSession`; `onEvent` receives audio replies,
  * transcripts, and tool-call status for the lifetime of the session.
  */
-export async function startGeminiLiveSession(
-  onEvent: (event: GeminiLiveEvent) => void,
-  workspacePath?: string | null,
-  chatId?: string | null,
+export async function startLiveSession(
+  onEvent: (event: LiveEvent) => void,
+  { mode, workspacePath, chatId }: LiveStartOptions,
 ): Promise<string> {
-  const params = new URLSearchParams()
+  const params = new URLSearchParams({ mode })
   const token = getStoredAuthToken()
   if (token) params.set('token', token)
   if (workspacePath) params.set('workspacePath', workspacePath)
   if (chatId) params.set('chatId', chatId)
 
-  const sessionId = `gemini-live-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  const ws = new WebSocket(geminiLiveWsUrl(params))
+  const sessionId = `live-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const ws = new WebSocket(liveWsUrl(params))
 
   return new Promise((resolve, reject) => {
     let opened = false
     ws.onopen = () => {
       opened = true
-      geminiLiveSockets.set(sessionId, ws)
+      liveSockets.set(sessionId, ws)
       resolve(sessionId)
     }
     ws.onmessage = (event) => {
       try {
-        onEvent(JSON.parse(event.data as string) as GeminiLiveEvent)
+        onEvent(JSON.parse(event.data as string) as LiveEvent)
       } catch (error) {
-        console.error('Failed to parse Gemini Live event', error)
+        console.error('Failed to parse Live event', error)
       }
     }
     ws.onclose = () => {
-      geminiLiveSockets.delete(sessionId)
+      liveSockets.delete(sessionId)
       if (!opened) {
-        reject(new Error('Failed to connect to Gemini Live (check your Gemini API key and sign-in status).'))
+        reject(new Error('Failed to connect to Live. Check that Mint is running and that you are signed in.'))
       } else {
         // Safety net for abnormal drops — the server also sends an explicit
         // {"type":"closed"} message on a clean shutdown, so this may fire twice;
@@ -833,16 +831,16 @@ export async function startGeminiLiveSession(
 }
 
 /** Pushes a chunk of base64-encoded PCM16 (16kHz, mono) mic audio into a running session. */
-export async function sendGeminiLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
-  const ws = geminiLiveSockets.get(sessionId)
+export async function sendLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
+  const ws = liveSockets.get(sessionId)
   if (!ws || ws.readyState !== WebSocket.OPEN) return
   ws.send(JSON.stringify({ type: 'audio', data: chunkBase64 }))
 }
 
-export async function stopGeminiLiveSession(sessionId: string): Promise<void> {
-  const ws = geminiLiveSockets.get(sessionId)
+export async function stopLiveSession(sessionId: string): Promise<void> {
+  const ws = liveSockets.get(sessionId)
   if (!ws) return
-  geminiLiveSockets.delete(sessionId)
+  liveSockets.delete(sessionId)
   ws.close()
 }
 
