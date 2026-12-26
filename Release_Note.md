@@ -28,6 +28,9 @@ Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.co
 
 ## 🐛 Fixes
 - **Live calls:** the call shows "Listening" as soon as it is ready instead of "Thinking" until the first reply, pausing the microphone mid-sentence no longer leaves Mint waiting for the rest, and an error keeps its reason instead of "Live connection closed" (`useLiveSession.ts`, `shared/live/session.ts`).
+- **Desktop UI:** a calmer title bar. The Back and Forward arrows dim when there is nowhere to go, the Tools button matches its neighbours, window buttons show their circle on hover, and the duplicate Workspace button is gone; Workspace stays in the sidebar (`DesktopTitlebar.tsx`, `historyPosition.ts`).
+- **Desktop UI:** the sign-in and loading screens now have the title bar, so the window can be moved, resized, minimized and closed before signing in (`AuthGate.tsx`, `DesktopWindow.tsx`).
+- **Web UI and Desktop UI:** Skills, MCP servers, Scheduled tasks, Linked folders and Code hub no longer slide under the sidebar in windows narrower than about 1,700px (`app-shell.css`).
 - **Spotlight (Mint Desktop):** it now takes the keyboard as soon as it opens, and closes with Esc, `Alt+Space`, its `esc` button or a click anywhere else. It also has a new look, opens in the upper middle of the current screen, and no longer shows a dark box around it in the Studio theme (`native/windows.rs`, `SpotlightWindow.tsx`, `spotlight.css`).
 - **Silent Live calls on Bluetooth (Linux):** Mint Desktop now plays Live replies through PipeWire when it is available, so they are heard on Bluetooth headphones instead of the call running silently (`src-tauri/src/app/lifecycle.rs`).
 - **Plan checklist on every surface:** a finished plan folds with its turn and leaves a count such as `📋 5/5`; a plan with open or failed tasks stays in view above the reply, and no longer splits the folded tools in the TUI (`chat_tui/state.rs`, `AgentActivityDrawer.tsx`, `PlanChecklistWidget.tsx`).

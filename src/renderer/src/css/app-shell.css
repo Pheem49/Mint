@@ -462,6 +462,19 @@ h1 {
 .assistant-workspace.workspace-open[data-workspace-stacked="true"] {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 0.4fr) minmax(0, 0.6fr);
+/* Skills, MCP servers, Scheduled tasks, Linked folders and Code hub: the
+   sidebar floats over the page, so leave room for it. */
+@media (min-width: 761px) {
+  .web-view-scroll {
+    margin-left: var(--sidebar-expanded-width);
+    transition: margin-left 0.22s ease;
+  }
+
+  .app-body.sidebar-collapsed .web-view-scroll {
+    margin-left: var(--sidebar-collapsed-width);
+  }
+}
+
   gap: 0;
 }
 
@@ -757,6 +770,7 @@ h1 {
 .assistant-workspace.chat-only .conversation-panel.is-empty {
   grid-template-rows: auto minmax(0, 1fr) auto;
   align-content: stretch;
+    transform: translateY(-50%);
   justify-content: stretch;
   width: min(840px, calc(100% - 64px));
   margin: 0 auto;
@@ -789,7 +803,7 @@ h1 {
 
   .conversation-panel.is-empty .empty-chat-prompt {
     position: absolute;
-    top: -100%;
+    top: calc(100% + 16px - 50vh);
     right: 0;
     left: 0;
     margin: 0;

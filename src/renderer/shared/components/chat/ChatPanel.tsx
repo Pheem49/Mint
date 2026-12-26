@@ -62,6 +62,7 @@ import { ModsPanel } from '../extensions/ModsPanel'
 import type { ToolSurface } from '../workspace/ToolSurfacePage'
 import { WORKSPACE_PATH_MIME, WORKSPACE_FILE_MIME, WORKSPACE_IMAGE_MIME, isImageFileName, resolveImageToDataUri, formatWorkspaceReference } from '../../utils/workspaceDrag'
 import QueuedMessagesBanner from './QueuedMessagesBanner'
+import { Mintlet } from '../mascot/Mintlet'
 import '../../css/thinking-status.css'
 import '../../css/slash-choice.css'
 import { formatDurationText } from '../../utils/agentActivity'
@@ -2029,7 +2030,10 @@ export default function ChatPanel({
         )}
         {isEmptyChat && (
           <div className="empty-chat-prompt-wrap">
-            <div className="empty-chat-prompt">Mint Agent is ready to work</div>
+            <div className="empty-chat-prompt">
+              <Mintlet />
+              Mint Agent is ready to work
+            </div>
             {projectName && (
               <div className="empty-chat-project-badge">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

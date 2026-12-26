@@ -5,6 +5,8 @@ import ModalErrorBoundary from '../shared/components/app/ModalErrorBoundary'
 import { ErrorRecovery } from '../shared/components/ui/error-recovery'
 import { lazyWithRetry, scheduleIdlePreload } from '../shared/utils/lazyWithRetry'
 import { listen } from './tauri'
+// The sign-in screen draws the title bar before the dashboard styles load.
+import './css/desktop-tools.css'
 
 const SettingsWindow = lazyWithRetry(() => import('./components/SettingsWindow'))
 const SpotlightWindow = lazy(() => import('./components/SpotlightWindow'))

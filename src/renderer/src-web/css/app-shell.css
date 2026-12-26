@@ -446,6 +446,19 @@ h1 {
   max-width: 100%;
 }
 
+/* Skills, MCP servers, Scheduled tasks, Linked folders and Code hub: the
+   sidebar floats over the page, so leave room for it. */
+@media (min-width: 761px) {
+  .web-view-scroll {
+    margin-left: var(--sidebar-expanded-width);
+    transition: margin-left 0.22s ease;
+  }
+
+  .app-body.sidebar-collapsed .web-view-scroll {
+    margin-left: var(--sidebar-collapsed-width);
+  }
+}
+
 .app-body.sidebar-collapsed .assistant-workspace {
   margin-left: calc(var(--sidebar-collapsed-width) + var(--sidebar-content-gap));
 }

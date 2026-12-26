@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { useHistoryPosition } from '../../utils/historyPosition'
 import { useWorkspaceUndo } from '../../workspaceUndo'
+import { useDesktopWindow, WindowControls, WindowResizeHandles } from './DesktopWindow'
 import ToolsPanelToggle from '../workspace/ToolsPanelToggle'
-
-type ResizeDirection = 'East' | 'North' | 'NorthEast' | 'NorthWest' | 'South' | 'SouthEast' | 'SouthWest' | 'West'
 
 type MenuName = 'File' | 'Edit' | 'View' | 'Help'
 
@@ -29,7 +29,6 @@ interface DesktopTitlebarProps {
 }
 
 const MENU_NAMES: MenuName[] = ['File', 'Edit', 'View', 'Help']
-const RESIZE_DIRECTIONS: ResizeDirection[] = ['NorthWest', 'North', 'NorthEast', 'West', 'East', 'SouthWest', 'South', 'SouthEast']
 
 export default function DesktopTitlebar({
   sidebarCollapsed,
@@ -53,8 +52,8 @@ export default function DesktopTitlebar({
   onRefreshWorkspace,
 }: DesktopTitlebarProps) {
   const [openMenu, setOpenMenu] = useState<MenuName | null>(null)
-  const [isMaximized, setIsMaximized] = useState(false)
-  const [isFullscreen, setIsFullscreen] = useState(false)
+  const { canGoBack, canGoForward } = useHistoryPosition()
+  const { isMaximized, isFullscreen, setIsFullscreen, toggleMaximize: toggleMaximizeWindow } = useDesktopWindow()
   const [zoom, setZoom] = useState(() => Number(window.localStorage.getItem('mint:ui-zoom')) || 1)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [hasEditableFocus, setHasEditableFocus] = useState(false)
@@ -65,59 +64,6 @@ export default function DesktopTitlebar({
   const undoErrorHandler = useRef(onWorkspaceUndoError)
   undoErrorHandler.current = onWorkspaceUndoError
   useEffect(() => { if (history.error) undoErrorHandler.current(history.error) }, [history.error])
-
-  useEffect(() => {
-    let mounted = true
-    let unlistenResize: (() => void) | undefined
-    void import('@tauri-apps/api/window')
-      .then(async ({ getCurrentWindow }) => {
-        const currentWindow = getCurrentWindow()
-        const syncWindowState = async () => {
-          const [maximized, fullscreen] = await Promise.all([currentWindow.isMaximized(), currentWindow.isFullscreen()])
-          if (mounted) {
-            setIsMaximized(maximized)
-            setIsFullscreen(fullscreen)
-          }
-        }
-        await syncWindowState()
-        const unlisten = await currentWindow.onResized(() => {
-          void syncWindowState()
-        })
-        if (mounted) {
-          unlistenResize = unlisten
-        } else {
-          unlisten()
-        }
-      })
-      .catch(() => {})
-    return () => {
-      mounted = false
-      unlistenResize?.()
-    }
-  }, [])
-
-  useEffect(() => {
-    document.documentElement.dataset.windowMaximized = String(isMaximized || isFullscreen)
-    return () => {
-      delete document.documentElement.dataset.windowMaximized
-    }
-  }, [isMaximized, isFullscreen])
-
-  const minimizeWindow = () => {
-    void import('@tauri-apps/api/window')
-      .then(({ getCurrentWindow }) => getCurrentWindow().minimize())
-      .catch((error) => console.error('Failed to minimize Mint window:', error))
-  }
-
-  const toggleMaximizeWindow = () => {
-    void import('@tauri-apps/api/window')
-      .then(async ({ getCurrentWindow }) => {
-        const currentWindow = getCurrentWindow()
-        await currentWindow.toggleMaximize()
-        setIsMaximized(await currentWindow.isMaximized())
-      })
-      .catch((error) => console.error('Failed to toggle Mint window size:', error))
-  }
 
   const toggleFullscreenWindow = () => {
     void import('@tauri-apps/api/window')
@@ -160,12 +106,6 @@ export default function DesktopTitlebar({
     } catch (error) {
       console.warn('Failed to paste clipboard text:', error)
     }
-  }
-
-  const startResize = (direction: ResizeDirection) => {
-    void import('@tauri-apps/api/window')
-      .then(({ getCurrentWindow }) => getCurrentWindow().startResizeDragging(direction))
-      .catch((error) => console.error('Failed to start Mint window resize:', error))
   }
 
   useEffect(() => {
@@ -282,10 +222,10 @@ export default function DesktopTitlebar({
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16"/></svg>
         </button>
-        <button className="mint-titlebar-icon-button" type="button" aria-label="Go back" title="Go back" disabled={window.history.length <= 1} onClick={() => window.history.back()}>
+        <button className="mint-titlebar-icon-button" type="button" aria-label="Go back" title="Go back" disabled={!canGoBack} onClick={() => window.history.back()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7M8 12h12"/></svg>
         </button>
-        <button className="mint-titlebar-icon-button" type="button" aria-label="Go forward" title="Go forward" onClick={() => window.history.forward()}>
+        <button className="mint-titlebar-icon-button" type="button" aria-label="Go forward" title="Go forward" disabled={!canGoForward} onClick={() => window.history.forward()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7M16 12H4"/></svg>
         </button>
         <span className="mint-titlebar-divider" aria-hidden="true" />
@@ -322,23 +262,8 @@ export default function DesktopTitlebar({
           aria-hidden="true"
           onDoubleClick={toggleMaximizeWindow}
         />
-        <button className="mint-titlebar-icon-button" type="button" aria-label="Show workspace" title="Show workspace" aria-pressed={workspaceActive} onClick={onShowWorkspace}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h6l1.7 2H20v9.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 6.5v-1a2 2 0 0 1 2-2h4l1.7 2H18a2 2 0 0 1 2 2v1"/></svg>
-        </button>
         <ToolsPanelToggle className="mint-titlebar-icon-button mint-tools-panel-toggle" open={toolsPanelOpen} count={backgroundTaskCount} onToggle={onToggleToolsPanel} />
-        <div className="mint-titlebar-window-controls">
-          <button type="button" className="mint-window-control" aria-label="Minimize window" title="Minimize" onClick={minimizeWindow}>
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg>
-          </button>
-          <button type="button" className="mint-window-control" aria-label={isMaximized ? 'Restore window' : 'Maximize window'} title={isMaximized ? 'Restore' : 'Maximize'} onClick={toggleMaximizeWindow}>
-            <svg viewBox="0 0 12 12" aria-hidden="true">
-              {isMaximized ? <><path d="M4 2.5h5.5V8"/><path d="M8 4H2.5v5.5H8z"/></> : <rect x="2.5" y="2.5" width="7" height="7" rx="0.7"/>}
-            </svg>
-          </button>
-          <button type="button" className="mint-window-control is-close" aria-label="Close window" title="Close" onClick={() => window.api.closeWindow()}>
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6m0-6L3 9"/></svg>
-          </button>
-        </div>
+        <WindowControls isMaximized={isMaximized} onToggleMaximize={toggleMaximizeWindow} />
       </header>
       {shortcutsOpen && (
         <div className="mint-shortcuts-backdrop" role="presentation" onMouseDown={() => setShortcutsOpen(false)}>
@@ -357,19 +282,7 @@ export default function DesktopTitlebar({
           </section>
         </div>
       )}
-      <div className="mint-window-resize-handles" aria-hidden="true">
-        {RESIZE_DIRECTIONS.map((direction) => (
-          <span
-            key={direction}
-            className={`mint-window-resize-handle is-${direction.toLowerCase()}`}
-            onMouseDown={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              startResize(direction)
-            }}
-          />
-        ))}
-      </div>
+      <WindowResizeHandles />
     </>
   )
 }

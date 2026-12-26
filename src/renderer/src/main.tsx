@@ -9,8 +9,10 @@ import {
   checkoutRemoteGitBranch, createGitBranch, createWorkspaceFile, createWorkspaceFolder,
   deleteWorkspaceItem, moveWorkspaceItem, startHtmlPreview, listWorkspaceHistory, undoWorkspaceAction, getGitBranchInfo, getGitGraph, getWorkspaceGitDiff, getWorkspaceSnapshot, switchGitBranch,
 } from './tauri'
+import { installHistoryPosition } from '@shared/utils/historyPosition'
 import { installRendererPlatform, installWorkspacePlatform } from '@shared/platform'
 
+installHistoryPosition()
 installTauriAdapters()
 installRendererPlatform(tauriPlatform)
 installWorkspacePlatform({
