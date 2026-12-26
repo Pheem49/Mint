@@ -1653,6 +1653,11 @@ export async function createWorkspaceFile(operation: import('../shared/types').W
   return invoke('create_workspace_file', { operation })
 }
 
+export async function saveWorkspaceFile(root: string, path: string, content: string, expected: string): Promise<import('../shared/types').SaveFileOutcome> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('save_workspace_file', { root, path, content, expected })
+}
+
 export async function createWorkspaceFolder(operation: import('../shared/types').WorkspaceOperation): Promise<import('../shared/types').WorkspaceSnapshot> {
   if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) throw new Error('Workspace folders are only available in the desktop app.')
   const { invoke } = await import('@tauri-apps/api/core')
@@ -2700,6 +2705,7 @@ const _apiCheck: MintPlatformApi = {
   checkoutRemoteGitBranch,
   getGitGraph,
   createWorkspaceFile,
+  saveWorkspaceFile,
   createWorkspaceFolder,
   deleteWorkspaceItem,
   moveWorkspaceItem,

@@ -280,6 +280,9 @@ export interface WorkspaceTreeEntry {
   /** Entries of a very large folder that were left out of `children`. */
   hidden?: number
 }
+/** `content` is the text now on disk, whether it was saved or someone else's. */
+export interface SaveFileOutcome { status: 'saved' | 'conflict'; content: string }
+
 export interface WorkspaceSnapshot { path: string; tree: WorkspaceTreeEntry; git: GitBranchInfo; revision: number }
 export interface WorkspaceMediaSource { url: string; fallbackUrl?: string; mimeType: string; byteLength?: number; objectUrl?: boolean; range?: boolean }
 export interface WorkspaceOperation { root: string; relativePath: string; revision: number }

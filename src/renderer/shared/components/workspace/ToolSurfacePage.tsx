@@ -7,6 +7,7 @@ import { Folder, ListTodo, Mic, Paperclip, Puzzle, Gauge, Image as ImageIcon, La
 import { WORKSPACE_FILE_MIME, parseWorkspaceFileDrag, setWorkspaceDragData, type WorkspaceFileDrag } from '../../utils/workspaceDrag'
 import type { PlanSurfaceStatus } from './PlanViewerPanel'
 import FilesSurface from './FilesSurface'
+import { draftKey, useFileDrafts } from '../../utils/fileDrafts'
 
 const TerminalDock = lazy(() => import('./TerminalDock'))
 
@@ -139,6 +140,7 @@ export default function ToolSurfacePage({
 }: Props) {
   const active = open ? surfaces.find((surface) => surface.id === activeSurfaceId) ?? surfaces[0] ?? null : null
   const filesSurface = !open ? undefined : surfaces.find((surface): surface is Extract<ToolSurface, { kind: 'files' }> => surface.kind === 'files')
+  const drafts = useFileDrafts()
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [tabsSwitcherOpen, setTabsSwitcherOpen] = useState(false)
   const [tabsSwitcherAlignRight, setTabsSwitcherAlignRight] = useState(false)
@@ -583,6 +585,7 @@ export default function ToolSurfacePage({
                     >
                       <span className={`tool-surface-tab-icon is-${surface.kind}`} aria-hidden="true">{surfaceIcon(surface)}</span>
                       <span className="tool-surface-tab-title">{surface.title}</span>
+                      {'artifact' in surface && surface.artifact && drafts.has(draftKey(surface.artifact.workspacePath ?? (workspacePath || undefined), surface.artifact.path)) && <span className="file-unsaved-dot" role="img" aria-label="Unsaved changes" title="Unsaved changes" />}
                     </button>
                     <button type="button" className="tool-surface-tab-close" onClick={() => onClose(surface.id)} aria-label={`Close ${surface.title}`} title="Close">×</button>
                   </div>

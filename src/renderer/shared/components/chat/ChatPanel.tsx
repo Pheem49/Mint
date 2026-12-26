@@ -2607,7 +2607,6 @@ export default function ChatPanel({
                   artifact={activeArtifact}
                   onClose={() => setActiveArtifact(null)}
                   workspacePath={workspacePath}
-                  onArtifactChange={(updated) => setActiveArtifact(updated)}
                   onRequestCanvasEdit={(req) => {
                     onSetMessage(
                       `Edit \`${req.path}\` (lines ${req.startLine}-${req.endLine}): ${req.instruction}\n\n\`\`\`\n${req.selectedText}\n\`\`\``,

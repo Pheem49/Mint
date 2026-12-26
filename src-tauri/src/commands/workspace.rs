@@ -109,6 +109,26 @@ pub(crate) async fn create_workspace_file(
 }
 
 #[tauri::command]
+pub(crate) async fn save_workspace_file(
+    root: String,
+    path: String,
+    content: String,
+    expected: String,
+) -> Result<mint_core::workspace::SaveOutcome, String> {
+    tokio::task::spawn_blocking(move || {
+        mint_core::workspace::save_file(
+            std::path::Path::new(&root),
+            &path,
+            &content,
+            &expected,
+            &load_config().map_err(|error| error.to_string())?,
+        )
+    })
+    .await
+    .map_err(|error| format!("file save task failed: {error}"))?
+}
+
+#[tauri::command]
 pub(crate) async fn create_workspace_folder(
     operation: mint_core::workspace::WorkspaceOperation,
 ) -> Result<mint_core::workspace::WorkspaceSnapshot, String> {

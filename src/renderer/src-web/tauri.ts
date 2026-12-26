@@ -2213,6 +2213,19 @@ export async function createWorkspaceFile(operation: import('../shared/types').W
   return invoke('create_workspace_file', { operation })
 }
 
+export async function saveWorkspaceFile(root: string, path: string, content: string, expected: string): Promise<import('../shared/types').SaveFileOutcome> {
+  if (!isTauriRuntime()) {
+    const response = await authFetch(`${getLocalApiBase()}/file/save`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root, path, content, expected }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data) throw new Error(data?.message || data?.error || 'Failed to save the file.')
+    return data
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('save_workspace_file', { root, path, content, expected })
+}
+
 export async function createWorkspaceFolder(operation: import('../shared/types').WorkspaceOperation): Promise<import('../shared/types').WorkspaceSnapshot> {
   if (typeof window === 'undefined' || !isTauriRuntime()) throw new Error('Workspace folders are only available in the desktop app.')
   const { invoke } = await import('@tauri-apps/api/core')
@@ -2861,6 +2874,7 @@ const _apiCheck: MintPlatformApi = {
   checkoutRemoteGitBranch,
   getGitGraph,
   createWorkspaceFile,
+  saveWorkspaceFile,
   createWorkspaceFolder,
   deleteWorkspaceItem,
   moveWorkspaceItem,

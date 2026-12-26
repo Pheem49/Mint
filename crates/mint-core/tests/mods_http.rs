@@ -46,6 +46,7 @@ impl Server {
             .args(["--exact", "mods_http_worker", "--nocapture"])
             .env("MINT_MOD_HTTP_ADDRESS", address.to_string())
             .env("MINT_CONFIG_PATH", root.join("config.json"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
             .current_dir(&root)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -212,4 +213,25 @@ fn hidden_mods_use_the_shared_desktop_web_operations_for_import_and_tests() {
     assert!(status.contains("200"), "{report}");
     assert_eq!(report["testReport"]["failed"], 0);
     assert_eq!(report["testReport"]["passed"], 1);
+}
+#[test]
+fn http_file_save_writes_once_and_reports_conflicts() {
+    let server = Server::start();
+    let file = server.root.join("note.txt");
+    std::fs::write(&file, "one").unwrap();
+    let save = |content: &str, path: &str| {
+        server.post(
+            "/api/file/save",
+            json!({"root":server.root,"path":path,"content":content,"expected":"one"}),
+        )
+    };
+    let (status, outcome) = save("two", "note.txt");
+    assert!(status.contains("200"));
+    assert_eq!(outcome, json!({"status":"saved","content":"two"}));
+    let (status, outcome) = save("three", "note.txt");
+    assert!(status.contains("200"));
+    assert_eq!(outcome, json!({"status":"conflict","content":"two"}));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+    let (status, _) = save("x", "../escape.txt");
+    assert!(status.contains("400"));
 }

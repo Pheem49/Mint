@@ -271,6 +271,7 @@ pub fn run() {
             commands::workspace::get_git_graph,
             commands::workspace::get_workspace_git_diff,
             commands::workspace::create_workspace_file,
+            commands::workspace::save_workspace_file,
             commands::workspace::create_workspace_folder,
             commands::workspace::delete_workspace_item,
             commands::workspace::move_workspace_item,

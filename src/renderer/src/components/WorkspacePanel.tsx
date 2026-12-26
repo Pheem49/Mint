@@ -8,6 +8,7 @@ import WorkspacePreviewActions from '@shared/components/workspace/WorkspacePrevi
 import { WorkspaceSnapshotReader } from '@shared/utils/workspaceSnapshot'
 import { detectArtifactType } from '@shared/utils/artifacts'
 import { workspacePlatform } from '@shared/platform'
+import { draftKey, useFileDrafts } from '@shared/utils/fileDrafts'
 import { announceWorkspaceChange, useWorkspaceUndo } from '@shared/workspaceUndo'
 import { normalizeWorkspacePath } from '@shared/utils/workspaces'
 import { WORKSPACE_FILE_MIME, setWorkspaceDragData } from '@shared/utils/workspaceDrag'
@@ -125,6 +126,7 @@ const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>(functi
     pendingFocus.current = null
     row.focus({ preventScroll: true })
   }
+  const drafts = useFileDrafts()
   const focusRow = (index: number) => {
     pendingFocus.current = index
     setHeld(rows[index].entry.path)
@@ -209,6 +211,7 @@ const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>(functi
               {icon ? <img src={icon} alt="" draggable={false} /> : isDirectory ? '' : FILE_LABEL[fileExtension] || ''}
             </span>
             <span className="workspace-tree-name">{entry.name}</span>
+            {!isDirectory && drafts.has(draftKey(workspacePath, entry.path)) && <span className="file-unsaved-dot" role="img" aria-label="Unsaved changes" title="Unsaved changes" />}
           </button>
         )
       })}

@@ -626,6 +626,44 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
             }
         }
 
+        ("POST", "/api/file/save") => {
+            #[derive(Deserialize)]
+            struct SaveFileRequest {
+                root: String,
+                path: String,
+                content: String,
+                expected: String,
+            }
+            let result = (|| -> Result<_, String> {
+                let request: SaveFileRequest =
+                    serde_json::from_str(body).map_err(|e| e.to_string())?;
+                if request.root.trim().is_empty() {
+                    return Err("Workspace root is required".into());
+                }
+                let config = load_config().map_err(|e| e.to_string())?;
+                crate::workspace::save_file(
+                    std::path::Path::new(&request.root),
+                    &request.path,
+                    &request.content,
+                    &request.expected,
+                    &config,
+                )
+            })();
+            match result {
+                Ok(outcome) => {
+                    send_json_response(socket, "200 OK", &json!(outcome).to_string()).await
+                }
+                Err(message) => {
+                    send_json_response(
+                        socket,
+                        "400 Bad Request",
+                        &json!({ "message": message }).to_string(),
+                    )
+                    .await
+                }
+            }
+        }
+
         ("GET", "/api/models") => {
             // Query params: provider=<id>&apiKey=<key>&baseUrl=<url>&authMethod=<m>&refresh=1
             let provider = query

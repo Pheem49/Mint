@@ -1236,6 +1236,8 @@
   white-space: nowrap;
 }
 
+.workspace-tree-row > .file-unsaved-dot { grid-row: 1; grid-column: 4; margin: 0; }
+
 .workspace-tree-empty {
   max-width: 48ch;
   padding: 18px 12px;

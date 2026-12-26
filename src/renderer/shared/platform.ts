@@ -208,6 +208,8 @@ export interface MintPlatformApi extends CoopTransport, SubagentLiveTransport {
   checkoutRemoteGitBranch(workspacePath: string, remoteBranch: string, confirmedDirtyWorkspace?: boolean): Promise<GitBranchChangeOutcome>
   getGitGraph(workspacePath: string): Promise<string[]>
   createWorkspaceFile(operation: WorkspaceOperation): Promise<import('./types').WorkspaceSnapshot>
+  /** Save text over `expected`; when the file holds something else, nothing is written. */
+  saveWorkspaceFile(root: string, path: string, content: string, expected: string): Promise<import('./types').SaveFileOutcome>
   createWorkspaceFolder(operation: WorkspaceOperation): Promise<import('./types').WorkspaceSnapshot>
   deleteWorkspaceItem(operation: WorkspaceOperation): Promise<import('./types').WorkspaceSnapshot>
   moveWorkspaceItem(operation: WorkspaceOperation, destination: string): Promise<import('./types').WorkspaceSnapshot>
@@ -246,6 +248,7 @@ export type WorkspacePlatform = Pick<
   | 'getGitGraph'
   | 'createWorkspaceFile'
   | 'createWorkspaceFolder'
+  | 'saveWorkspaceFile'
   | 'deleteWorkspaceItem'
   | 'moveWorkspaceItem'
   | 'startHtmlPreview'
@@ -715,6 +718,7 @@ export const workspacePlatform: WorkspacePlatform = {
   checkoutRemoteGitBranch: (...args) => requireWorkspacePlatform().checkoutRemoteGitBranch(...args),
   getGitGraph: (...args) => requireWorkspacePlatform().getGitGraph(...args),
   createWorkspaceFile: (...args) => requireWorkspacePlatform().createWorkspaceFile(...args),
+  saveWorkspaceFile: (...args) => requireWorkspacePlatform().saveWorkspaceFile(...args),
   createWorkspaceFolder: (...args) => requireWorkspacePlatform().createWorkspaceFolder(...args),
   deleteWorkspaceItem: (...args) => requireWorkspacePlatform().deleteWorkspaceItem(...args),
   moveWorkspaceItem: (...args) => requireWorkspacePlatform().moveWorkspaceItem(...args),

@@ -1348,6 +1348,7 @@ pub async fn start_api_server_on(addr: SocketAddr) -> Result<(), std::io::Error>
                 | ("GET", "/api/workspace-history")
                 | ("POST", "/api/workspace-history/undo")
                 | ("GET", "/api/file/read")
+                | ("POST", "/api/file/save")
                 | ("GET", "/api/file/image")
                 | ("GET", "/api/file/media") => {
                     routes::misc::execute(
