@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Spotlight browser checks</title></head>
+<body>
+<div id="root"></div>
+<script type="module">
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import '../shared/theme/tokens.css'
+import '../src/index.css'
+import '../src/css/app-shell.css'
+import SpotlightWindow, { spotlightItems } from '../src/components/SpotlightWindow'
+
+const calls = []
+const log = name => (...args) => { calls.push([name, ...args]); return Promise.resolve({ success: true }) }
+window.spotlightAPI = {
+  submit: log('submit'), executeAction: log('run'), hide: log('hide'), close: log('close'), resize: log('resize'),
+  getSettings: async () => ({}), onSettingsChanged: async () => {},
+}
+createRoot(document.getElementById('root')).render(React.createElement(SpotlightWindow))
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const count = name => calls.filter(call => call[0] === name).length
+const check = (ok, message) => { if (!ok) throw Error(message) }
+const input = () => document.querySelector('.spotlight-input')
+const type = async text => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input(), text)
+  input().dispatchEvent(new Event('input', { bubbles: true })); await wait(80)
+}
+const press = async (target, key) => {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); await wait(50)
+}
+try {
+  await wait(400)
+  document.documentElement.dataset.theme = 'studio'
+  check([document.documentElement, document.body].every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)'), 'the area around the panel must stay transparent')
+  input().blur()
+  await press(document.body, 'Escape')
+  check(count('hide') === 1, 'Escape must close it without input focus')
+  document.querySelector('.spotlight-close').click()
+  document.querySelector('.spotlight').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  check(count('hide') === 3, 'the button and the margin must close it')
+  document.querySelector('.spotlight-panel').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  check(count('hide') === 3, 'the panel itself must not close it')
+
+  await type('github')
+  const height = document.querySelector('.spotlight').offsetHeight
+  check(calls.filter(call => call[0] === 'resize').at(-1)[2] === height, 'the window must fit its content')
+  await press(input(), 'Enter')
+  check(calls.some(call => call[0] === 'run' && call[1].target === 'https://github.com'), 'Enter must open GitHub')
+  check(count('hide') === 4 && input().value === '', 'opening something must close and clear it')
+
+  await type('open')
+  await press(input(), 'ArrowUp')
+  await press(input(), 'Enter')
+  check(calls.some(call => call[0] === 'submit' && call[1] === 'open'), 'ArrowUp must wrap to Ask Mint')
+
+  check(spotlightItems('gi').length === 2 && spotlightItems('open git').length === 2, 'names match with or without open')
+  check(spotlightItems('x').length === 1, 'unrelated text only goes to Mint')
+  check(spotlightItems('1456')[0].action.type === 'chat', 'a plain number is not a sum')
+  check(spotlightItems('12*3')[0].action.target === '36', 'sums must give a result')
+  check(spotlightItems('12*').at(-1).action.type === 'chat', 'an unfinished sum must go to Mint')
+  await type(new URLSearchParams(location.search).get('show') ?? '')
+  document.title = 'PASS'
+} catch (error) { document.title = `FAIL: ${error.message}` }
+</script>
+</body>
+</html>

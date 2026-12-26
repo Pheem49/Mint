@@ -16,7 +16,7 @@ export default function ShortcutsTab() {
             <div className="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd></div>
           </div>
           <div className="shortcut-item">
-            <span>Open Spotlight</span>
+            <span>Open / Close Spotlight</span>
             <div className="keys"><kbd>Alt</kbd><kbd>Space</kbd></div>
           </div>
           <div className="shortcut-item">

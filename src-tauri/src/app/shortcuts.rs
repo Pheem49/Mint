@@ -1,5 +1,5 @@
 use crate::native::capture::toggle_live_translate_interaction;
-use crate::native::windows::open_desktop_window;
+use crate::native::windows::toggle_spotlight;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -28,7 +28,7 @@ pub(crate) fn install_shortcuts(app: &AppHandle) -> tauri::Result<()> {
                         }
                     }
                 } else if shortcut == &spotlight_handler {
-                    let _ = open_desktop_window(app, "spotlight");
+                    let _ = toggle_spotlight(app);
                 } else if shortcut == &live_translate_handler {
                     toggle_live_translate_interaction(app);
                 }

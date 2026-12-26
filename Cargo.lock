@@ -3499,6 +3499,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "futures-util",
+ "gdkx11",
  "gtk",
  "image",
  "mint-core",

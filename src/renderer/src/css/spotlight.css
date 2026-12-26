@@ -1,100 +1,141 @@
-.spotlight-container {
-    width: 100vw;
-    height: auto;
-    background: var(--bg-overlay, rgba(15, 23, 42, 0.9));
-    color: var(--text-primary);
-    border-radius: var(--radius-2xl);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-lg), 0 0 0 1px var(--border-subtle);
-    overflow: hidden;
+/* Themes such as Studio paint the page; here everything around the panel is the desktop. */
+:root:has(.spotlight),
+:root:has(.spotlight) body {
+  background: transparent !important;
 }
 
-.input-wrapper {
-    display: flex;
-    align-items: center;
-    padding: 16px 20px;
-    gap: 15px;
+/* The padding is transparent window area that the panel's shadow fades into. */
+.spotlight {
+  box-sizing: border-box;
+  width: 100vw;
+  padding: 10px 26px 34px;
 }
 
-.spotlight-icon {
-    font-size: 1.5rem;
-    animation: glow 2s ease-in-out infinite alternate;
+.spotlight-panel {
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  background: var(--bg-surface-raised);
+  color: var(--text-main);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
-@keyframes glow {
-    from { filter: drop-shadow(0 0 2px var(--accent-glow)); }
-    to { filter: drop-shadow(0 0 8px var(--accent)); }
+.spotlight-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 14px 0 18px;
 }
 
-#spotlight-input {
-    flex: 1;
-    background: transparent;
-    border: none;
-    outline: none;
-    color: var(--text-main);
-    font-size: 1.2rem;
-    font-family: inherit;
+.spotlight-mark {
+  flex: none;
+  color: var(--accent-default);
 }
 
-#spotlight-input::placeholder {
-    color: var(--text-muted);
+.spotlight-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 17px;
+  line-height: 1.6;
 }
 
-.shortcut-tip {
-    font-size: 0.7rem;
-    color: var(--text-muted);
-    background: var(--bg-surface-soft);
-    padding: 4px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    text-transform: none;
-    letter-spacing: 0.5px;
+.spotlight-input::placeholder {
+  color: var(--text-muted);
 }
 
-.results-container {
-    border-top: 1px solid var(--border);
-    max-height: 400px;
-    overflow-y: auto;
-    padding: 8px;
+.spotlight-close {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
-.result-item {
-    display: flex;
-    align-items: center;
-    padding: 12px 14px;
-    border-radius: var(--radius-xl);
-    gap: 12px;
-    cursor: pointer;
-    transition: all 0.2s;
+.spotlight-close:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-main);
 }
 
-.result-item:hover, .result-item.selected {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
+.spotlight-results {
+  max-height: 308px;
+  padding: 6px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.result-icon {
-    width: 32px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--bg-surface-soft);
-    border-radius: var(--radius-md);
-    font-size: 1.1rem;
+.spotlight-results::-webkit-scrollbar {
+  width: 6px;
 }
 
-.result-content {
-    flex: 1;
+.spotlight-results::-webkit-scrollbar-button {
+  display: none;
 }
 
-.result-title {
-    font-weight: 500;
-    color: var(--text-main);
-    font-size: 0.95rem;
+.spotlight-results::-webkit-scrollbar-track {
+  background: none;
 }
 
-.result-desc {
-    font-size: 0.8rem;
-    color: var(--text-muted);
-    margin-top: 2px;
+.spotlight-results::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.spotlight-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.spotlight-item[aria-selected='true'] {
+  background: var(--bg-surface-active);
+}
+
+.spotlight-item-icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.spotlight-item[aria-selected='true'] .spotlight-item-icon {
+  color: var(--accent-default);
+}
+
+.spotlight-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spotlight-item-hint {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.spotlight-item-enter {
+  flex: none;
+  color: var(--text-muted);
+  visibility: hidden;
+}
+
+.spotlight-item[aria-selected='true'] .spotlight-item-enter {
+  visibility: visible;
 }
