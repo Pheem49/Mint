@@ -6,12 +6,15 @@
 import { memo, useState, useMemo } from 'react'
 import { ListOrdered } from 'lucide-react'
 import { renderHighlightedCode } from '../../utils/syntaxHighlight'
+import { LongCode, LONG_CODE_LINES } from './LongCode'
 
 interface Props {
   code: string
   language: string
   /** Whether line numbers are visible before the user toggles them. Defaults to false for chat snippets; pass true for full workspace file previews. */
   defaultShowLineNumbers?: boolean
+  /** Only the code, for a file view that has its own header and actions. */
+  bare?: boolean
   key?: any
 }
 
@@ -19,6 +22,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   code,
   language,
   defaultShowLineNumbers = false,
+  bare = false,
 }: Props) {
   const [copied, setCopied] = useState(false)
 
@@ -61,9 +65,13 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   const [toggleLineNumbers, setToggleLineNumbers] = useState<boolean | null>(null)
   const showLineNumbers = toggleLineNumbers !== null ? toggleLineNumbers : defaultShowLineNumbers
   const highlightedCode = useMemo(
-    () => renderHighlightedCode(code, cleanLang, showLineNumbers),
-    [code, cleanLang, showLineNumbers],
+    () => lineCount > LONG_CODE_LINES
+      ? <LongCode code={code} language={cleanLang} showLineNumbers={showLineNumbers} />
+      : renderHighlightedCode(code, cleanLang, showLineNumbers),
+    [code, cleanLang, showLineNumbers, lineCount],
   )
+
+  if (bare) return <pre className="chat-code-block-body is-bare"><code>{highlightedCode}</code></pre>
 
   return (
     <div className="chat-code-block-container" style={{ whiteSpace: 'normal' }}>

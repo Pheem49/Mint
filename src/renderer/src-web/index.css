@@ -248,6 +248,14 @@ button.chat-mention.chat-file-link {
   padding-left: 16px;
 }
 
+/* Long files: colored and plain parts must be exactly as tall as each other. */
+.chat-code-long { min-width: 100%; width: max-content; }
+.chat-code-long .chat-code-line { min-height: 24px; line-height: 24px; }
+.chat-code-long .chat-code-line:not(.is-plain) { height: 24px; }
+.chat-code-long .chat-code-line-num, .chat-code-long .chat-code-line-content { line-height: 24px; }
+.chat-code-long .is-plain { align-items: flex-start; }
+.chat-code-long .is-plain:hover { background: transparent; }
+
 .chat-bold-highlight {
   color: var(--text-chat, var(--text-main, inherit));
   font-weight: 600;
