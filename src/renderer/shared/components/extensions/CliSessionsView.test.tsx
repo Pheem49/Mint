@@ -41,6 +41,14 @@ describe('Code hub Current Project', () => {
     expect(html).not.toContain('mint --resume conversation-demo')
   })
 
+  it('names each session once and offers its actions by name', () => {
+    const html = render([{ ...session('cli::demo', 'cli', demo), gitBranch: 'main', mainLanguage: 'Rust' }], demo)
+    expect(html.match(/>Task cli::demo</g)).toHaveLength(1)
+    expect(html).toContain('1 turn<')
+    expect(html).toContain('aria-label="Copy resume command"')
+    expect(html).not.toContain('Rust')
+  })
+
   it('identifies a project without CLI sessions even when other repositories have sessions', () => {
     const html = render([
       session('conversation-demo', 'conversation', demo),

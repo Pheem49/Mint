@@ -590,6 +590,10 @@
   color: var(--text-primary);
 }
 
+.sidebar-chat-item.is-current .sidebar-chat-title {
+  font-weight: 600;
+}
+
 .sidebar-chat-delete {
   width: 26px;
   height: 26px;
