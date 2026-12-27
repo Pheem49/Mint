@@ -576,40 +576,7 @@ fn rule_decision(
 /// has to be decided every time.
 pub fn remember_option(approval: &AgentApproval, root: &Path) -> Option<Remember> {
     match approval {
-        AgentApproval::RunShell { command, .. } => {
-            if is_blocked(command) {
-                return None;
-            }
-            let parts = parse(command)?;
-            let workspace = Workspace::new(root, None);
-            let mut walk = Walk::new(&workspace);
-            let mut patterns: Vec<String> = Vec::new();
-            for part in &parts {
-                if walk.allows(part, Level::Read) {
-                    continue;
-                }
-                // Offering a pattern that would still ask next time is no help.
-                if commands::always_asks(part) || !walk.surroundings_ok(part, Level::Read) {
-                    return None;
-                }
-                walk.follow(part);
-                let pattern = commands::pattern_for(part)?;
-                if !patterns.contains(&pattern) {
-                    patterns.push(pattern);
-                }
-            }
-            if patterns.is_empty() || patterns.len() > MAX_REMEMBERED {
-                return None;
-            }
-            Some(Remember {
-                label: patterns.join(", "),
-                project: true,
-                rules: patterns
-                    .into_iter()
-                    .map(|p| ("run_shell".into(), p))
-                    .collect(),
-            })
-        }
+        AgentApproval::RunShell { command, .. } => remember_shell(command, root).ok(),
         AgentApproval::WriteFile { path, .. }
         | AgentApproval::ApplyPatch { path, .. }
         | AgentApproval::NoteWrite { path, .. } => {
@@ -632,6 +599,63 @@ pub fn remember_option(approval: &AgentApproval, root: &Path) -> Option<Remember
         }
         _ => None,
     }
+}
+
+/// Why [`remember_option`] has nothing to offer for a command or an edit, to
+/// follow "can't be remembered:". `None` when there is an offer, or when this
+/// kind of action never has one.
+pub fn ask_reason(approval: &AgentApproval, root: &Path) -> Option<String> {
+    match approval {
+        AgentApproval::RunShell { command, .. } => remember_shell(command, root).err(),
+        AgentApproval::WriteFile { .. }
+        | AgentApproval::ApplyPatch { .. }
+        | AgentApproval::NoteWrite { .. } => remember_option(approval, root)
+            .is_none()
+            .then(|| "this file is protected or outside the project".into()),
+        _ => None,
+    }
+}
+
+fn remember_shell(command: &str, root: &Path) -> Result<Remember, String> {
+    if is_blocked(command) {
+        return Err("it can be destructive".into());
+    }
+    let parts = parse(command).ok_or("Mint can't read all of this command")?;
+    let workspace = Workspace::new(root, None);
+    let mut walk = Walk::new(&workspace);
+    let mut patterns: Vec<String> = Vec::new();
+    for part in &parts {
+        if walk.allows(part, Level::Read) {
+            continue;
+        }
+        // Offering a pattern that would still ask next time is no help.
+        if commands::always_asks(part) {
+            return Err(format!("{} always asks", commands::name(part)));
+        }
+        if !walk.surroundings_ok(part, Level::Read) {
+            return Err("it writes a file, sets a variable or changes folder".into());
+        }
+        walk.follow(part);
+        let pattern = commands::pattern_for(part)
+            .ok_or_else(|| format!("{} could do too much", commands::name(part)))?;
+        if !patterns.contains(&pattern) {
+            patterns.push(pattern);
+        }
+    }
+    if patterns.is_empty() {
+        return Err("it reads files that always ask".into());
+    }
+    if patterns.len() > MAX_REMEMBERED {
+        return Err("it runs too many different programs".into());
+    }
+    Ok(Remember {
+        label: patterns.join(", "),
+        project: true,
+        rules: patterns
+            .into_iter()
+            .map(|p| ("run_shell".into(), p))
+            .collect(),
+    })
 }
 
 /// Claude's web tools, named so a site is remembered on its own.

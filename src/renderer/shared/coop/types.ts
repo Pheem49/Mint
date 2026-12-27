@@ -125,6 +125,7 @@ export interface CoopPendingApproval {
   token: string
   approval: any
   remember?: { label: string; project: boolean } | null
+  askReason?: string | null
 }
 
 export type CoopStreamEvent =
@@ -142,7 +143,7 @@ export type CoopStreamEvent =
   | { type: 'agentStarted'; runId: string; roomId: string; message: CoopMessage; taskId?: string | null }
   | { type: 'agentChunk'; runId: string; roomId: string; messageId: number; agentId: string; delta: string }
   | { type: 'agentProgress'; runId: string; roomId: string; messageId: number; agentId: string; progress: AgentProgress }
-  | { type: 'approvalRequested'; runId: string; roomId: string; agentId: string; agentName: string; token: string; approval: any; remember?: { label: string; project: boolean } | null }
+  | { type: 'approvalRequested'; runId: string; roomId: string; agentId: string; agentName: string; token: string; approval: any; remember?: { label: string; project: boolean } | null; askReason?: string | null }
   | { type: 'agentFinished'; runId: string; roomId: string; message: CoopMessage; elapsedMs: number; error?: string | null }
   | { type: 'runFinished'; runId: string; roomId: string; status: CoopRunStatus; completedAgents: number; failedAgents: number }
   | { type: 'error'; runId?: string | null; roomId: string; message: string }

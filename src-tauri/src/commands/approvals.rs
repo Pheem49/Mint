@@ -11,10 +11,11 @@ pub(crate) fn callback(
 ) -> impl FnMut(&AgentApproval) -> Result<ApprovalOutcome, String> + Send {
     move |approval| {
         let remember = mint_core::approval_policy::remember_option(approval, &root);
+        let ask_reason = mint_core::approval_policy::ask_reason(approval, &root);
         app.state::<ApprovalsState>().request_blocking(|token| {
             app.emit(
                 "tool-approval-requested",
-                serde_json::json!({ "token": token, "approval": approval, "chatId": chat_id, "remember": remember }),
+                serde_json::json!({ "token": token, "approval": approval, "chatId": chat_id, "remember": remember, "askReason": ask_reason }),
             )
             .map_err(|error| error.to_string())
         })

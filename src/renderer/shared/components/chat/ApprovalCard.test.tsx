@@ -60,6 +60,15 @@ describe('remembered approvals', () => {
     expect(html).not.toContain('ask again')
   })
 
+  it('says why it cannot be remembered', () => {
+    const html = renderToStaticMarkup(<ApprovalCard
+      pendingApproval={{ approval: { RunShell: { command: 'rm a', mode: 'Claude CLI', background: false } }, remember: null, askReason: 'rm always asks' }}
+      onApproval={() => {}}
+    />)
+    expect(html).toContain('be remembered: rm always asks')
+    expect(card({ label: 'npm test *', project: true })).not.toContain('be remembered')
+  })
+
   it('keeps the session choice where no policy is involved', () => {
     expect(card()).toContain('Always allow for this session')
   })

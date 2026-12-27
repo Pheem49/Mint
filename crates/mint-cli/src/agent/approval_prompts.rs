@@ -691,9 +691,15 @@ pub(super) fn remember_choices(
     approval: &AgentApproval,
     root: &Path,
 ) -> Vec<(String, ApprovalOutcome)> {
-    use mint_core::approval_policy::{REMEMBER_PROJECT, REMEMBER_SESSION, remember_option};
+    use mint_core::approval_policy::{
+        REMEMBER_PROJECT, REMEMBER_SESSION, ask_reason, remember_option,
+    };
 
-    let mut choices = vec![("Yes".to_string(), ApprovalOutcome::Approved)];
+    let yes = ask_reason(approval, root).map_or_else(
+        || "Yes".to_string(),
+        |reason| format!("Yes, this time (can't be remembered: {reason})"),
+    );
+    let mut choices = vec![(yes, ApprovalOutcome::Approved)];
     if let Some(remember) = remember_option(approval, root) {
         // Kept short so the option still fits on one line in the picker.
         let mut label: String = remember.label.chars().take(60).collect();

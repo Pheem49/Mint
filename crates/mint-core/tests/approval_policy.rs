@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use mint_core::approval_policy::{
     ApprovalPolicy, MODE_KEY, REMEMBER_PROJECT, REMEMBER_SESSION, RUN_SANDBOXED, SANDBOX_KEY,
-    Verdict, answer, remember_option,
+    Verdict, answer, ask_reason, remember_option,
 };
 use mint_core::{
     AgentApproval, ApprovalOutcome, MintConfig, PermissionDecision, PermissionRule,
@@ -375,6 +375,78 @@ fn remembering_is_offered_only_where_a_pattern_is_safe() {
         assert_eq!(label(command), None, "{command}");
     }
     assert!(remember_option(&write("../outside.txt"), &project.root).is_none());
+}
+
+#[test]
+#[cfg(unix)]
+fn wildcards_in_arguments_do_not_hide_the_offer() {
+    let project = project();
+    let label = |command: &str| remember_option(&shell(command), &project.root).map(|r| r.label);
+    let report = r#"journalctl --user --since "7 days ago" 2>/dev/null | grep -E 'app.*(Started|Consumed)' | tail -30 | cut -c1-200
+echo "== other clients"; grep -rl 'studio-mcp\|Studio' ~/.gemini/config ~/.gemini/antigravity*/mcp_config.json ~/.mint/*.json 2>/dev/null
+echo "== running now"; pgrep -af 'StudioMCP|wineserver' | cut -c1-180; flatpak ps"#;
+    assert_eq!(
+        label(report).as_deref(),
+        Some("journalctl *, grep *, pgrep *, flatpak ps *")
+    );
+    let policy = ApprovalPolicy::new(&config("ask"), &project.root, "wildcards");
+    let remember = |_: &AgentApproval| Ok(ApprovalOutcome::Intercepted(REMEMBER_SESSION.into()));
+    assert_eq!(
+        answer(Some(&policy), &shell(report), remember),
+        Ok(ApprovalOutcome::Approved)
+    );
+    check(
+        &policy,
+        Verdict::Allow,
+        &[report, "flatpak ps --columns=pid"],
+    );
+    check(
+        &policy,
+        Verdict::Ask,
+        &[
+            "flatpak uninstall org.example.App",
+            "flatpak run org.example.App",
+            "pgrep a && rm src/*.rs",
+            "pgrep a > src/*.rs",
+        ],
+    );
+
+    // Only this exact command, so never with a wildcard in it.
+    assert_eq!(
+        label("flatpak install org.example.App").as_deref(),
+        Some("flatpak install org.example.App")
+    );
+    for command in [
+        "flatpak uninstall org.example.*",
+        "python3 *.py",
+        "./*.sh",
+        "rm src/*.rs",
+    ] {
+        assert_eq!(label(command), None, "{command}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_missing_offer_is_explained() {
+    let project = project();
+    let reason = |command: &str| ask_reason(&shell(command), &project.root);
+    for (command, expected) in [
+        ("npm test && rm src/a.rs", "rm always asks"),
+        ("git push origin main", "git push always asks"),
+        ("npm test $(ls)", "Mint can't read all of this command"),
+        ("python3 *.py", "python3 could do too much"),
+        (
+            "npm test > src/a.rs",
+            "it writes a file, sets a variable or changes folder",
+        ),
+        ("a; b; c; d; e; f", "it runs too many different programs"),
+    ] {
+        assert_eq!(reason(command).as_deref(), Some(expected), "{command}");
+    }
+    assert_eq!(reason("npm test"), None);
+    assert!(ask_reason(&write("../outside.txt"), &project.root).is_some());
+    assert_eq!(ask_reason(&write("src/a.rs"), &project.root), None);
 }
 
 #[test]

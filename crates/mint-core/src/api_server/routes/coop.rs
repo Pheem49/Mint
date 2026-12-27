@@ -460,6 +460,7 @@ async fn handle_stream_turn(
             let run_copy = run_id.to_string();
             let approval_copy = approval.clone();
             let remember = crate::approval_policy::remember_option(approval, &approve_root);
+            let ask_reason = crate::approval_policy::ask_reason(approval, &approve_root);
             crate::approval_policy::answer(Some(&policy), approval, |_| {
                 crate::PENDING_APPROVALS.request_blocking(move |token| {
                     emit_ref(CoopEvent::ApprovalRequested {
@@ -470,6 +471,7 @@ async fn handle_stream_turn(
                         token: token.to_string(),
                         approval: approval_copy,
                         remember,
+                        ask_reason,
                     });
                     Ok(())
                 })

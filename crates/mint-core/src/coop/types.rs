@@ -324,6 +324,9 @@ pub enum CoopEvent {
         /// What "don't ask again" would cover, when that is possible.
         #[serde(default)]
         remember: Option<crate::approval_policy::Remember>,
+        /// Why it is not possible.
+        #[serde(default, rename = "askReason")]
+        ask_reason: Option<String>,
     },
     AgentFinished {
         #[serde(rename = "runId")]

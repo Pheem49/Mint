@@ -451,9 +451,10 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                                 let approve_root = root.clone();
                                 let approve_cb = move |approval: &AgentApproval| -> Result<ApprovalOutcome, String> {
                                     let remember = crate::approval_policy::remember_option(approval, &approve_root);
+                                    let ask_reason = crate::approval_policy::ask_reason(approval, &approve_root);
                                     crate::PENDING_APPROVALS.request_blocking(|token| {
                                         let event = serde_json::to_string(&serde_json::json!({
-                                            "type": "approval-requested", "token": token, "approval": approval, "remember": remember
+                                            "type": "approval-requested", "token": token, "approval": approval, "remember": remember, "askReason": ask_reason
                                         })).map_err(|error| error.to_string())?;
                                         tx_approval.send(format!("{event}\n")).map_err(|error| error.to_string())
                                     })

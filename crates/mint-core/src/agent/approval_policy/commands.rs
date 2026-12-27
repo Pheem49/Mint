@@ -801,6 +801,23 @@ pub(super) fn always_asks(part: &Part) -> bool {
         || crate::classify_shell_command(&part.text()).tier == crate::SafetyTier::Blocked
 }
 
+/// What to call this command when telling the user about it: `rm`, `git push`.
+pub(super) fn name(part: &Part) -> String {
+    let words = unwrap(&part.words).unwrap_or(&part.words);
+    let mut words = words.iter().map(|word| word.text.as_str());
+    let program = words.next().unwrap_or_default();
+    let program = program.rsplit('/').next().unwrap_or_default();
+    match words.next() {
+        Some(sub)
+            if matches!(program, "git" | "npm" | "pnpm" | "yarn" | "bun" | "cargo")
+                && sub.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') =>
+        {
+            format!("{program} {sub}")
+        }
+        _ => program.to_owned(),
+    }
+}
+
 /// Programs that are pointless without a network, so a sandbox only fails them.
 pub(super) fn needs_network(part: &Part) -> bool {
     let words = unwrap(&part.words).unwrap_or(&part.words);
@@ -853,7 +870,7 @@ pub(super) fn needs_network(part: &Part) -> bool {
 pub(super) fn pattern_for(part: &Part) -> Option<String> {
     let text = part.text();
     let words: Vec<_> = part.words.iter().map(|word| word.text.as_str()).collect();
-    if part.words.iter().any(|word| word.dynamic) || text.contains(['*', '\n']) {
+    if part.words.iter().any(|word| word.dynamic) || text.contains('\n') {
         return None;
     }
     let plain = |at: usize| {
@@ -879,10 +896,23 @@ pub(super) fn pattern_for(part: &Part) -> Option<String> {
         | "flutter" | "dart" | "swift" | "mix" | "rustup" | "pip" | "pip3" => {
             plain(1).map(|sub| format!("{program} {sub}"))
         }
+        // Its other subcommands install, remove and run apps.
+        "flatpak" => plain(1)
+            .filter(|sub| {
+                matches!(
+                    **sub,
+                    "ps" | "list" | "info" | "search" | "remotes" | "remote-ls" | "history"
+                )
+            })
+            .map(|sub| format!("flatpak {sub}")),
         name if !EXACT_ONLY.contains(&name) && !name.contains('/') => {
             plain(0).map(|name| name.to_string())
         }
         _ => None,
     };
-    Some(prefix.map_or(text, |prefix| format!("{prefix} *")))
+    match prefix {
+        Some(prefix) => Some(format!("{prefix} *")),
+        // A `*` in an exact rule would match more than this command.
+        None => (!text.contains('*')).then_some(text),
+    }
 }

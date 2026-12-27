@@ -16,6 +16,8 @@ export interface PendingApproval {
   approval: Record<string, unknown>
   /** What "don't ask again" would cover; null when this has to be decided every time. */
   remember?: { label: string; project: boolean } | null
+  /** Why it has to be decided every time, when there is something to say. */
+  askReason?: string | null
 }
 export interface ConversationView extends ConversationState {
   conversationId: string

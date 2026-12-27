@@ -179,6 +179,7 @@ pub(crate) async fn coop_stream_message(
             let run_copy = run_id.to_string();
             let approval_copy = approval.clone();
             let remember = mint_core::approval_policy::remember_option(approval, &approve_root);
+            let ask_reason = mint_core::approval_policy::ask_reason(approval, &approve_root);
             mint_core::approval_policy::answer(Some(&policy), approval, |_| {
                 approve_app
                     .state::<ApprovalsState>()
@@ -191,6 +192,7 @@ pub(crate) async fn coop_stream_message(
                             token: token.to_string(),
                             approval: approval_copy,
                             remember,
+                            ask_reason,
                         });
                         Ok(())
                     })
