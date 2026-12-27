@@ -228,6 +228,31 @@ pub(super) async fn run_shell(
     retry_reason: &str,
     title: Option<String>,
 ) -> Result<String, OrchestrationError> {
+    run_shell_in(root, config, chat_id, command, retry_reason, title, false).await
+}
+
+/// Runs a command nobody approved, so it is confined to the workspace with no
+/// network, and never falls back to running without the sandbox.
+pub(super) async fn run_shell_restricted(
+    root: &Path,
+    config: &MintConfig,
+    chat_id: &str,
+    command: &str,
+    retry_reason: &str,
+    title: Option<String>,
+) -> Result<String, OrchestrationError> {
+    run_shell_in(root, config, chat_id, command, retry_reason, title, true).await
+}
+
+async fn run_shell_in(
+    root: &Path,
+    config: &MintConfig,
+    chat_id: &str,
+    command: &str,
+    retry_reason: &str,
+    title: Option<String>,
+    restricted: bool,
+) -> Result<String, OrchestrationError> {
     run_control::check()?;
     if let Err(reason) = reliability::before_shell(command, retry_reason) {
         return Ok(format!("Skipped: {reason}"));
@@ -261,6 +286,9 @@ pub(super) async fn run_shell(
         let command = command.clone();
         tokio::task::spawn_blocking(move || {
             crate::bg_shell::with_context(context, || {
+                if restricted {
+                    return crate::shell::run_restricted(&command, &root, &config, &cancellation);
+                }
                 crate::shell::run_shell_command_cancellable(
                     &command,
                     &root,
@@ -310,6 +338,11 @@ pub(super) async fn run_shell(
         )
     } else if output.cancelled && !run_control::cancelled() {
         "\n[SYSTEM NOTICE] The user stopped this command. Do not run it again unless they ask.\n"
+            .into()
+    } else if restricted && output.status != Some(0) {
+        "\n[SYSTEM NOTICE] This ran without asking the user, inside a sandbox with no network and \
+         no writes outside the workspace. If that is why it failed, run it once more with \
+         \"unsandboxed\": true and the user will be asked.\n"
             .into()
     } else {
         String::new()

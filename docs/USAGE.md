@@ -103,6 +103,8 @@ mint
 # Or fallback: npm run cli
 ```
 This opens the Mint interactive shell, where you can type prompts naturally or use `/commands` (like `/help`, `/cd`, `/clear`, `/exit`).
+Press Shift+Tab at the prompt to step through **Ask first → Accept edits → Plan → Auto**; the current one is shown under the composer. Everything but Plan is saved, and is shared with Desktop and Web.
+
 Press F6 at the prompt to confirm a switch between the full-screen TUI and Classic CLI without leaving the current conversation. You can also start directly in Classic mode with `mint --classic`.
 
 ### Long Pasted Prompts
@@ -344,6 +346,7 @@ For custom devices, [the runnable Device MCP example](../examples/device-mcp/REA
 | --- | --- |
 | `/help` | Show interactive help |
 | `/fast [on\|off]` | Toggle fast response mode |
+| `/approvals [ask\|accept-edits\|auto\|sandbox on\|off\|rules]` | Choose what may run without asking |
 | `/models [name]` | List or select a model |
 | `/auth [subcmd]` | Manage provider authentication modes (API Key, BYO Google OAuth, or official CLI Bridges) |
 | `/usage [refresh\|stats]` | View live CLI subscription quota (`agy`, `codex`) and historical token & cost analytics |

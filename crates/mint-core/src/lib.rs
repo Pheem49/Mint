@@ -27,6 +27,7 @@ pub mod swarm;
 pub mod system;
 
 pub use agent::agent_loop;
+pub use agent::approval_policy;
 pub use agent::chat;
 pub use agent::code_tools;
 pub use agent::memory;

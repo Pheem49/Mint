@@ -4,6 +4,18 @@ import { DEFAULT_NOTIFICATION_SETTINGS } from '../utils/notificationSettings'
  * Canonical DEFAULT_CONFIG — single source of truth for Desktop UI and Web UI settings.
  */
 
+export type ApprovalMode = 'ask' | 'acceptEdits' | 'auto'
+
+/** Mirrors `mint_core::approval_policy::ApprovalMode`, which decides what each one allows. */
+export const APPROVAL_MODES: Array<{ id: ApprovalMode; label: string; desc: string }> = [
+  { id: 'ask', label: 'Ask first', desc: 'Asks before every change; read-only commands just run' },
+  { id: 'acceptEdits', label: 'Accept edits', desc: 'Edits files in the workspace without asking' },
+  { id: 'auto', label: 'Auto', desc: 'Also builds, tests and commits; asks about anything risky' },
+]
+
+export const SANDBOX_AUTO_ALLOW_DESC =
+  'Runs commands confined to the workspace, with no network, without asking. They can still change files in it.'
+
 export const DEFAULT_CONFIG = {
   notificationSettings: { ...DEFAULT_NOTIFICATION_SETTINGS },
   theme: 'dark',
@@ -47,6 +59,8 @@ export const DEFAULT_CONFIG = {
   enableAgentCollaboration: false,
   swarmMaxParallel: 4,
   agentMaxSteps: 40,
+  approvalMode: 'ask' as ApprovalMode,
+  sandboxAutoAllow: false,
   autoSkillWriting: false,
   ttsProvider: 'google',
   ttsVolume: 1.0,

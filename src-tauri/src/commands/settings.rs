@@ -263,7 +263,8 @@ pub(crate) async fn install_available_update(
 }
 
 #[tauri::command]
-pub(crate) fn update_config(app: AppHandle, config: MintConfig) -> Result<(), String> {
+pub(crate) fn update_config(app: AppHandle, mut config: MintConfig) -> Result<(), String> {
+    mint_core::approval_policy::keep_saved_rules(&mut config);
     save_config(&config).map_err(|error| error.to_string())?;
     let _ = app.emit("settings-changed", &config);
     if config.show_desktop_widget {

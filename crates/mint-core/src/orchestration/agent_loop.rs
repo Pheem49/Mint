@@ -169,7 +169,8 @@ where
                 on_chunk(chunk);
             };
             let approval_chat_id = turn.chat_id.clone();
-            let mut approve = move |request: &AgentApproval| {
+            let policy = crate::approval_policy::current();
+            let mut ask = move |request: &AgentApproval| {
                 crate::companion::update(
                     &approval_chat_id,
                     companion_turn_id,
@@ -184,6 +185,9 @@ where
                     None,
                 );
                 result
+            };
+            let mut approve = move |request: &AgentApproval| {
+                crate::approval_policy::answer(policy.as_ref(), request, &mut ask)
             };
             let mut progress_clock = progress_clock::ProgressClock::default();
             let mut progress = move |mut event: AgentProgress| {

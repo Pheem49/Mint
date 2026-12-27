@@ -60,6 +60,23 @@ pub(super) fn claude_user_message(prompt: &str) -> String {
     format!("{message}\n")
 }
 
+/// Merges `extra` into the JSON after `--settings`; Claude reads only one.
+pub(super) fn add_claude_settings(args: &mut Vec<String>, extra: Value) {
+    let at = args.iter().position(|arg| arg == "--settings");
+    let mut settings = at
+        .and_then(|at| args.get(at + 1))
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    if let (Some(settings), Value::Object(extra)) = (settings.as_object_mut(), extra) {
+        settings.extend(extra);
+    }
+    match at {
+        Some(at) if at + 1 < args.len() => args[at + 1] = settings.to_string(),
+        _ => args.extend(["--settings".to_string(), settings.to_string()]),
+    }
+}
+
 /// Answers one `control_request` line. Blocks until the user decides, so call
 /// it from the subprocess reader thread only. Returns `None` for other events.
 pub(super) fn answer_claude_control_request(

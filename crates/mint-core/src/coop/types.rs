@@ -321,6 +321,9 @@ pub enum CoopEvent {
         agent_name: String,
         token: String,
         approval: AgentApproval,
+        /// What "don't ask again" would cover, when that is possible.
+        #[serde(default)]
+        remember: Option<crate::approval_policy::Remember>,
     },
     AgentFinished {
         #[serde(rename = "runId")]

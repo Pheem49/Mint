@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { DEFAULT_CONFIG } from '../../constants/config'
+import { APPROVAL_MODES, DEFAULT_CONFIG, SANDBOX_AUTO_ALLOW_DESC, type ApprovalMode } from '../../constants/config'
 import { runtimePlatform } from '../../platform'
 import ApiKeyInput from './ApiKeyInput'
 
@@ -76,6 +76,33 @@ export default function AutomationTab({
           </div>
         </div>
         <div className="toggle-card">
+          <div className="toggle-row" style={{ alignItems: 'center' }}>
+            <div>
+              <label htmlFor="approval-mode">Approvals</label>
+              <p className="hint">{(APPROVAL_MODES.find(mode => mode.id === config.approvalMode) ?? APPROVAL_MODES[0]).desc}. Deleting, pushing and anything Mint cannot judge always asks.</p>
+            </div>
+            <select
+              id="approval-mode"
+              value={config.approvalMode ?? 'ask'}
+              onChange={(e) => updateField('approvalMode', e.target.value as ApprovalMode)}
+            >
+              {APPROVAL_MODES.map(mode => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
+            </select>
+          </div>
+          <div className="toggle-row">
+            <div>
+              <label>Don&apos;t ask for sandboxed commands</label>
+              <p className="hint">{SANDBOX_AUTO_ALLOW_DESC} Works with Claude CLI, and on Linux with Mint&apos;s own commands.</p>
+            </div>
+            <label className="settings-toggle-switch">
+              <input
+                type="checkbox"
+                checked={config.sandboxAutoAllow ?? false}
+                onChange={(e) => updateField('sandboxAutoAllow', e.target.checked)}
+              />
+              <span className="settings-toggle-slider"></span>
+            </label>
+          </div>
           <div className="toggle-row">
             <div>
               <label>Process queued tasks automatically</label>

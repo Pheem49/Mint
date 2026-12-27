@@ -443,10 +443,17 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                             let tx_started = tx.clone();
 
                             let join_handle = tokio::spawn(async move {
+                                let policy = crate::approval_policy::ApprovalPolicy::new(
+                                    &config_clone,
+                                    &root,
+                                    &agent_scoped_chat_id,
+                                );
+                                let approve_root = root.clone();
                                 let approve_cb = move |approval: &AgentApproval| -> Result<ApprovalOutcome, String> {
+                                    let remember = crate::approval_policy::remember_option(approval, &approve_root);
                                     crate::PENDING_APPROVALS.request_blocking(|token| {
                                         let event = serde_json::to_string(&serde_json::json!({
-                                            "type": "approval-requested", "token": token, "approval": approval
+                                            "type": "approval-requested", "token": token, "approval": approval, "remember": remember
                                         })).map_err(|error| error.to_string())?;
                                         tx_approval.send(format!("{event}\n")).map_err(|error| error.to_string())
                                     })
@@ -455,7 +462,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                                     if let Some(receipt)=&receipt && let Err(error)=receipt.bind(id){eprintln!("Library reference: {error}")}
                                     let event = serde_json::json!({ "type": "started", "interactionId": id });
                                     let _ = tx_started.send(format!("{}\n", event));
-                                }, orchestrate_agent_loop(
+                                }, crate::approval_policy::scope(policy, orchestrate_agent_loop(
                                     &config_clone,
                                     &message,
                                     &root,
@@ -471,7 +478,7 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                                     approve_cb,
                                     progress_cb,
                                     on_chunk,
-                                ))
+                                )))
                                 .await;
 
                                 match result {

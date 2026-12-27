@@ -676,6 +676,7 @@ fn all_tools() -> Vec<ToolSpec> {
                     "command": { "type": "string" },
                     "description": { "type": "string", "description": "What the command does, in 3-10 plain words. Shown to the user as its title in Background tasks." },
                     "retryReason": { "type": "string", "description": "Reason for retrying a previous command. Inspect running/unknown results before repeating side effects." },
+                    "unsandboxed": { "type": "boolean", "description": "Set only after a result says the sandbox stopped this command. Asks the user first. Defaults to false." },
                     "background": {
                         "type": "boolean",
                         "description": "Run detached and return immediately with a job_id instead of waiting for the command to exit. Defaults to false."

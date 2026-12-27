@@ -40,6 +40,7 @@ Rules:
 - Write only the file, then briefly confirm what you wrote.";
 
 pub mod catalog;
+mod commands_approvals;
 mod commands_auth;
 mod commands_integrations;
 mod commands_model;
@@ -334,6 +335,7 @@ pub fn execute(req: &SlashRequest, config: &mut MintConfig) -> SlashResponse {
             }
         },
 
+        "/approvals" => commands_approvals::cmd_approvals(rest, config),
         "/models" => cmd_models(rest, config),
         "/thinking" | "/think" => cmd_thinking(rest, config),
         "/temperature" | "/temp" => cmd_temperature(rest, config),

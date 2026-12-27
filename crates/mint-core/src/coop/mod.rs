@@ -8,8 +8,8 @@ pub mod types;
 
 pub use runtime::{
     DelegateStreamFilter, MentionTarget, PlannedAssignment, config_for_agent, coop_room_chat_id,
-    extract_lead_delegations, parse_assignments_json, parse_mentions, run_coop_turn,
-    workspace_write_semaphore,
+    coop_workspace_root, extract_lead_delegations, parse_assignments_json, parse_mentions,
+    run_coop_turn, workspace_write_semaphore,
 };
 pub use schema::{default_read_only_tools, provider_identity};
 pub use store::{CoopStore, dm_room_id_for_agent};

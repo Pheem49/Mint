@@ -138,7 +138,19 @@ pub(crate) async fn send_chat_message(
         .unwrap_or(false);
     let plan_mode = request.plan_mode;
 
-    let approve_cb = approvals::callback(app.clone(), request.chat_id.clone().unwrap_or_default());
+    let approve_cb = approvals::callback(
+        app.clone(),
+        request.chat_id.clone().unwrap_or_default(),
+        root.clone(),
+    );
+    let policy = mint_core::approval_policy::ApprovalPolicy::new(
+        &config,
+        &root,
+        request
+            .chat_id
+            .as_deref()
+            .unwrap_or(mint_core::DEFAULT_CONVERSATION_ID),
+    );
 
     let progress_cb = |_| {};
     let on_chunk = |_| {};
@@ -172,22 +184,25 @@ pub(crate) async fn send_chat_message(
             },
             mint_core::user_terminals::scope(
                 terminals,
-                orchestrate_agent_loop(
-                    &config_clone,
-                    &message_clone,
-                    &root_clone,
-                    image_data_uri_clone,
-                    audio_data_uri_clone,
-                    video_data_uri_clone,
-                    chat_id_clone.as_deref(),
-                    agent_id_clone.as_deref(),
-                    None,
-                    pinned_mcp_server_clone.as_deref(),
-                    fast_mode,
-                    plan_mode,
-                    approve_cb,
-                    progress_cb,
-                    on_chunk,
+                mint_core::approval_policy::scope(
+                    policy,
+                    orchestrate_agent_loop(
+                        &config_clone,
+                        &message_clone,
+                        &root_clone,
+                        image_data_uri_clone,
+                        audio_data_uri_clone,
+                        video_data_uri_clone,
+                        chat_id_clone.as_deref(),
+                        agent_id_clone.as_deref(),
+                        None,
+                        pinned_mcp_server_clone.as_deref(),
+                        fast_mode,
+                        plan_mode,
+                        approve_cb,
+                        progress_cb,
+                        on_chunk,
+                    ),
                 ),
             ),
         )
@@ -340,7 +355,19 @@ pub(crate) async fn stream_chat_message(
         .unwrap_or(false);
     let plan_mode = request.plan_mode;
 
-    let approve_cb = approvals::callback(app.clone(), request.chat_id.clone().unwrap_or_default());
+    let approve_cb = approvals::callback(
+        app.clone(),
+        request.chat_id.clone().unwrap_or_default(),
+        root.clone(),
+    );
+    let policy = mint_core::approval_policy::ApprovalPolicy::new(
+        &config,
+        &root,
+        request
+            .chat_id
+            .as_deref()
+            .unwrap_or(mint_core::DEFAULT_CONVERSATION_ID),
+    );
 
     let on_progress_event = on_event.clone();
     let avatar_app = app.clone();
@@ -390,22 +417,25 @@ pub(crate) async fn stream_chat_message(
             },
             mint_core::user_terminals::scope(
                 terminals,
-                orchestrate_agent_loop(
-                    &config_clone,
-                    &message_clone,
-                    &root_clone,
-                    image_data_uri_clone,
-                    audio_data_uri_clone,
-                    video_data_uri_clone,
-                    chat_id_clone.as_deref(),
-                    agent_id_clone.as_deref(),
-                    None,
-                    pinned_mcp_server_clone.as_deref(),
-                    fast_mode,
-                    plan_mode,
-                    approve_cb,
-                    progress_cb,
-                    on_chunk,
+                mint_core::approval_policy::scope(
+                    policy,
+                    orchestrate_agent_loop(
+                        &config_clone,
+                        &message_clone,
+                        &root_clone,
+                        image_data_uri_clone,
+                        audio_data_uri_clone,
+                        video_data_uri_clone,
+                        chat_id_clone.as_deref(),
+                        agent_id_clone.as_deref(),
+                        None,
+                        pinned_mcp_server_clone.as_deref(),
+                        fast_mode,
+                        plan_mode,
+                        approve_cb,
+                        progress_cb,
+                        on_chunk,
+                    ),
                 ),
             ),
         )

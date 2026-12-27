@@ -130,6 +130,14 @@ cancellable waits and answer resolution. Web owns `PENDING_APPROVALS`; Desktop o
 `ApprovalsState` and emits through `src-tauri/src/commands/approvals.rs`: an app event for chat, the session's own events for Live. Explicitly
 blank answers decline. Keep platform adapters on this shared lifecycle.
 
+**Approval policy.** `agent/approval_policy.rs` decides which approvals reach a person:
+read-only commands, remembered patterns, the `approvalMode` setting and the restricted
+sandbox. It acts only inside `approval_policy::scope` (CLI, Desktop and Web chat; Co-op calls
+`answer` directly). Keep bridges, cron and worktree tasks out of it. `shell.rs` splits a command
+line and returns `None` for anything it cannot read, which means "ask"; `commands.rs` judges one
+command. Loosen either only with matching cases in `tests/approval_policy.rs`. Surfaces show
+`remember_option` and send back `REMEMBER_*`; they never build rules themselves.
+
 **Background tasks.** `system/bg_shell.rs` owns the one registry behind `/shells`, Desktop
 IPC and HTTP. Commands a turn is waiting for join it through `bg_shell/foreground.rs`
 (listed after 5 s): Mint's own from `run_shell`, provider CLIs' from

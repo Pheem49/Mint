@@ -1,5 +1,6 @@
 //! ChatViewState, TuiHandle, composer editing, tool progress, and SQLite transcript sync.
 use super::*;
+use crate::interactive::TurnMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwarmUiStatus {
@@ -74,7 +75,7 @@ pub(crate) struct ChatViewState {
     pub(super) provider: String,
     pub(super) workspace: String,
     pub(super) current_dir: std::path::PathBuf,
-    pub(crate) plan_mode: bool,
+    pub(crate) mode: TurnMode,
     pub(super) scroll_from_bottom: usize,
     pub(super) selection_mode: bool,
     pub(super) selection_anchor: usize,
@@ -448,7 +449,7 @@ impl TuiHandle {
     }
     pub fn set_plan_mode(&self, enabled: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.plan_mode = enabled;
+            state.mode.plan = enabled;
         }
     }
     #[allow(dead_code)]
@@ -1043,7 +1044,7 @@ impl ChatViewState {
             workspace: format_workspace_with_branch(&session.current_dir),
             current_dir: session.current_dir.clone(),
             theme: crate::terminal_theme::TuiTheme::from_config(&session.config.tui_theme),
-            plan_mode: session.plan_mode,
+            mode: TurnMode::of(session),
             history: session.history.clone(),
             ..Self::default()
         };
@@ -1974,7 +1975,7 @@ impl ChatViewState {
         self.provider = format_provider_display_name(&session.config.ai_provider, &session.config);
         self.workspace = format_workspace_with_branch(&session.current_dir);
         self.current_dir = session.current_dir.clone();
-        self.plan_mode = session.plan_mode;
+        self.mode = TurnMode::of(session);
         self.history = session.history.clone();
     }
     pub(super) fn stop_mods(&mut self) {
@@ -2101,6 +2102,17 @@ impl ChatViewState {
     }
     pub fn set_notice(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), std::time::Instant::now()));
+    }
+    /// Shift+Tab. A running turn keeps the mode it started with.
+    pub(super) fn cycle_mode(&mut self, turn_running: bool) {
+        // Co-op rooms have no Plan mode.
+        let with_plan = self.active_coop_context.is_none();
+        let notice = match self.mode.cycle(with_plan) {
+            Ok(()) if turn_running => format!("{} · from your next message", self.mode.notice()),
+            Ok(()) => self.mode.notice(),
+            Err(error) => format!("Could not save the mode: {error}"),
+        };
+        self.set_notice(notice);
     }
     pub fn clear_notice(&mut self) {
         self.notice = None;

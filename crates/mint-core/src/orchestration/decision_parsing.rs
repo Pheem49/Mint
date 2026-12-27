@@ -102,6 +102,8 @@ pub(crate) struct AgentInput {
     /// to reject another tool's call.
     #[serde(default)]
     pub(super) description: Value,
+    #[serde(default)]
+    pub(super) unsandboxed: bool,
     #[serde(default, alias = "retryReason")]
     pub(super) retry_reason: String,
     #[serde(default, alias = "job_id")]

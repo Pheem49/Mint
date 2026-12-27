@@ -216,6 +216,7 @@ export function applyCoopStreamEvent(state: CoopState, event: CoopStreamEvent): 
             agentName: event.agentName,
             token: event.token,
             approval: event.approval,
+            remember: event.remember,
           },
         ],
       }

@@ -84,7 +84,10 @@ pub(in crate::orchestration) async fn execute(
             {
                 return Ok(notice);
             }
-            let mode = classify_shell_command(command).mode.as_str().to_owned();
+            let mut mode = classify_shell_command(command).mode.as_str().to_owned();
+            if input.unsandboxed {
+                mode = format!("{mode}, {}", crate::approval_policy::OUTSIDE_SANDBOX);
+            }
             let title = crate::bg_shell::clean_title(input.description.as_str());
             let approved = approve_cb(&AgentApproval::RunShell {
                 command: command.to_owned(),
@@ -131,6 +134,12 @@ pub(in crate::orchestration) async fn execute(
                     }
                     Ok(out)
                 }
+                ApprovalOutcome::Intercepted(answer)
+                    if answer == crate::approval_policy::RUN_SANDBOXED && !input.background =>
+                {
+                    run_shell_restricted(root, config, chat_id, command, &input.retry_reason, title)
+                        .await
+                }
                 ApprovalOutcome::Denied => Ok(format!("User denied shell command: {}", command)),
                 ApprovalOutcome::Intercepted(obs) => Ok(obs),
             }
@@ -171,6 +180,20 @@ pub(in crate::orchestration) async fn execute(
             }
             let mut output = Vec::new();
             for command in &input.commands {
+                // With the user present, only everyday checks run unannounced.
+                if crate::approval_policy::current().is_some()
+                    && !crate::approval_policy::is_routine_check(command, root)
+                    && approve_cb(&AgentApproval::RunShell {
+                        command: command.clone(),
+                        mode: classify_shell_command(command).mode.as_str().to_owned(),
+                        background: false,
+                    })
+                    .map_err(OrchestrationError::Agent)?
+                        != ApprovalOutcome::Approved
+                {
+                    output.push(format!("User denied shell command: {command}"));
+                    continue;
+                }
                 output.push(
                     run_shell(root, config, chat_id, command, &input.retry_reason, None).await?,
                 );

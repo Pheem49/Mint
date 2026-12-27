@@ -3,6 +3,7 @@
 //! safety policy) it reads and writes along the way.
 
 pub mod agent_loop;
+pub mod approval_policy;
 pub mod chat;
 pub mod code_tools;
 pub mod memory;

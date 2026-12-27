@@ -263,7 +263,8 @@ impl<W: Write> CodexTurn<W> {
     fn answer_request(&mut self, id: Value, method: &str, params: &Value) {
         let result = match method {
             "item/commandExecution/requestApproval" => {
-                let allowed = self.allowed(command_approval(params));
+                let allowed =
+                    self.allowed(command_approval(params, self.settings.workspace.as_deref()));
                 json!({ "decision": if allowed { "accept" } else { "decline" } })
             }
             "item/fileChange/requestApproval" => {
@@ -334,7 +335,9 @@ impl<W: Write> CodexTurn<W> {
         // A saved "always allow" rule matches one path. Anything wider than one
         // file gets a prompt that rules cannot answer.
         let grant_root = params["grantRoot"].as_str();
-        if paths.len() != 1 || moved || grant_root.is_some() {
+        // Deleting is never an ordinary edit.
+        let deletes = changes.iter().any(|c| c["kind"]["type"] == "delete");
+        if paths.len() != 1 || moved || deletes || grant_root.is_some() {
             let scope = grant_root
                 .map(|root| format!("Also grants writes under: {root}\n"))
                 .unwrap_or_default();
@@ -351,8 +354,14 @@ impl<W: Write> CodexTurn<W> {
     }
 }
 
-fn command_approval(params: &Value) -> AgentApproval {
-    let plain = params["networkApprovalContext"].is_null()
+fn command_approval(params: &Value, workspace: Option<&str>) -> AgentApproval {
+    // Relative paths are judged from the workspace, so it has to run there.
+    let inside = match (params["cwd"].as_str(), workspace) {
+        (Some(cwd), Some(root)) => std::path::Path::new(cwd).starts_with(root),
+        _ => true,
+    };
+    let plain = inside
+        && params["networkApprovalContext"].is_null()
         && matches!(params["kind"].as_str(), None | Some("command"));
     match params["command"].as_str() {
         Some(command) if plain => AgentApproval::RunShell {

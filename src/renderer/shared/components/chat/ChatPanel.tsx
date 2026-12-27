@@ -54,6 +54,7 @@ import ModelSelectorPopover from './ModelSelectorPopover'
 import { worktreeTasksPlatform } from '../../platform'
 import { extractArtifacts } from './ArtifactCards'
 import { detectArtifactType } from '../../utils/artifacts'
+import ApprovalModeSelector from './ApprovalModeSelector'
 import ChatModeSelector from './ChatModeSelector'
 import GitBranchSelector from '../workspace/GitBranchSelector'
 import WorkspaceSelector from '../workspace/WorkspaceSelector'
@@ -631,6 +632,19 @@ export default function ChatPanel({
       status: 'pending',
     })
   }, [pendingApproval, onOpenPlan])
+
+  const setApprovals = async (choice: string) => {
+    // The engine changes only this setting, whatever else was saved meanwhile.
+    const response = await catalogPlatform
+      .runSlashCommand(`/approvals ${choice}`, workspacePath || null, chatId)
+      .catch(() => null)
+    if (response?.kind !== 'applied') return
+    const sandbox = /^sandbox (on|off)$/.exec(choice)
+    onUpdateSettings?.({
+      ...settingsConfig,
+      ...(sandbox ? { sandboxAutoAllow: sandbox[1] === 'on' } : { approvalMode: choice }),
+    })
+  }
 
   const handleApprovalWithPlanStatus = useLatestCallback(
     (approved: boolean, autoApproveSession?: boolean, answer?: string) => {
@@ -2356,15 +2370,25 @@ export default function ChatPanel({
               }}
               onUpdateSettings={onUpdateSettings}
             />
-            <ChatModeSelector
-              agentMode={agentMode}
-              onSetAgentMode={onSetAgentMode}
-              planMode={planMode}
-              onSetPlanMode={onSetPlanMode}
-              worktreeMode={worktreeMode}
-              onSetWorktreeMode={workspacePath ? setWorktreeMode : undefined}
-              disabled={sending}
-            />
+            <div className="chat-mode-group">
+              {/* Chat has no tools, plan mode only reads and worktree tasks never ask. */}
+              {agentMode && !planMode && !worktreeMode && (
+                <ApprovalModeSelector
+                  approvalMode={settingsConfig?.approvalMode}
+                  sandboxAutoAllow={settingsConfig?.sandboxAutoAllow}
+                  onSetApprovals={setApprovals}
+                />
+              )}
+              <ChatModeSelector
+                agentMode={agentMode}
+                onSetAgentMode={onSetAgentMode}
+                planMode={planMode}
+                onSetPlanMode={onSetPlanMode}
+                worktreeMode={worktreeMode}
+                onSetWorktreeMode={workspacePath ? setWorktreeMode : undefined}
+                disabled={sending}
+              />
+            </div>
           </div>
           {worktreeNotice && <span className="chat-worktree-notice" role="status">{worktreeNotice}</span>}
           <VoicePill

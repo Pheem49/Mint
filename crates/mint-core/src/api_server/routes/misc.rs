@@ -305,7 +305,11 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, socket: TcpStrea
         }
 
         ("POST", "/api/config") => {
-            if let Ok(new_config) = serde_json::from_str::<MintConfig>(body)
+            if let Ok(mut new_config) = serde_json::from_str::<MintConfig>(body)
+                && {
+                    crate::approval_policy::keep_saved_rules(&mut new_config);
+                    true
+                }
                 && save_config(&new_config).is_ok()
             {
                 send_json_response(socket, "200 OK", "{\"status\":\"ok\"}").await;

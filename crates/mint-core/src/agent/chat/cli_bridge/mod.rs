@@ -742,10 +742,19 @@ where
     // With an approver in scope, `claude` and `codex` ask instead of denying.
     let codex_permissions = permissions.clone().filter(|_| binary == "codex");
     let permissions = permissions.filter(|_| binary == "claude");
+    let read_only = request.plan_mode
+        || crate::swarm::current_permissions().is_some_and(|p| !p.is_write_capable());
     if permissions.is_some() {
         // Override an `auto`/`bypassPermissions` default from Claude settings.
         if !args.iter().any(|arg| arg == "--permission-mode") {
             args.extend(["--permission-mode", "default"].map(String::from));
+        }
+        // A sandbox still lets commands write, so never for a read-only turn.
+        if !read_only
+            && let Some(sandbox) = crate::approval_policy::current()
+                .and_then(|policy| policy.claude_sandbox_settings())
+        {
+            permission::add_claude_settings(&mut args, sandbox);
         }
         args.extend(
             [
@@ -761,8 +770,6 @@ where
         Some(_) => claude_user_message(&prompt),
         None => prompt,
     });
-    let read_only = request.plan_mode
-        || crate::swarm::current_permissions().is_some_and(|p| !p.is_write_capable());
     let turn_images = temp_image_paths.to_vec();
     let codex_settings = codex_permissions.is_some().then(|| {
         args = vec!["app-server".to_string()];

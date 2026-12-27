@@ -1247,6 +1247,7 @@ impl ChatTui {
                             let last = state.suggestions().len().saturating_sub(1);
                             state.slash_selected = (state.slash_selected + 1).min(last);
                         }
+                        KeyCode::BackTab => state.cycle_mode(false),
                         KeyCode::Tab if !state.suggestions().is_empty() => {
                             state.apply_selected_suggestion();
                         }
@@ -2191,6 +2192,7 @@ pub(super) fn handle_busy_composer_key(
         KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
             if state.navigate_composer(key, composer_width) => {}
         KeyCode::End => state.scroll_from_bottom = 0,
+        KeyCode::BackTab => state.cycle_mode(!task_finished),
         KeyCode::Enter => {
             if !state.composer.is_empty() {
                 let text = state.take_prompt();

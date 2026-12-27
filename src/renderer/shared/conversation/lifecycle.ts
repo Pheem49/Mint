@@ -11,7 +11,12 @@ export type ConversationTransport = Pick<MintPlatformApi,
   | 'streamChatMessage' | 'cancelChatMessage' | 'submitToolApproval'
   | 'saveInteractionAgentActivity' | 'clearChatHistory' | 'truncateInteractionsFrom'>
 
-export interface PendingApproval { token: string; approval: Record<string, unknown> }
+export interface PendingApproval {
+  token: string
+  approval: Record<string, unknown>
+  /** What "don't ask again" would cover; null when this has to be decided every time. */
+  remember?: { label: string; project: boolean } | null
+}
 export interface ConversationView extends ConversationState {
   conversationId: string
   interactions: InteractionMemory[]

@@ -3091,9 +3091,38 @@ mod swarm_panel_tests {
     }
 
     #[test]
+    fn shift_tab_steps_through_the_modes_and_keeps_the_draft() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        let mut state = state.lock().unwrap();
+        state.set_draft("half written".into());
+        let key = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::BackTab,
+            crossterm::event::KeyModifiers::SHIFT,
+        );
+        let mut seen = vec![state.mode.label()];
+        for _ in 0..4 {
+            handle_busy_composer_key(&handle, &mut state, key, 80, false);
+            assert!(state.active_notice().unwrap().contains("next message"));
+            seen.push(state.mode.label());
+        }
+        assert_eq!(
+            seen,
+            [
+                "[Agent]",
+                "[Agent · Accept edits]",
+                "[Plan]",
+                "[Agent · Auto]",
+                "[Agent]"
+            ]
+        );
+        assert_eq!(state.composer_text(), "half written");
+    }
+
+    #[test]
     fn swarm_panel_renders_smoothly_in_plan_mode() {
         let mut state = ChatViewState::default();
-        state.plan_mode = true;
+        state.mode.plan = true;
         state.swarm_agents.push(SwarmAgentUiState {
             label: "recon".to_string(),
             profile: "explorer".to_string(),
@@ -3911,7 +3940,7 @@ mod swarm_panel_tests {
             .map(|c| c.symbol())
             .collect();
         assert!(empty_screen.contains("Active AI: Google Gemini"));
-        assert!(empty_screen.contains("? /help · F7 mods"));
+        assert!(empty_screen.contains("? /help · Shift+Tab mode · F7 mods"));
 
         // Long conversation: banner scrolls out of view instead of pinning at top.
         state.push_user("Long conversation start".to_string());

@@ -5,6 +5,19 @@
   flex-shrink: 0;
 }
 
+/* Mode and approvals side by side; both menus align to the group's right edge. */
+.chat-mode-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.chat-mode-group .chat-mode-selector-wrap {
+  position: static;
+}
+
 .chat-mode-trigger {
   display: inline-flex;
   align-items: center;
@@ -83,8 +96,10 @@
   bottom: calc(100% + 8px);
   right: 0;
   z-index: 90;
-  min-width: 250px;
-  max-width: min(320px, calc(100vw - 32px));
+  min-width: min(330px, calc(100vw - 32px));
+  max-width: min(330px, calc(100vw - 32px));
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -136,8 +151,8 @@
 }
 
 .chat-mode-option.is-selected {
-  background: color-mix(in srgb, var(--surface-strong) 85%, var(--accent) 15%);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  /* The same gray as the selected chat in the sidebar. */
+  background: var(--bg-surface-hover);
 }
 
 .chat-mode-option-icon {
@@ -186,6 +201,54 @@
   color: var(--accent);
 }
 
+.chat-mode-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border);
+}
+
+.chat-mode-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 26px;
+  height: 15px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  transition: background 0.14s ease;
+}
+
+.chat-mode-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.14s ease;
+}
+
+.chat-mode-switch.is-on {
+  background: var(--accent);
+}
+
+.chat-mode-switch.is-on::after {
+  transform: translateX(11px);
+}
+
+/* A looser approval mode stays noticeable when only its icon fits. */
+#approval-mode-btn:not(.is-ask) .chat-mode-icon {
+  color: var(--accent);
+}
+
+.chat-composer-pills:is([data-fit='compact'], [data-fit='tight'], [data-fit='icons']) .chat-mode-chevron,
+.chat-composer-pills:is([data-fit='tight'], [data-fit='icons']) #approval-mode-btn .chat-mode-label,
+.chat-composer-pills[data-fit='icons'] .chat-mode-label {
+  display: none;
+}
+
 /* Light Theme support */
 [data-theme="light"] .chat-mode-trigger {
   background: #f1f5f9;
@@ -220,6 +283,5 @@
 }
 
 [data-theme="light"] .chat-mode-option.is-selected {
-  background: #f0fdf4;
-  border-color: rgba(16, 185, 129, 0.3);
+  background: #e2e8f0;
 }

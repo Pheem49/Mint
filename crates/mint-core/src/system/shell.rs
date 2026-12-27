@@ -387,6 +387,199 @@ fn prepare_shell_command(command: &str) -> String {
     }
 }
 
+/// Places holding credentials, hidden from commands nobody approved.
+#[cfg(target_os = "linux")]
+const HIDDEN_IN_HOME: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".password-store",
+    ".config/gh",
+    ".config/gcloud",
+    ".config/mint",
+    ".mint",
+    ".claude",
+    ".claude.json",
+    ".codex",
+    ".gemini",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".mozilla",
+    ".local/share/keyrings",
+];
+
+/// Workspace files that change what other tools run.
+#[cfg(target_os = "linux")]
+const FIXED_IN_WORKSPACE: &[&str] = &[
+    ".git/hooks",
+    ".git/config",
+    ".claude",
+    ".agents",
+    ".mint",
+    ".codex",
+    ".vscode",
+    ".husky",
+    ".mcp.json",
+    ".envrc",
+];
+
+/// `bwrap` for a command that runs without approval: everything is read-only
+/// except the workspace, there is no network, and credentials and the sockets of
+/// local services (Docker, the desktop session) are out of reach.
+#[cfg(target_os = "linux")]
+fn restricted_command(config: &MintConfig, root: &Path) -> Option<Command> {
+    use std::os::unix::process::CommandExt;
+
+    let home = dirs::home_dir()?.canonicalize().ok()?;
+    if home.starts_with(root) {
+        return None;
+    }
+    let mut hidden: Vec<PathBuf> = HIDDEN_IN_HOME.iter().map(|name| home.join(name)).collect();
+    hidden.extend(config.blocked_paths.iter().cloned());
+    let hidden: Vec<_> = hidden
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    if hidden.iter().any(|path| root.starts_with(path)) {
+        return None;
+    }
+    let mut process = Command::new(config.sandbox_command.trim());
+    process.process_group(0).args([
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/run",
+    ]);
+    process.arg("--bind").arg(root).arg(root);
+    for path in FIXED_IN_WORKSPACE.iter().map(|name| root.join(name)) {
+        if path.exists() {
+            process.arg("--ro-bind").arg(&path).arg(&path);
+        }
+    }
+    for path in hidden {
+        if path.is_dir() {
+            process.arg("--tmpfs").arg(path);
+        } else {
+            process.args(["--ro-bind", "/dev/null"]).arg(path);
+        }
+    }
+    process.arg("--chdir").arg(root).env("TMPDIR", "/tmp");
+    for (name, _) in std::env::vars_os() {
+        let upper = name.to_string_lossy().to_uppercase();
+        if ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"]
+            .iter()
+            .any(|word| upper.contains(word))
+        {
+            process.env_remove(name);
+        }
+    }
+    Some(process)
+}
+
+/// Whether [`run_restricted`] really works here. Some systems ship `bwrap` but
+/// forbid the namespaces it needs, so it is tried once per workspace.
+pub(crate) fn restricted_sandbox_available(config: &MintConfig, root: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::collections::HashMap;
+        use std::sync::{LazyLock, Mutex};
+        static TRIED: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Default::default);
+
+        if !config.safety_enabled
+            || config.sandbox_mode.trim().eq_ignore_ascii_case("off")
+            || config.sandbox_backend.trim().eq_ignore_ascii_case("docker")
+            || sandbox_availability(config) != SandboxAvailability::Available
+        {
+            return false;
+        }
+        let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        *tried.entry(root.to_path_buf()).or_insert_with(|| {
+            restricted_command(config, root).is_some_and(|mut process| {
+                process
+                    .arg("true")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            })
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (config, root);
+        false
+    }
+}
+
+/// Runs a command nobody approved. There is no unconfined fallback.
+pub(crate) fn run_restricted(
+    command: &str,
+    root: &Path,
+    config: &MintConfig,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> Result<ShellOutput, ShellError> {
+    let unavailable = || ShellError::SandboxUnavailable(config.sandbox_command.clone());
+    #[cfg(target_os = "linux")]
+    {
+        let classification = classify_shell_command(command);
+        if classification.tier == SafetyTier::Blocked {
+            return Err(ShellError::Blocked {
+                command: command.into(),
+                reason: classification.reason,
+            });
+        }
+        if !shell_mode_allowed(config, classification.mode) {
+            return Err(ShellError::ModeDenied {
+                command: command.into(),
+                mode: classification.mode.as_str().into(),
+            });
+        }
+        let root = assert_path_capability(root, Capability::Write, config)?;
+        let mut process = restricted_command(config, &root).ok_or_else(unavailable)?;
+        process.args(["bash", "-lc", command]);
+        let output = run_with_timeout_cancellable(
+            process,
+            SHELL_COMMAND_TIMEOUT,
+            command,
+            &root,
+            Some(cancellation),
+        )?;
+        Ok(shell_output(
+            command,
+            root,
+            classification.mode.as_str(),
+            true,
+            output,
+            None,
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (command, root, cancellation);
+        Err(unavailable())
+    }
+}
+
 fn run_in_sandbox(
     command: &str,
     cwd: &Path,

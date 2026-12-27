@@ -286,8 +286,11 @@ pub struct CustomProviderHeader {
 /// so the same shell command, file path, or MCP tool doesn't have to
 /// be approved interactively every time it recurs.
 ///
-/// `pattern` is matched against a per-tool "subject" string (the exact shell
-/// command for `run_shell`, the file path for `write_file`/`apply_patch`, the
+/// For `run_shell`, `pattern` is matched against each command of a chain on its
+/// own (see `agent/approval_policy`): `npm test *` covers `npm test` with any
+/// arguments, never what follows a `&&`.
+///
+/// Elsewhere it is matched against a per-tool "subject" string ( the file path for `write_file`/`apply_patch`, the
 /// note path for `note_write`, or
 /// `"{server}:{tool}:{arguments}"` for `mcp_tool`) using a simple glob where
 /// `*` matches any run of characters — everything else must match literally.
@@ -317,9 +320,9 @@ pub enum PermissionDecision {
 /// run of characters (including none) and every other character must match
 /// literally. Implemented via `regex` (already a workspace dependency) rather
 /// than a dedicated glob crate.
-fn glob_match(pattern: &str, subject: &str) -> bool {
+pub(crate) fn glob_match(pattern: &str, subject: &str) -> bool {
     let escaped = regex::escape(pattern).replace("\\*", ".*");
-    Regex::new(&format!("^{escaped}$"))
+    Regex::new(&format!("(?s)^{escaped}$"))
         .map(|re| re.is_match(subject))
         .unwrap_or(false)
 }
@@ -359,6 +362,10 @@ pub fn permission_decision_for(
     subject: &str,
     project_root: &Path,
 ) -> Option<PermissionDecision> {
+    // A command line can hold several commands; a rule covers them one by one.
+    if tool == "run_shell" {
+        return crate::agent::approval_policy::shell_rule_decision(rules, subject, project_root);
+    }
     let matches = |rule: &&PermissionRule| {
         rule.tool == tool
             && glob_match(&rule.pattern, subject)
