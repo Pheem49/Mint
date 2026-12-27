@@ -6,6 +6,7 @@
 
 mod agy_image;
 mod codex_app_server;
+mod jobs;
 mod parser;
 mod permission;
 mod persistent_agy;
@@ -33,6 +34,7 @@ use crate::memory::CliBridgeSessionKey as CliSessionKey;
 use crate::{ChatError, ChatRequest, ChatStreamEvent, MintConfig};
 
 use codex_app_server::{CodexTurn, CodexTurnSettings};
+use jobs::CliJobs;
 use parser::{CliStreamChunk, CliUsageTokens, extract_cli_stream_events, format_cli_failure_error};
 use permission::{
     PermissionSender, answer_claude_control_request, claude_user_message, current_permission_sender,
@@ -41,7 +43,7 @@ use persistent_agy::{
     PersistentAgyTurnGuard, build_persistent_agy_args, evict_persistent_agy_session,
     get_or_spawn_persistent_agy_session, is_agy_turn_terminal_event,
 };
-use process_guard::CliProcessGuard;
+use process_guard::{CliProcessGuard, CliProcessSlot};
 use prompt::{
     build_cli_command_with_images, format_cli_prompt, format_cli_spawn_error,
     format_resumed_cli_prompt_with_images,
@@ -124,11 +126,13 @@ struct CliTurnStreamState {
     emitted_any_event: bool,
     intercepted_question: Option<CliInterceptedQuestion>,
     subagent_watcher: ExternalSubagentWatcher,
+    jobs: CliJobs,
 }
 
 impl CliTurnStreamState {
-    fn new(model: String) -> Self {
+    fn new(model: String, jobs: CliJobs) -> Self {
         Self {
+            jobs,
             model,
             text_buffer: CliTextBuffer::default(),
             emitted_step_thought: false,
@@ -155,6 +159,7 @@ impl CliTurnStreamState {
                 input,
             } => {
                 self.emitted_any_event = true;
+                self.jobs.started(&call_id, &action, &input);
                 if let Some(note) = self.text_buffer.flush_before_tool() {
                     on_event(ChatStreamEvent::ExternalStatusNote { text: note });
                 }
@@ -174,6 +179,8 @@ impl CliTurnStreamState {
                 elapsed_ms,
             } => {
                 self.emitted_any_event = true;
+                self.jobs
+                    .ended(&call_id, &action, &input, &result, success, elapsed_ms);
                 if let Some(note) = self.text_buffer.flush_before_tool() {
                     on_event(ChatStreamEvent::ExternalStatusNote { text: note });
                 }
@@ -531,7 +538,10 @@ where
     let mut usage_tokens = CliUsageTokens::default();
     let mut tool_tracker = CliToolTracker::with_workspace(workspace.as_deref().map(PathBuf::from));
     let mut saw_terminal_event = false;
-    let mut stream_state = CliTurnStreamState::new(model);
+    let agy_process = CliProcessSlot::default();
+    agy_process.set(session.process_id());
+    let mut stream_state =
+        CliTurnStreamState::new(model, CliJobs::new(request, "gemini", agy_process));
 
     let mut subagent_poll = tokio::time::interval(std::time::Duration::from_millis(250));
     subagent_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -638,6 +648,9 @@ const CODEX_APP_SERVER_UNAVAILABLE: &str = "Codex app-server unavailable: ";
 /// How long `codex app-server` may take to open a thread. Only the handshake is
 /// timed: a turn can run for hours or wait on the user.
 const CODEX_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long `claude` may take to exit after its turn's `result` event.
+const CLAUDE_EXIT_GRACE: Duration = Duration::from_secs(2);
 
 #[allow(clippy::too_many_arguments)]
 async fn run_cli_subprocess_once<F>(
@@ -773,6 +786,7 @@ where
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CliStreamChunk>();
 
+    let is_claude = binary == "claude";
     let binary_for_task = resolved_binary;
     // Dropping this turn (Esc, Stop, Ctrl+C) kills the CLI and its commands.
     let process_guard = CliProcessGuard::default();
@@ -787,6 +801,11 @@ where
         }
         if let Some(ws) = &workspace {
             cmd.current_dir(ws);
+        }
+        if is_claude {
+            // The turn ends at `result`, so nothing may be left for later: slow
+            // commands time out and subagents finish inside the turn instead.
+            cmd.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
         }
 
         let mut child = cmd
@@ -863,7 +882,10 @@ where
         let mut intercepted_question = false;
         // Each `app-server` message stands for zero or more `exec` events.
         let mut codex_done = false;
-        'stdout_lines: for raw_line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let mut claude_done = false;
+        // Outlives the loop so a CLI that is still exiting can write to it.
+        let mut stdout_lines = BufReader::new(stdout).lines().map_while(Result::ok);
+        'stdout_lines: for raw_line in stdout_lines.by_ref() {
             let lines = match codex.as_mut() {
                 Some(turn) => turn.handle(&raw_line),
                 None => vec![raw_line],
@@ -884,12 +906,13 @@ where
                             }
                             continue;
                         }
-                        if val.get("type").and_then(Value::as_str) == Some("result") {
-                            control_stdin
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .take();
-                        }
+                    }
+                    if is_claude && val.get("type").and_then(Value::as_str) == Some("result") {
+                        claude_done = true;
+                        control_stdin
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .take();
                     }
                     if provider_owned == "anthropic" {
                         crate::system::provider_usage::record_claude_rate_limit_event(val);
@@ -921,6 +944,11 @@ where
                     }
                     let _ = tx.send(chunk);
                 }
+            }
+            // Reading on would wait for leftover background work, whose
+            // completion starts another turn that replaces this answer.
+            if claude_done {
+                break;
             }
             if let Some(turn) = codex.as_ref() {
                 if turn.started() {
@@ -954,11 +982,24 @@ where
                 "{CODEX_APP_SERVER_UNAVAILABLE}it did not start the turn"
             ));
         }
+        let mut stopped_after_result = false;
+        if claude_done {
+            let deadline = std::time::Instant::now() + CLAUDE_EXIT_GRACE;
+            while matches!(child.try_wait(), Ok(None)) {
+                if std::time::Instant::now() >= deadline {
+                    process_slot.kill();
+                    stopped_after_result = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         process_slot.clear();
         let status = child
             .wait()
             .map_err(|e| format!("Failed waiting for CLI '{binary_for_task}': {e}"))?;
-        let exited_cleanly = codex_done || status.success();
+        let exited_cleanly =
+            codex_done || status.success() || (stopped_after_result && fatal_error.is_none());
         for chunk in tool_tracker.flush_unfinished(exited_cleanly || intercepted_question) {
             let _ = tx.send(chunk);
         }
@@ -988,7 +1029,10 @@ where
         Ok(usage_tokens)
     });
 
-    let mut stream_state = CliTurnStreamState::new(model);
+    let mut stream_state = CliTurnStreamState::new(
+        model,
+        CliJobs::new(request, provider, process_guard.0.clone()),
+    );
     let mut subagent_poll = tokio::time::interval(std::time::Duration::from_millis(250));
     subagent_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 

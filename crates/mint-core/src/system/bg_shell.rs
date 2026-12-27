@@ -22,6 +22,9 @@ use crate::{
     shell::ShellError, shell_mode_allowed,
 };
 
+mod foreground;
+pub(crate) use foreground::{ForegroundJob, output_buffers};
+
 /// Cap on how much output a single stream (stdout or stderr) retains per
 /// job. Oldest bytes are dropped once exceeded, mirroring the truncation
 /// convention `orchestration.rs` already uses for tool observations.
@@ -79,6 +82,8 @@ impl CappedBuf {
 pub struct JobRecord {
     id: String,
     command: String,
+    /// The provider CLI running the command, or `None` for Mint itself.
+    source: Option<String>,
     cwd: PathBuf,
     pid: Option<u32>,
     status: Mutex<JobStatus>,
@@ -92,6 +97,8 @@ pub struct JobRecord {
     stop_complete: std::sync::atomic::AtomicBool,
     stop_error: Mutex<Option<String>>,
     managed_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Set while a turn is waiting for the command; see [`foreground`].
+    foreground_stop: Option<foreground::StopForeground>,
     // Held by the backend, so the owned child observes EOF when its owner dies.
     owner_stdin: Mutex<Option<std::process::ChildStdin>>,
 }
@@ -107,6 +114,8 @@ pub struct StartedJob {
 pub struct JobSummary {
     pub id: String,
     pub command: String,
+    pub title: Option<String>,
+    pub source: Option<String>,
     pub status: JobStatus,
     pub pid: Option<u32>,
     pub elapsed_secs: u64,
@@ -161,6 +170,10 @@ pub struct JobContext {
     pub workspace: PathBuf,
     pub chat_id: Option<String>,
     pub owner: Option<String>,
+    /// What the command is for, in a few words.
+    pub title: Option<String>,
+    /// Row this command already has from running in the foreground.
+    pub foreground: Option<String>,
 }
 thread_local! { static JOB_CONTEXT: RefCell<JobContext> = RefCell::new(JobContext::default()); }
 pub fn with_context<T>(context: JobContext, run: impl FnOnce() -> T) -> T {
@@ -205,7 +218,16 @@ pub fn chat_context(root: &Path, chat: &str) -> JobContext {
         workspace: root.to_path_buf(),
         chat_id: Some(chat.to_owned()),
         owner,
+        ..JobContext::default()
     }
+}
+/// A model-written description as a one-line title.
+pub(crate) fn clean_title(description: Option<&str>) -> Option<String> {
+    let title = description?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!title.is_empty()).then(|| title.chars().take(120).collect())
 }
 pub fn accessible(job_id: &str, owner: &Option<String>) -> bool {
     BG_SHELL_JOBS
@@ -258,7 +280,7 @@ pub fn job_json(id: &str, include_output: bool) -> Result<serde_json::Value, She
         JobStatus::Failed(error) => ("failed", None, Some(error)),
     };
     let ended = *job.ended_ms.lock().unwrap();
-    let mut value = serde_json::json!({ "id": job.id, "managedService": job.managed_stop.is_some(), "command": job.command, "cwd": job.cwd, "workspacePath": job.context.workspace, "chatId": job.context.chat_id, "pid": job.pid, "status": state, "exitCode": code, "error": error, "startedAt": job.started_ms, "endedAt": ended, "elapsedSeconds": (ended.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()) - job.started_ms).max(0) / 1000, "serverUrl": if state == "running" { job.server_url.lock().unwrap().clone() } else { None } });
+    let mut value = serde_json::json!({ "id": job.id, "title": job.context.title, "source": job.source, "managedService": job.managed_stop.is_some(), "command": job.command, "cwd": job.cwd, "workspacePath": job.context.workspace, "chatId": job.context.chat_id, "pid": job.pid, "status": state, "exitCode": code, "error": error, "startedAt": job.started_ms, "endedAt": ended, "elapsedSeconds": (ended.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()) - job.started_ms).max(0) / 1000, "serverUrl": if state == "running" { job.server_url.lock().unwrap().clone() } else { None } });
     if include_output {
         let stdout = job.stdout.lock().unwrap();
         let stderr = job.stderr.lock().unwrap();
@@ -273,7 +295,11 @@ pub fn list_json(owner: &Option<String>, workspace: Option<&Path>) -> Vec<serde_
         .lock()
         .unwrap()
         .values()
-        .filter(|j| &j.context.owner == owner && workspace.is_none_or(|w| j.context.workspace == w))
+        .filter(|j| {
+            foreground::is_listed(j)
+                && &j.context.owner == owner
+                && workspace.is_none_or(|w| j.context.workspace == w)
+        })
         .map(|j| j.id.clone())
         .collect();
     let mut jobs: Vec<_> = ids
@@ -298,7 +324,8 @@ pub fn running_count_for(workspace: &Path) -> usize {
         .unwrap()
         .values()
         .filter(|j| {
-            j.context.workspace == workspace
+            foreground::is_listed(j)
+                && j.context.workspace == workspace
                 && matches!(
                     *j.status.lock().unwrap(),
                     JobStatus::Running | JobStatus::Stopping
@@ -310,7 +337,15 @@ pub fn shutdown() {
     SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::Release);
     let ids: Vec<_> = BG_SHELL_JOBS.lock().unwrap().keys().cloned().collect();
     for id in &ids {
-        let _ = kill_job(id);
+        // Foreground commands end with the turn that owns them.
+        let foreground = BG_SHELL_JOBS
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|job| job.foreground_stop.is_some());
+        if !foreground {
+            let _ = kill_job(id);
+        }
     }
     let deadline = Instant::now() + Duration::from_secs(3);
     while running_count() > 0 && Instant::now() < deadline {
@@ -411,6 +446,7 @@ pub(crate) fn start_local_service(
     let job = Arc::new(JobRecord {
         id: next_job_id(),
         command: format!("HTML preview server · {}", root.display()),
+        source: None,
         cwd: root.clone(),
         pid: None,
         status: Mutex::new(JobStatus::Running),
@@ -423,11 +459,13 @@ pub(crate) fn start_local_service(
             workspace: root,
             chat_id: None,
             owner,
+            ..JobContext::default()
         },
         server_url: Mutex::new(Some(url.clone())),
         stop_complete: std::sync::atomic::AtomicBool::new(false),
         stop_error: Mutex::new(None),
         managed_stop: Some(Arc::clone(&stop)),
+        foreground_stop: None,
         owner_stdin: Mutex::new(None),
     });
     job.stdout
@@ -583,6 +621,7 @@ fn spawn_tracked(
     let job = Arc::new(JobRecord {
         id: next_job_id(),
         command: command.to_owned(),
+        source: None,
         cwd: cwd.clone(),
         pid: Some(pid),
         status: Mutex::new(JobStatus::Running),
@@ -596,6 +635,7 @@ fn spawn_tracked(
         stop_complete: std::sync::atomic::AtomicBool::new(false),
         stop_error: Mutex::new(None),
         managed_stop: None,
+        foreground_stop: None,
         owner_stdin: Mutex::new(owner_stdin),
     });
 
@@ -687,22 +727,29 @@ pub(crate) fn promote_timed_out(
     stderr_buffer: Arc<Mutex<CappedBuf>>,
 ) -> StartedJob {
     let pid = child.id();
+    // Keep the row the command already has while it ran in the foreground.
+    let row = foreground::current();
     let job = Arc::new(JobRecord {
-        id: next_job_id(),
+        id: row.as_ref().map_or_else(next_job_id, |row| row.id.clone()),
         command: command.to_owned(),
+        source: None,
         cwd: cwd.clone(),
         pid: Some(pid),
         status: Mutex::new(JobStatus::Running),
         stdout: stdout_buffer,
         stderr: stderr_buffer,
-        started_at: Instant::now(),
-        started_ms: chrono::Utc::now().timestamp_millis(),
+        started_at: row.as_ref().map_or_else(Instant::now, |row| row.started_at),
+        started_ms: row.as_ref().map_or_else(
+            || chrono::Utc::now().timestamp_millis(),
+            |row| row.started_ms,
+        ),
         ended_ms: Mutex::new(None),
         context: context_for(&cwd),
         server_url: Mutex::new(None),
         stop_complete: std::sync::atomic::AtomicBool::new(false),
         stop_error: Mutex::new(None),
         managed_stop: None,
+        foreground_stop: None,
         owner_stdin: Mutex::new(None),
     });
 
@@ -826,11 +873,14 @@ pub fn list_jobs() -> Vec<JobSummary> {
         .lock()
         .unwrap()
         .values()
+        .filter(|job| foreground::is_listed(job))
         .map(|job| {
             let status = job.status.lock().unwrap().clone();
             JobSummary {
                 id: job.id.clone(),
                 command: job.command.clone(),
+                title: job.context.title.clone(),
+                source: job.source.clone(),
                 status: status.clone(),
                 pid: job.pid,
                 elapsed_secs: (job
@@ -861,7 +911,7 @@ pub fn list_jobs() -> Vec<JobSummary> {
     jobs
 }
 
-/// How many tracked jobs are currently still running — cheap enough to call
+/// How many background jobs are still running — cheap enough to call
 /// on every prompt redraw for a persistent status-bar indicator.
 pub fn running_count() -> usize {
     BG_SHELL_JOBS
@@ -869,10 +919,11 @@ pub fn running_count() -> usize {
         .unwrap()
         .values()
         .filter(|job| {
-            matches!(
-                *job.status.lock().unwrap(),
-                JobStatus::Running | JobStatus::Stopping
-            )
+            job.foreground_stop.is_none()
+                && matches!(
+                    *job.status.lock().unwrap(),
+                    JobStatus::Running | JobStatus::Stopping
+                )
         })
         .count()
 }
@@ -1107,6 +1158,11 @@ pub fn kill_job(job_id: &str) -> Result<String, ShellError> {
     if let Some(stop) = &job.managed_stop {
         *status = JobStatus::Stopping;
         stop.store(true, std::sync::atomic::Ordering::Release);
+        return Ok(format!("job_id: {job_id} stop requested"));
+    }
+    if let Some(stop) = &job.foreground_stop {
+        stop().map_err(|error| ShellError::Execute(std::io::Error::other(error)))?;
+        *status = JobStatus::Stopping;
         return Ok(format!("job_id: {job_id} stop requested"));
     }
     let Some(pid) = job.pid else {
@@ -1463,6 +1519,7 @@ mod tests {
             workspace: root.path().into(),
             chat_id: Some("promoted-test".into()),
             owner: Some("promotion-owner".into()),
+            ..Default::default()
         };
         let result = with_context(context, || {
             crate::shell::run_with_timeout(
@@ -1604,26 +1661,52 @@ pub fn shells_command(
     if rest.is_empty() || rest == "all" {
         assert_path_capability(workspace, Capability::Read, config)?;
         let jobs = list_json(owner, if rest == "all" { None } else { Some(workspace) });
-        let mut lines = vec!["Background terminals".to_string()];
-        for job in jobs {
-            let path = job["workspacePath"].as_str().unwrap_or("");
-            if assert_path_capability(Path::new(path), Capability::Read, config).is_err() {
+        let allowed = |job: &&serde_json::Value| {
+            job["workspacePath"].as_str().is_some_and(|path| {
+                assert_path_capability(Path::new(path), Capability::Read, config).is_ok()
+            })
+        };
+        let (running, finished): (Vec<_>, Vec<_>) = jobs
+            .iter()
+            .filter(allowed)
+            .rev()
+            .partition(|job| job["endedAt"].is_null());
+        let mut lines = vec!["Background tasks".to_string()];
+        for (heading, group) in [("Running", running), ("Finished", finished)] {
+            if group.is_empty() {
                 continue;
             }
-            lines.push(format!(
-                "{} · {} · {}s · {}\n{}",
-                job["id"].as_str().unwrap_or(""),
-                job["status"].as_str().unwrap_or(""),
-                job["elapsedSeconds"],
-                path,
-                job["command"].as_str().unwrap_or("")
-            ));
-            if let Some(url) = job["serverUrl"].as_str() {
-                lines.push(format!("Ready URL: {url}"));
+            lines.push(format!("{heading} {}", group.len()));
+            for job in group {
+                let command = job["command"].as_str().unwrap_or("");
+                let mut entry = String::new();
+                if let Some(title) = job["title"].as_str() {
+                    entry.push_str(&format!("{title}\n"));
+                }
+                entry.push_str(&format!(
+                    "{} · {} · {}s",
+                    job["id"].as_str().unwrap_or(""),
+                    job["status"].as_str().unwrap_or(""),
+                    job["elapsedSeconds"]
+                ));
+                if let Some(source) = job["source"].as_str() {
+                    entry.push_str(&format!(" · {source}"));
+                }
+                if rest == "all" {
+                    entry.push_str(&format!(
+                        " · {}",
+                        job["workspacePath"].as_str().unwrap_or("")
+                    ));
+                }
+                entry.push_str(&format!("\n{command}"));
+                if let Some(url) = job["serverUrl"].as_str() {
+                    entry.push_str(&format!("\nReady URL: {url}"));
+                }
+                lines.push(entry);
             }
         }
         if lines.len() == 1 {
-            lines.push("No background terminals in this workspace.".into());
+            lines.push("No background tasks in this workspace.".into());
         }
         return Ok(lines.join("\n\n"));
     }
@@ -1633,7 +1716,7 @@ pub fn shells_command(
             .filter(|job| job["status"] == "running")
             .collect();
         if jobs.is_empty() {
-            return Ok("No running background terminals.".into());
+            return Ok("No running background tasks.".into());
         }
         let mut results = Vec::new();
         for job in jobs {

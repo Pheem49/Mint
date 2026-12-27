@@ -137,7 +137,7 @@ pub(super) async fn read_diagnostics(
         }
     };
     match command {
-        Some(command) => run_shell(root, config, chat_id, command, "").await,
+        Some(command) => run_shell(root, config, chat_id, command, "", None).await,
         None => Ok("No diagnostics command detected.".into()),
     }
 }
@@ -226,6 +226,7 @@ pub(super) async fn run_shell(
     chat_id: &str,
     command: &str,
     retry_reason: &str,
+    title: Option<String>,
 ) -> Result<String, OrchestrationError> {
     run_control::check()?;
     if let Err(reason) = reliability::before_shell(command, retry_reason) {
@@ -235,18 +236,38 @@ pub(super) async fn run_shell(
     let config = config.clone();
     let chat_id = chat_id.to_owned();
     let command = command.to_owned();
-    let cancellation = run_control::token();
+    let turn = run_control::token();
+    // Stopping this command alone leaves the turn running.
+    let cancellation = turn
+        .as_ref()
+        .map_or_else(Default::default, |turn| turn.child_token());
+    let job = crate::bg_shell::ForegroundJob::start(
+        crate::bg_shell::JobContext {
+            title,
+            ..crate::bg_shell::chat_context(&root, &chat_id)
+        },
+        &command,
+        None,
+        Box::new({
+            let cancellation = cancellation.clone();
+            move || {
+                cancellation.cancel();
+                Ok(())
+            }
+        }),
+    );
+    let context = job.promotable_context();
     let output = {
         let command = command.clone();
         tokio::task::spawn_blocking(move || {
-            crate::bg_shell::with_context(crate::bg_shell::chat_context(&root, &chat_id), || {
+            crate::bg_shell::with_context(context, || {
                 crate::shell::run_shell_command_cancellable(
                     &command,
                     &root,
                     true,
                     &config,
                     Some(&chat_id),
-                    cancellation.as_ref(),
+                    Some(&cancellation),
                 )
             })
         })
@@ -254,6 +275,18 @@ pub(super) async fn run_shell(
         .map_err(|e| OrchestrationError::Agent(format!("shell command task panicked: {e}")))?
         .map_err(|e| OrchestrationError::Agent(e.to_string()))?
     };
+    if output.job_id.is_some() {
+        job.promoted();
+    } else {
+        job.finish(
+            "",
+            match output.status {
+                _ if output.cancelled => crate::bg_shell::JobStatus::Killed,
+                Some(code) => crate::bg_shell::JobStatus::Exited(code),
+                None => crate::bg_shell::JobStatus::Failed("Ended without an exit code".into()),
+            },
+        );
+    }
     let status_str = if let Some(job_id) = &output.job_id {
         format!("running_in_background (job_id: {job_id})")
     } else {
@@ -275,6 +308,9 @@ pub(super) async fn run_shell(
             "\n[SYSTEM NOTICE] The command exceeded 180s and is STILL RUNNING in the background (job_id: {job_id}). \
              DO NOT retry or run an alternative script. Use shell_output(job_id: \"{job_id}\") to monitor its progress.\n"
         )
+    } else if output.cancelled && !run_control::cancelled() {
+        "\n[SYSTEM NOTICE] The user stopped this command. Do not run it again unless they ask.\n"
+            .into()
     } else {
         String::new()
     };

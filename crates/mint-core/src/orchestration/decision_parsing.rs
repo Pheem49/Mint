@@ -98,6 +98,10 @@ pub(crate) struct AgentInput {
     pub(super) command: String,
     #[serde(default)]
     pub(super) background: bool,
+    /// Loosely typed: only `run_shell` reads it, and a bad value is no reason
+    /// to reject another tool's call.
+    #[serde(default)]
+    pub(super) description: Value,
     #[serde(default, alias = "retryReason")]
     pub(super) retry_reason: String,
     #[serde(default, alias = "job_id")]

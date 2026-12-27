@@ -233,6 +233,7 @@ mod tests {
                     workspace: root.clone(),
                     chat_id: Some("api-test".into()),
                     owner,
+                    ..Default::default()
                 },
                 || bg_shell::start_background(&root, &config, "printf ready; sleep 30"),
             )

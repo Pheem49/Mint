@@ -257,6 +257,19 @@ fn build_cli_agent_system_prompt(
         }
     }
 
+    // Only for commands that must outlive the CLI process; see `background_note`.
+    if !plan_mode && is_enabled("run_shell") {
+        mint_actions.push(
+            "- run_shell (background only): {\"command\":\"...\",\"description\":\"what it does, in 3-10 words\",\"background\":true}"
+                .to_string(),
+        );
+        for action in ["shell_output", "kill_shell"] {
+            if is_enabled(action) {
+                mint_actions.push(format!("- {action}: {{\"job_id\":\"...\"}}"));
+            }
+        }
+    }
+
     let mut rules: Vec<String> = Vec::new();
     if plan_mode {
         rules.push(
@@ -505,7 +518,7 @@ pub fn build_system_prompt(
             );
         } else {
             input_formats.push(
-                "- run_shell: {\"command\":\"read-only or test command allowed by shell policy\"}",
+                "- run_shell: {\"command\":\"read-only or test command allowed by shell policy\",\"description\":\"what it does, in 3-10 words\",\"background\":false}",
             );
         }
     }
@@ -822,7 +835,6 @@ mod headless_playbook_tests {
         for omitted in [
             "apply_patch",
             "write_file",
-            "run_shell",
             "git_status",
             "video_trim",
             "view_image",
@@ -839,6 +851,8 @@ mod headless_playbook_tests {
             "ask_user",
             "weather",
             "stock",
+            "run_shell (background only)",
+            "kill_shell",
             "calculation",
             "memory_recall",
             "memory_write",
@@ -863,6 +877,7 @@ mod headless_playbook_tests {
         let plan_prompt = build_system_prompt(&cli_config, true, false, None, Some("github"));
         assert!(plan_prompt.contains("PLAN MODE IS ACTIVE"));
         assert!(plan_prompt.contains("exit_plan_mode"));
+        assert!(!plan_prompt.contains("run_shell"));
         assert!(!plan_prompt.contains("- weather:"));
         assert!(!plan_prompt.contains("- generate_image:"));
         assert!(plan_prompt.contains("Pinned MCP server"));

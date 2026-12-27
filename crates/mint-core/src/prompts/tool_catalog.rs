@@ -671,6 +671,7 @@ fn all_tools() -> Vec<ToolSpec> {
             schema(
                 json!({
                     "command": { "type": "string" },
+                    "description": { "type": "string", "description": "What the command does, in 3-10 plain words. Shown to the user as its title in Background tasks." },
                     "retryReason": { "type": "string", "description": "Reason for retrying a previous command. Inspect running/unknown results before repeating side effects." },
                     "background": {
                         "type": "boolean",

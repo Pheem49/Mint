@@ -85,10 +85,7 @@ fn run_with_timeout_cancellable(
     let mut child = cmd.spawn()?;
     let stdout_pipe = child.stdout.take().expect("stdout was piped");
     let stderr_pipe = child.stderr.take().expect("stderr was piped");
-    let stdout_buffer =
-        std::sync::Arc::new(std::sync::Mutex::new(crate::bg_shell::CappedBuf::new()));
-    let stderr_buffer =
-        std::sync::Arc::new(std::sync::Mutex::new(crate::bg_shell::CappedBuf::new()));
+    let (stdout_buffer, stderr_buffer) = crate::bg_shell::output_buffers();
     let stdout_handle = spawn_reader(stdout_pipe, stdout_buffer.clone());
     let stderr_handle = spawn_reader(stderr_pipe, stderr_buffer.clone());
 

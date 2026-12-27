@@ -108,6 +108,10 @@ impl PersistentAgySession {
         self.alive && self.binary_path == binary_path && self.model == model
     }
 
+    pub(super) fn process_id(&self) -> u32 {
+        self.child.id()
+    }
+
     pub(super) fn has_exited(&mut self) -> bool {
         if !self.alive {
             return true;

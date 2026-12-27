@@ -998,7 +998,8 @@ pub(crate) fn normalize_cli_tool(raw_name: &str, raw_params: &Value) -> (String,
             );
             "write_file".to_string()
         }
-        "run_command" | "run_shell" | "run_shell_command" | "bash" | "command_execution" => {
+        "run_command" | "run_shell" | "run_shell_command" | "bash" | "shell"
+        | "command_execution" => {
             copy_first(
                 &src_snapshot,
                 &mut normalized,

@@ -130,6 +130,13 @@ cancellable waits and answer resolution. Web owns `PENDING_APPROVALS`; Desktop o
 `ApprovalsState` and emits through `src-tauri/src/commands/approvals.rs`: an app event for chat, the session's own events for Live. Explicitly
 blank answers decline. Keep platform adapters on this shared lifecycle.
 
+**Background tasks.** `system/bg_shell.rs` owns the one registry behind `/shells`, Desktop
+IPC and HTTP. Commands a turn is waiting for join it through `bg_shell/foreground.rs`
+(listed after 5 s): Mint's own from `run_shell`, provider CLIs' from
+`cli_bridge/jobs.rs`, fed by the normalized tool events. Provider CLIs exit with each
+reply, so lasting commands are handed to Mint with a `run_shell` `background: true` JSON
+action, and Claude's native background mode is turned off.
+
 **Bridges & gateway.** `integrations/channels.rs::start_channels` starts one owned loop per
 bridge; cancellation releases that ownership. `integrations/webhooks.rs` owns LINE and
 WhatsApp listeners, raw-body signature verification, owner checks and acknowledgement

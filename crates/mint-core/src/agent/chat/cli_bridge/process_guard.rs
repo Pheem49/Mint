@@ -35,6 +35,24 @@ impl CliProcessSlot {
         }
     }
 
+    /// Stops `command`, which the CLI is running, and leaves the CLI itself up.
+    pub(super) fn kill_command(&self, command: &str) -> Result<(), String> {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let found = state
+            .pid
+            .map(|pid| commands_below(pid, command))
+            .unwrap_or_default();
+        if found.is_empty() {
+            return Err(
+                "This command can't be stopped on its own. Stop the reply to end it.".into(),
+            );
+        }
+        for pid in found {
+            kill_tree(pid);
+        }
+        Ok(())
+    }
+
     /// Call once the process has exited, so its id is never signalled again.
     pub(super) fn clear(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).pid = None;
@@ -76,6 +94,42 @@ fn kill_tree(pid: u32) {
             .creation_flags(0x0800_0000)
             .output();
     }
+}
+
+/// Processes below `pid` whose command line carries `command`.
+///
+/// CLIs wrap and quote what they run (`bash -c "eval '…'"`), and `ps` escapes
+/// some characters, so the longest plain run of `command` is compared by its
+/// letters and digits only.
+#[cfg(unix)]
+fn commands_below(pid: u32, command: &str) -> Vec<u32> {
+    let letters = |text: &str| {
+        text.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+    };
+    let needle = command
+        .split(|c: char| c == '\n' || !c.is_ascii())
+        .map(letters)
+        .max_by_key(String::len)
+        .unwrap_or_default();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    descendants_of(pid)
+        .into_iter()
+        .filter(|id| {
+            Command::new("ps")
+                .args(["-ww", "-o", "args=", "-p", &id.to_string()])
+                .output()
+                .is_ok_and(|out| letters(&String::from_utf8_lossy(&out.stdout)).contains(&needle))
+        })
+        .collect()
+}
+
+#[cfg(not(unix))]
+fn commands_below(_pid: u32, _command: &str) -> Vec<u32> {
+    Vec::new()
 }
 
 /// Every process below `pid`, from one `ps` snapshot (Linux and macOS).

@@ -454,6 +454,10 @@ export interface CustomProviderConfig {
 export type BackgroundJobStatus = 'running' | 'stopping' | 'completed' | 'failed' | 'stopped'
 export interface BackgroundJob {
   id: string
+  /** What the command is for, written by the model. */
+  title?: string | null
+  /** The provider CLI running it, such as "Claude"; empty for Mint itself. */
+  source?: string | null
   command: string
   cwd: string
   workspacePath: string
