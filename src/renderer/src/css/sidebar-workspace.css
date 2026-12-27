@@ -1140,7 +1140,7 @@
 }
 
 .workspace-tree-row.is-open {
-  background: var(--accent-subtle);
+  background: var(--bg-surface-hover);
   color: var(--text-primary);
 }
 

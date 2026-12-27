@@ -853,8 +853,6 @@ export default function ToolSurfacePage({
               title={active.reviewTitle}
               changes={active.changes}
               workspacePath={workspacePath}
-              onBack={() => active && onClose(active.id)}
-              onOpenFiles={onOpenFiles}
             />
           </Suspense>
         )}

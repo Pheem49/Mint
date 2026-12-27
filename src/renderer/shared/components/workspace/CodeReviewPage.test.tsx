@@ -14,9 +14,7 @@ describe('CodeReviewPage', () => {
       hunks: [
         {
           oldStart: 1,
-          oldLines: 1,
           newStart: 1,
-          newLines: 2,
           oldText: 'print("hello")',
           newText: 'print("hello")\nprint("world")',
         },
@@ -46,5 +44,13 @@ describe('CodeReviewPage', () => {
     expect(html).toContain('class="code-review-file-bar-path"')
     expect(html).toMatch(/class="code-review-file-bar-path"[^>]*draggable="true"/)
     expect(html).toContain('title="src/generate_harness_pdf.py (Drag to chat)"')
+  })
+
+  it('shows unchanged lines once, with only the edit marked', () => {
+    const html = renderToStaticMarkup(<CodeReviewPage title="Review" changes={sampleChanges} workspacePath="/home/user/project" />)
+    expect(html.match(/code-review-line is-context/g)).toHaveLength(1)
+    expect(html.match(/code-review-line is-add/g)).toHaveLength(1)
+    expect(html).not.toContain('code-review-line is-remove')
+    expect(html).toMatch(/code-review-gutter">2<\/span><span class="code-review-sign">\+/)
   })
 })

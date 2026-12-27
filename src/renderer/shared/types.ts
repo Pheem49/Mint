@@ -410,6 +410,8 @@ export interface LinkedFolderNote {
 export interface DiffHunk {
   oldText: string
   newText: string
+  oldStart?: number
+  newStart?: number
 }
 
 export interface FileChange {
@@ -497,6 +499,8 @@ export interface WorktreeTask {
 export interface DiffHunk {
   oldText: string
   newText: string
+  oldStart?: number
+  newStart?: number
 }
 
 export interface WorkspaceFileChange {

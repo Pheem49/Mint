@@ -6,8 +6,14 @@ use std::process::Command;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffHunk {
+    /// Both sides include the unchanged lines around the edit.
     pub old_text: String,
     pub new_text: String,
+    /// The first line of each side in its file, counted from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_start: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_start: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -94,6 +100,8 @@ pub fn read_workspace_git_diff_against(
                                     old_text: String::new(),
                                     new_text: "(Large untracked file omitted from preview)"
                                         .to_string(),
+                                    old_start: None,
+                                    new_start: None,
                                 }],
                             });
                             continue;
@@ -110,6 +118,8 @@ pub fn read_workspace_git_diff_against(
                             hunks: vec![DiffHunk {
                                 old_text: String::new(),
                                 new_text: content,
+                                old_start: None,
+                                new_start: Some(1),
                             }],
                         });
                     }
@@ -127,23 +137,34 @@ fn parse_unified_diff(diff: &str) -> Vec<WorkspaceFileChange> {
     let mut current_old_lines = Vec::new();
     let mut current_new_lines = Vec::new();
     let mut in_hunk = false;
+    let mut starts = (None, None);
 
-    let flush_hunk =
-        |f: &mut WorkspaceFileChange, old_lines: &mut Vec<String>, new_lines: &mut Vec<String>| {
-            if !old_lines.is_empty() || !new_lines.is_empty() {
-                f.hunks.push(DiffHunk {
-                    old_text: old_lines.join("\n"),
-                    new_text: new_lines.join("\n"),
-                });
-                old_lines.clear();
-                new_lines.clear();
-            }
-        };
+    // Every line keeps its newline, so an empty line at the end is not lost.
+    let join =
+        |lines: &mut Vec<String>| lines.drain(..).map(|line| line + "\n").collect::<String>();
+    let flush_hunk = |f: &mut WorkspaceFileChange,
+                      old_lines: &mut Vec<String>,
+                      new_lines: &mut Vec<String>,
+                      (old_start, new_start): (Option<usize>, Option<usize>)| {
+        if !old_lines.is_empty() || !new_lines.is_empty() {
+            f.hunks.push(DiffHunk {
+                old_text: join(old_lines),
+                new_text: join(new_lines),
+                old_start,
+                new_start,
+            });
+        }
+    };
 
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
             if let Some(mut f) = current_file.take() {
-                flush_hunk(&mut f, &mut current_old_lines, &mut current_new_lines);
+                flush_hunk(
+                    &mut f,
+                    &mut current_old_lines,
+                    &mut current_new_lines,
+                    starts,
+                );
                 files.push(f);
             }
             in_hunk = false;
@@ -174,7 +195,8 @@ fn parse_unified_diff(diff: &str) -> Vec<WorkspaceFileChange> {
             continue;
         }
 
-        if line.starts_with("--- ") || line.starts_with("+++ ") {
+        // Inside a hunk these are edited lines, such as a removed SQL comment.
+        if !in_hunk && (line.starts_with("--- ") || line.starts_with("+++ ")) {
             if line.starts_with("--- /dev/null") {
                 f.created = true;
             }
@@ -183,9 +205,10 @@ fn parse_unified_diff(diff: &str) -> Vec<WorkspaceFileChange> {
 
         if line.starts_with("@@ ") {
             if in_hunk {
-                flush_hunk(f, &mut current_old_lines, &mut current_new_lines);
+                flush_hunk(f, &mut current_old_lines, &mut current_new_lines, starts);
             }
             in_hunk = true;
+            starts = hunk_starts(line);
             continue;
         }
 
@@ -206,9 +229,24 @@ fn parse_unified_diff(diff: &str) -> Vec<WorkspaceFileChange> {
     }
 
     if let Some(mut f) = current_file.take() {
-        flush_hunk(&mut f, &mut current_old_lines, &mut current_new_lines);
+        flush_hunk(
+            &mut f,
+            &mut current_old_lines,
+            &mut current_new_lines,
+            starts,
+        );
         files.push(f);
     }
 
     files
+}
+
+/// Reads `@@ -12,3 +14,5 @@` as lines 12 and 14.
+fn hunk_starts(header: &str) -> (Option<usize>, Option<usize>) {
+    let mut ranges = header.split_whitespace().skip(1);
+    let mut start = |sign: char| {
+        let range = ranges.next()?.strip_prefix(sign)?;
+        range.split(',').next()?.parse().ok()
+    };
+    (start('-'), start('+'))
 }
