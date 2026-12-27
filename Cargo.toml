@@ -39,6 +39,19 @@ lto = "thin"
 codegen-units = 16
 strip = true
 
+# What `mint` builds in a checkout: quick to rebuild after an edit. Libraries stay fully
+# optimized and are built once. Released binaries use `release`.
+[profile.local]
+inherits = "release"
+opt-level = 1
+lto = "off"
+incremental = true
+codegen-units = 256
+
+[profile.local.package."*"]
+opt-level = 3
+codegen-units = 16
+
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.22"

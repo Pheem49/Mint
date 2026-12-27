@@ -29,6 +29,10 @@ function identity(binary) {
   fs.accessSync(binary, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
+// Packaged builds are full releases; a checkout uses the profile that rebuilds quickly after an edit.
+function buildProfile() {
+  return process.env.MINT_BUNDLE_RELEASE_NOTES === '1' ? 'release' : 'local';
+}
 async function autoBuild(root) {
   const stamp = path.join(root, 'target', '.mint-launcher-build.json');
   const before = fingerprint(root);
@@ -38,7 +42,7 @@ async function autoBuild(root) {
   } catch { /* No successful matching build yet. */ }
   console.error('mint: source changed or build not verified; building latest CLI…');
   let binary;
-  const child = spawn('cargo', ['build', '-p', 'mint-cli', '--release', '--locked', '--target-dir', path.join(root, 'target'), '--message-format=json-render-diagnostics'], { cwd: root, stdio: ['inherit', 'pipe', 'inherit'] });
+  const child = spawn('cargo', ['build', '-p', 'mint-cli', '--profile', buildProfile(), '--locked', '--target-dir', path.join(root, 'target'), '--message-format=json-render-diagnostics'], { cwd: root, stdio: ['inherit', 'pipe', 'inherit'] });
   const lines = readline.createInterface({ input: child.stdout });
   lines.on('line', line => {
     try {

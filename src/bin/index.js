@@ -18,16 +18,19 @@ function findBinary() {
   // 2. Local workspace release build
   candidates.push(path.join(__dirname, '..', '..', 'target', 'release', exe));
 
-  // 3. Local workspace debug build (fast dev iteration)
+  // 3. Local workspace build made by the launcher
+  candidates.push(path.join(__dirname, '..', '..', 'target', 'local', exe));
+
+  // 4. Local workspace debug build (fast dev iteration)
   candidates.push(path.join(__dirname, '..', '..', 'target', 'debug', exe));
 
-  // 4. Cargo global install (~/.cargo/bin/mint)
+  // 5. Cargo global install (~/.cargo/bin/mint)
   candidates.push(path.join(os.homedir(), '.cargo', 'bin', exe));
 
-  // 5. System local bin (~/.local/bin/mint)
+  // 6. System local bin (~/.local/bin/mint)
   candidates.push(path.join(os.homedir(), '.local', 'bin', exe));
 
-  // 6. Global system paths
+  // 7. Global system paths
   if (process.platform !== 'win32') {
     candidates.push(`/usr/local/bin/${exe}`);
     candidates.push(`/usr/bin/${exe}`);
