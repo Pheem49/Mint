@@ -111,7 +111,7 @@ export default function App() {
 
   return (
     <ChunkErrorBoundary>
-      <Suspense fallback={<div className="auth-gate-loading">Loading Mint…</div>}>
+      <Suspense fallback={<div className="auth-gate-window"><div className="auth-gate-loading">Loading Mint…</div></div>}>
         <AuthGate>{content}</AuthGate>
       </Suspense>
     </ChunkErrorBoundary>

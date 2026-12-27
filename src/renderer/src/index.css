@@ -10,12 +10,8 @@ body, html, #root {
   margin: 0;
   overflow: hidden;
   color: var(--text-main, #e5e7eb);
+  /* The window is transparent: a color here would fill its rounded corners. */
   background: transparent;
-}
-
-[data-theme="studio"],
-[data-theme="studio"] body {
-  background-color: #101010;
 }
 
 body, html {

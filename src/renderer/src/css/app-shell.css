@@ -26,7 +26,6 @@ body {
   background: var(--bg-gradient);
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow);
   overflow: hidden;
   position: relative;
   opacity: 1;
