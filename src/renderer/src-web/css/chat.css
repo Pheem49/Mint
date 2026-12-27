@@ -4394,43 +4394,6 @@ input:checked + .slider:before {
   grid-row: 2;
 }
 
-#send-btn {
-  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
-  color: var(--accent-contrast, #ffffff);
-  box-shadow: none;
-}
-
-:root[data-accent-mode="monochrome"] #send-btn,
-:root[data-accent-mode="gray"] #send-btn {
-  background: var(--btn-gray-bg, #17171a);
-  color: #ffffff;
-  border: 1px solid var(--btn-gray-border, rgba(255, 255, 255, 0.12));
-}
-
-:root[data-accent-mode="monochrome"] #send-btn:hover,
-:root[data-accent-mode="gray"] #send-btn:hover {
-  background: var(--btn-gray-bg-hover, #222227);
-  color: #ffffff;
-}
-
-[data-theme="light"][data-accent-mode="monochrome"] #send-btn,
-[data-theme="light"][data-accent-mode="gray"] #send-btn {
-  background: var(--btn-gray-bg, #334155);
-  color: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.2);
-}
-
-[data-theme="light"][data-accent-mode="monochrome"] #send-btn:hover,
-[data-theme="light"][data-accent-mode="gray"] #send-btn:hover {
-  background: var(--btn-gray-bg-hover, #1e293b);
-  color: #ffffff;
-}
-
-#send-btn:hover {
-  background: var(--accent-hover);
-  transform: none;
-}
-
 #chat-tool-btn:hover {
   background: var(--btn-gray-bg-hover, var(--panel-raised));
   border-color: var(--accent-border, var(--btn-gray-border-hover));
@@ -4766,18 +4729,6 @@ input:checked + .slider:before {
 
 .system-event-pill svg {
   color: var(--interactive-fg);
-}
-
-/* Stop button styling overrides for ChatPanel */
-
-#send-btn.stop-btn {
-  background: #ef4444 !important;
-  color: #ffffff !important;
-  box-shadow: none !important;
-}
-
-#send-btn.stop-btn:hover {
-  background: #dc2626 !important;
 }
 
 /* Message action buttons (Copy, Read Aloud, Like, Dislike) */

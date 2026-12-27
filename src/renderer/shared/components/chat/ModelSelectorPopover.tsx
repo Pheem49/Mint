@@ -1132,7 +1132,7 @@ export default function ModelSelectorPopover({
           className={`model-selector-trigger ${isOpen ? 'active' : ''}`}
           onClick={() => setIsOpen(!isOpen)}
           disabled={disabled}
-          title={`Model: ${activeModel || 'None'} (${activeProvider}${activeAuthBadge ? ` · ${activeAuthBadge.fullLabel}` : ''})`}
+          title={`Model: ${activeModel || 'None'} (${activeProvider}${activeAuthBadge ? ` · ${activeAuthBadge.fullLabel}` : ''}${activeThinking.enabled ? ` · ${formatEffortDisplay(activeThinking.effort)}` : ''})`}
           aria-haspopup="listbox"
           aria-expanded={isOpen}
         >

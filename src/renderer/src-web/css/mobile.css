@@ -313,6 +313,7 @@
   }
 
   #send-btn,
+  :root #chat-form #queue-btn,
   #chat-tool-btn,
   #chat-form.has-live-btn #gemini-live-btn {
     width: 40px;
@@ -606,12 +607,14 @@
 
   #chat-form .chat-tool-menu-wrap,
   #chat-form #send-btn,
+  :root #chat-form #queue-btn,
   #chat-form.has-live-btn #gemini-live-btn {
     grid-row: 4;
   }
 
   #chat-form:not(:has(.mint-attachment)) .chat-tool-menu-wrap,
   #chat-form:not(:has(.mint-attachment)) #send-btn,
+  :root #chat-form:not(:has(.mint-attachment)) #queue-btn,
   #chat-form.has-live-btn:not(:has(.mint-attachment)) #gemini-live-btn {
     grid-row: 3;
   }

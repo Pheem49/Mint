@@ -1,0 +1,90 @@
+/* The composer's last button: Send, Add to queue and Stop, on Desktop and Web. */
+
+#chat-form {
+  --send-bg: var(--accent);
+  --send-bg-hover: var(--accent-hover);
+  --send-fg: var(--accent-contrast, #ffffff);
+}
+
+/* Monochrome and Gray keep primary buttons gray with white content. */
+:root:is([data-accent-mode='monochrome'], [data-accent-mode='gray']) #chat-form {
+  --send-bg: var(--btn-gray-bg, #17171a);
+  --send-bg-hover: var(--btn-gray-bg-hover, #222227);
+  --send-fg: #ffffff;
+}
+
+[data-theme='light']:is([data-accent-mode='monochrome'], [data-accent-mode='gray']) #chat-form {
+  --send-bg: #334155;
+  --send-bg-hover: #1e293b;
+}
+
+#chat-form :is(#send-btn, #queue-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--send-bg);
+  color: var(--send-fg);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+#chat-form :is(#send-btn, #queue-btn):hover:not(:disabled) {
+  background: var(--send-bg-hover);
+  transform: none;
+}
+
+#chat-form :is(#send-btn, #queue-btn):active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+#chat-form :is(#send-btn, #queue-btn):focus-visible {
+  outline: 2px solid var(--interactive-fg);
+  outline-offset: 2px;
+}
+
+/* Nothing to send yet: present, but not calling for a click. */
+#chat-form #send-btn:disabled {
+  background: color-mix(in srgb, var(--text-main) 9%, transparent);
+  color: color-mix(in srgb, var(--text-main) 38%, transparent);
+  cursor: default;
+}
+
+#chat-form #send-btn.stop-btn {
+  background: color-mix(in srgb, var(--text-main) 14%, transparent);
+  color: var(--text-main);
+}
+
+#chat-form #send-btn.stop-btn:hover {
+  background: color-mix(in srgb, var(--status-error, #ef4444) 20%, transparent);
+  color: var(--status-error, #ef4444);
+}
+
+/* Beside Stop. Dictation is off during a reply, so its place is free. */
+#chat-form #queue-btn {
+  grid-column: -3 / -2;
+  grid-row: 3;
+  width: 32px;
+  height: 32px;
+}
+
+#chat-form:not(:has(.mint-attachment)) #queue-btn {
+  grid-row: 2;
+}
+
+#chat-form:has(#queue-btn) .voice-pill.composer-voice-pill {
+  display: none;
+}
+
+#chat-form.has-live-btn:has(#queue-btn) #gemini-live-btn {
+  grid-column: 4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #chat-form :is(#send-btn, #queue-btn) {
+    transition: none;
+  }
+}

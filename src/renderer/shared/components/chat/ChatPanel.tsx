@@ -45,6 +45,7 @@ import type { ArtifactFile } from '../../utils/artifacts'
 import { resolveWorkspaceRelativePath } from '../../utils/workspaceDrag'
 import type { AgentProgress, ChatResponse, DiffHunk, FileChange, GitCheckpoint, QueuedPrompt, RuntimeStatus } from '../../types'
 import { shouldShowSessionDivider, formatSessionDividerLabel, createTrimmedImagePreview } from '../../utils/ui'
+import { ArrowUp, ListPlus, Square } from 'lucide-react'
 import { useVoiceInput } from '@/voiceInput'
 import VoicePill from './VoicePill'
 import { LIVE_MODE_NAMES, configuredLiveMode, resolveLiveStatus } from '../../live/session'
@@ -55,6 +56,7 @@ import { worktreeTasksPlatform } from '../../platform'
 import { extractArtifacts } from './ArtifactCards'
 import { detectArtifactType } from '../../utils/artifacts'
 import ApprovalModeSelector from './ApprovalModeSelector'
+import ComposerPills from './ComposerPills'
 import ChatModeSelector from './ChatModeSelector'
 import GitBranchSelector from '../workspace/GitBranchSelector'
 import WorkspaceSelector from '../workspace/WorkspaceSelector'
@@ -64,6 +66,7 @@ import type { ToolSurface } from '../workspace/ToolSurfacePage'
 import { WORKSPACE_PATH_MIME, WORKSPACE_FILE_MIME, WORKSPACE_IMAGE_MIME, isImageFileName, resolveImageToDataUri, formatWorkspaceReference } from '../../utils/workspaceDrag'
 import QueuedMessagesBanner from './QueuedMessagesBanner'
 import { Mintlet } from '../mascot/Mintlet'
+import '../../css/composer-send.css'
 import '../../css/thinking-status.css'
 import '../../css/slash-choice.css'
 import { formatDurationText } from '../../utils/agentActivity'
@@ -2353,7 +2356,7 @@ export default function ChatPanel({
               </svg>
             </button>
           )}
-          <div className="chat-composer-pills">
+          <ComposerPills>
             <ModelSelectorPopover
               activeProvider={status?.activeProvider ?? ''}
               activeModel={activeModel}
@@ -2389,7 +2392,7 @@ export default function ChatPanel({
                 disabled={sending}
               />
             </div>
-          </div>
+          </ComposerPills>
           {worktreeNotice && <span className="chat-worktree-notice" role="status">{worktreeNotice}</span>}
           <VoicePill
             id="voice-input-btn"
@@ -2449,40 +2452,19 @@ export default function ChatPanel({
             </button>
           )}
           {sending ? (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <>
               {canSubmit && (
-                <button
-                  id="queue-btn"
-                  className="queue-btn"
-                  type="submit"
-                  title="Add to queue (Enter)"
-                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="22" y1="2" x2="11" y2="13"></line>
-                    <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-                  </svg>
+                <button id="queue-btn" type="submit" title="Add to queue (Enter)" aria-label="Add to queue">
+                  <ListPlus size={16} strokeWidth={2.2} aria-hidden="true" />
                 </button>
               )}
-              <button
-                id="send-btn"
-                className="stop-btn"
-                type="button"
-                onClick={onCancelMessage}
-                title="Stop generating"
-                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                  <rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect>
-                </svg>
+              <button id="send-btn" className="stop-btn" type="button" onClick={onCancelMessage} title="Stop generating" aria-label="Stop generating">
+                <Square size={12} fill="currentColor" aria-hidden="true" />
               </button>
-            </div>
+            </>
           ) : (
-            <button id="send-btn" type="submit" disabled={!canSubmit} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-              </svg>
+            <button id="send-btn" type="submit" disabled={!canSubmit} title={canSubmit ? 'Send (Enter)' : 'Write a message to send'} aria-label="Send message">
+              <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
             </button>
           )}
         </form>
