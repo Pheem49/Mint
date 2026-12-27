@@ -17,6 +17,7 @@ dirs.workspace = true
 futures-util.workspace = true
 mint-core = { path = "../crates/mint-core" }
 portable-pty = "0.9"
+vt100 = "0.18"
 notify-rust = "4.18"
 reqwest.workspace = true
 serde.workspace = true

@@ -240,6 +240,7 @@ pub fn run() {
             native::terminal::write_interactive_terminal,
             native::terminal::resize_interactive_terminal,
             native::terminal::stop_interactive_terminal,
+            native::terminal::interactive_terminal_idle,
             commands::settings::get_runtime_status,
             commands::settings::discover_environment,
             commands::settings::test_bridge_connection,

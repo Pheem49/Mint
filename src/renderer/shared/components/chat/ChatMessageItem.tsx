@@ -12,6 +12,7 @@ import { AgentActivityDrawer } from '../activity/AgentActivityDrawer'
 import { SubagentStatusStrip } from '../activity/SubagentStatusStrip'
 import { ThinkingBlock } from './ThinkingBlock'
 import SourcesBlock from './SourcesBlock'
+import { CommandRunScope } from '../../terminal/commandRuns'
 import { TurnFileChanges, type RewindRequestPayload } from './TurnFileChanges'
 import { ToolResultCards } from '../cards/ToolResultCards'
 import type { ToolSurface } from '../workspace/ToolSurfacePage'
@@ -215,8 +216,12 @@ const ChatMessageItem = React.memo(
     const webSources = useMemo(() => parseWebSearchSources(progress), [progress])
     const memoizedAiContent = useMemo(() => {
       if (!interaction.aiText) return null
-      return <FormattedMessage text={interaction.aiText} sources={webSources} onOpenFile={handleOpenFile} />
-    }, [interaction.aiText, webSources, handleOpenFile])
+      return (
+        <CommandRunScope.Provider value={String(interaction.id)}>
+          <FormattedMessage text={interaction.aiText} sources={webSources} onOpenFile={handleOpenFile} />
+        </CommandRunScope.Provider>
+      )
+    }, [interaction.id, interaction.aiText, webSources, handleOpenFile])
 
     if (isSystemEvent) {
       const rawText = interaction.userText || ''

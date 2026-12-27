@@ -158,6 +158,7 @@ fn generic_tool_label(action: &str, input: &serde_json::Value) -> (bool, String)
                 format!("[shell_output] Checking background job {}...", job_id),
             )
         }
+        "read_terminal" => (false, "[read_terminal] Reading the terminal...".into()),
         "kill_shell" => {
             let job_id = input.get("job_id").and_then(|v| v.as_str()).unwrap_or("");
             (

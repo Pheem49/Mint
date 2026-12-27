@@ -4,8 +4,15 @@ import { listen } from '@tauri-apps/api/event'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
+import { registerTerminal, type TerminalHandle } from '../../terminal/commandRuns'
+import { outputSince } from '../../terminal/terminalText'
+
+const PROMPT_WAIT_MS = 5000
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 interface TerminalDockProps {
+  id: string
+  title: string
   visible: boolean
   page?: boolean
   size: number
@@ -14,13 +21,21 @@ interface TerminalDockProps {
   onResize: (size: number) => void
 }
 
-export default function TerminalDock({ visible, page = false, size, cwd, onClose, onResize }: TerminalDockProps) {
+export default function TerminalDock({ id, title, visible, page = false, size, cwd, onClose, onResize }: TerminalDockProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const sessionRef = useRef<string | null>(null)
+  const startedCwdRef = useRef(cwd || '')
   const decoderRef = useRef(new TextDecoder())
   const resizeCleanupRef = useRef<(() => void) | null>(null)
+  // Shells turn bracketed paste on when they show a prompt and off when a
+  // command starts, which tells where its output begins and when it is over without changing the user's shell setup.
+  const promptsRef = useRef(0)
+  const onPromptRef = useRef<(() => void) | null>(null)
+  const onSubmitRef = useRef<(() => void) | null>(null)
+  const hasTypedRef = useRef(false)
+  const claimedRef = useRef(false)
   const [resizing, setResizing] = useState(false)
   const [terminalReady, setTerminalReady] = useState(false)
 
@@ -108,6 +123,7 @@ export default function TerminalDock({ visible, page = false, size, cwd, onClose
     const terminal = new Terminal({
       cursorBlink: true,
       convertEol: true,
+      scrollback: 5000,
       fontFamily: '"Fira Code", "Cascadia Code", monospace',
       fontSize: 13,
       theme: {
@@ -125,7 +141,22 @@ export default function TerminalDock({ visible, page = false, size, cwd, onClose
 
     const dataListener = terminal.onData((data) => {
       const sessionId = sessionRef.current
+      // Text left at the prompt must not be joined with a command from the chat.
+      // Other escape sequences are terminal replies, not text; up and down recall a command.
+      if (/[\r\x03\x04\x15]$/.test(data)) hasTypedRef.current = false
+      else if (!data.startsWith('\x1b') || /^\x1b(?:\[200~|[[O][AB])/.test(data)) hasTypedRef.current = true
       if (sessionId) void invoke('write_interactive_terminal', { sessionId, data })
+    })
+    const promptListener = terminal.parser.registerCsiHandler({ prefix: '?', final: 'h' }, params => {
+      if (params.includes(2004)) {
+        promptsRef.current++
+        onPromptRef.current?.()
+      }
+      return false
+    })
+    const submitListener = terminal.parser.registerCsiHandler({ prefix: '?', final: 'l' }, params => {
+      if (params.includes(2004)) onSubmitRef.current?.()
+      return false
     })
     let unlistenOutput: (() => void) | undefined
     let unlistenExit: (() => void) | undefined
@@ -154,6 +185,8 @@ export default function TerminalDock({ visible, page = false, size, cwd, onClose
     return () => {
       mounted = false
       dataListener.dispose()
+      promptListener.dispose()
+      submitListener.dispose()
       unlistenOutput?.()
       unlistenExit?.()
       if (sessionRef.current) void invoke('stop_interactive_terminal', { sessionId: sessionRef.current })
@@ -172,12 +205,13 @@ export default function TerminalDock({ visible, page = false, size, cwd, onClose
     decoderRef.current = new TextDecoder()
     terminal.write('\x1b[90mStarting shell…\x1b[0m\r\n')
     let cancelled = false
-    void invoke<string>('start_interactive_terminal', { cwd: cwd || null }).then((sessionId) => {
+    void invoke<string>('start_interactive_terminal', { cwd: cwd || null, title }).then((sessionId) => {
       if (cancelled) {
         void invoke('stop_interactive_terminal', { sessionId })
         return
       }
       sessionRef.current = sessionId
+      startedCwdRef.current = cwd || ''
       terminal.clear()
       requestAnimationFrame(() => {
         fitRef.current?.fit()
@@ -211,6 +245,101 @@ export default function TerminalDock({ visible, page = false, size, cwd, onClose
   }, [terminalReady, visible, fit])
 
   useEffect(() => () => resizeCleanupRef.current?.(), [])
+
+  useEffect(() => {
+    // null: this system cannot tell (Windows).
+    const isIdle = () => sessionRef.current
+      ? invoke<boolean | null>('interactive_terminal_idle', { sessionId: sessionRef.current }).catch(() => null)
+      : Promise.resolve(null)
+    const atPrompt = () => Boolean(terminalRef.current?.modes.bracketedPasteMode)
+
+    const waitForPrompt = async () => {
+      const deadline = Date.now() + PROMPT_WAIT_MS
+      while (Date.now() < deadline && !(sessionRef.current && atPrompt())) await sleep(50)
+      if (!sessionRef.current || !terminalRef.current) throw new Error('The terminal did not start.')
+      if (await isIdle() === false) throw new Error('The terminal is still busy starting up. Try again in a moment.')
+      return terminalRef.current
+    }
+
+    const handle: TerminalHandle = {
+      get cwd() { return startedCwdRef.current },
+      isFree: async () => {
+        const terminal = terminalRef.current
+        if (!terminal || !sessionRef.current || claimedRef.current || hasTypedRef.current || terminal.buffer.active.type !== 'normal') return false
+        const idle = await isIdle()
+        return (idle ?? atPrompt()) && !claimedRef.current
+      },
+      run: async (command, onUpdate) => {
+        if (claimedRef.current) throw new Error('The terminal is running another command.')
+        claimedRef.current = true
+        try {
+          const terminal = await waitForPrompt()
+          const bracketed = atPrompt()
+          const commandLines = command.split('\n').length
+          if (commandLines > 1 && !bracketed) throw new Error('This shell takes one line at a time. Copy the lines instead.')
+          await new Promise<void>(resolve => terminal.write('', resolve))
+          let marker = terminal.registerMarker(0)
+          let typedLines = commandLines
+          const sessionId = sessionRef.current
+          const promptsBefore = promptsRef.current
+          const startedAt = Date.now()
+          const read = (done: boolean) => terminal.buffer.active.type === 'normal'
+            ? outputSince(terminal.buffer.active, marker, typedLines, done)
+            : ''
+          onUpdate({ status: 'running', output: '' })
+
+          await new Promise<void>((resolve, reject) => {
+            let ended = false
+            let pending: ReturnType<typeof setTimeout> | undefined
+            const end = (status: 'finished' | 'closed') => {
+              if (ended) return
+              ended = true
+              clearInterval(timer)
+              clearTimeout(pending)
+              parsed.dispose()
+              onPromptRef.current = null
+              onSubmitRef.current = null
+              if (terminalRef.current === terminal) onUpdate({ status, output: read(status === 'finished') })
+              marker?.dispose()
+              resolve()
+            }
+            // A program can turn bracketed paste on as well, so ask who has the terminal.
+            const checkPrompt = async () => {
+              if (promptsRef.current > promptsBefore && await isIdle() !== false) end('finished')
+            }
+            const parsed = terminal.onWriteParsed(() => {
+              pending ??= setTimeout(() => {
+                pending = undefined
+                if (!ended) onUpdate({ status: 'running', output: read(false) })
+              }, 100)
+            })
+            onSubmitRef.current = () => {
+              onSubmitRef.current = null
+              const buffer = terminal.buffer.active
+              // Bash has moved to a new line by now; zsh and fish are still on the command.
+              typedLines = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) ? 1 : 0
+              marker?.dispose()
+              marker = terminal.registerMarker(0)
+            }
+            onPromptRef.current = () => setTimeout(() => void checkPrompt(), 30)
+            const timer = setInterval(async () => {
+              if (sessionRef.current !== sessionId || terminalRef.current !== terminal) end('closed')
+              else if (bracketed) void checkPrompt()
+              else if (Date.now() - startedAt > 1500 && await isIdle() === true) end('finished')
+            }, 1000)
+            const data = bracketed ? `\x1b[200~${command.replace(/\n/g, '\r')}\x1b[201~\r` : `${command}\r`
+            invoke('write_interactive_terminal', { sessionId, data }).catch(error => {
+              end('closed')
+              reject(error)
+            })
+          })
+        } finally {
+          claimedRef.current = false
+        }
+      },
+    }
+    return registerTerminal(id, handle)
+  }, [id])
 
   return (
     <section

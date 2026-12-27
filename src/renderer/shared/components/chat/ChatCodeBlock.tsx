@@ -4,8 +4,10 @@
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
 import { memo, useState, useMemo } from 'react'
-import { ListOrdered } from 'lucide-react'
+import { ListOrdered, Play } from 'lucide-react'
 import { renderHighlightedCode } from '../../utils/syntaxHighlight'
+import { useCommandRun } from '../../terminal/commandRuns'
+import { CommandRunOutput } from './CommandRunOutput'
 import { LongCode, LONG_CODE_LINES } from './LongCode'
 
 interface Props {
@@ -25,6 +27,8 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   bare = false,
 }: Props) {
   const [copied, setCopied] = useState(false)
+  const { command, run, start } = useCommandRun(code, language)
+  const isRunning = run?.status === 'starting' || run?.status === 'running'
 
   const handleCopy = async () => {
     try {
@@ -96,6 +100,19 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
               <span className="chat-code-btn-label">Lines</span>
             </button>
           )}
+          {command && (
+            <button
+              type="button"
+              onClick={start}
+              disabled={isRunning}
+              title={isRunning ? 'Running in the terminal' : 'Run in terminal'}
+              aria-label="Run in terminal"
+              className="chat-code-action-btn chat-code-run-btn"
+            >
+              <Play size={13} strokeWidth={2} aria-hidden="true" />
+              <span className="chat-code-btn-label">Run</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleDownload}
@@ -136,6 +153,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
       <pre className="chat-code-block-body">
         <code>{highlightedCode}</code>
       </pre>
+      {command && run && <CommandRunOutput run={run} />}
     </div>
   )
 })

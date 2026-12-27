@@ -57,6 +57,9 @@ pub fn tool_catalog(
     if !config.avatar_token.is_empty() && !config.avatar_signal_disabled {
         allowed.push("avatar_signal");
     }
+    if crate::user_terminals::available() {
+        allowed.push("read_terminal");
+    }
     allowed.retain(|action| !config.disabled_tools.contains(&action.to_string()));
     if plan_mode {
         allowed.retain(|action| PLAN_MODE_ALLOWED_ACTIONS.contains(action));
@@ -691,6 +694,19 @@ fn all_tools() -> Vec<ToolSpec> {
             "kill_shell",
             "Stop a background shell job started via run_shell(background: true).",
             schema(json!({ "job_id": { "type": "string" } }), &["job_id"]),
+        ),
+        tool(
+            "read_terminal",
+            "Read a terminal the user has open beside this chat: which terminals are open, what each is running, and the \
+             last lines on screen. Use it when the user refers to their terminal or to a command they ran there, instead of \
+             asking them to paste the output. Only looks; it cannot type.",
+            schema(
+                json!({
+                    "terminal_id": { "type": "string", "description": "Which terminal, e.g. \"terminal-2\". Defaults to the one used last." },
+                    "limit": { "type": "integer", "description": "How many of the last lines to return. Defaults to 200." }
+                }),
+                &[],
+            ),
         ),
         tool(
             "exit_plan_mode",

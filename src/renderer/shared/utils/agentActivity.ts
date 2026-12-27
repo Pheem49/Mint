@@ -131,7 +131,7 @@ export function formatActivityTarget(value: string): string {
 
 export function activityKind(action: string, target: string): AgentActivity['kind'] {
   if (['search_code', 'semantic_search', 'knowledge_search', 'web_search', 'image_search', 'memory_recall', 'find_definition', 'find_references'].includes(action)) return 'search'
-  if (['run_shell', 'verify', 'run_tests', 'run_typecheck', 'run_linter'].includes(action)) return 'terminal'
+  if (['run_shell', 'read_terminal', 'verify', 'run_tests', 'run_typecheck', 'run_linter'].includes(action)) return 'terminal'
   if (['list_files', 'list_directory', 'list_dir', 'detect_project'].includes(action)) return 'folder'
   if (['read_file', 'symbols', 'read_diagnostics', 'git_diff', 'apply_patch', 'write_file', 'edit_file', 'apply_code_edits', 'note_write', 'view_image'].includes(action)) return 'file'
   if (['calculation', 'calculator'].includes(action)) return 'calc'
@@ -206,6 +206,9 @@ export function describeTool(action: string, input: Record<string, unknown>): Ag
   switch (action) {
     case 'run_shell':
       rawTarget = command || '(empty command)'
+      break
+    case 'read_terminal':
+      rawTarget = activityDetail(input, 'terminal_id') || activityDetail(input, 'terminalId') || 'your terminal'
       break
     case 'web_search':
     case 'search_code':

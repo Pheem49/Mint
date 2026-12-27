@@ -55,6 +55,7 @@ import type { PromptOptions } from '../../conversation/lifecycle'
 
 import { DEFAULT_CONFIG, migrateFontFamily, migrateTypographyScale } from '../../constants/config'
 import { BackgroundTerminals } from '../workspace/BackgroundTerminals'
+import { setTerminalHost } from '../../terminal/commandRuns'
 
 const LAST_WORKSPACE_PATH_KEY = 'mint:last-workspace-path'
 const RECENT_WORKSPACE_PATHS_KEY = 'mint:recent-workspace-paths'
@@ -866,7 +867,19 @@ export default function MintDashboard() {
       setActiveSurfaceId(id)
       return [...current, next]
     })
+    return id
   }
+
+  // Code blocks in the chat run their commands in these terminals.
+  useEffect(() => {
+    if (!isDesktopApp) return
+    setTerminalHost({
+      cwd: workspacePath || '',
+      open: openTerminalSurface,
+      show: id => { openToolsPanel(); setActiveSurfaceId(id) },
+    })
+  })
+  useEffect(() => () => setTerminalHost(null), [])
 
   const openUtilitySurface = (kind: 'files' | 'sources' | 'mods' | 'background' | 'live' | 'usage') => {
     openToolsPanel()

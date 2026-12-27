@@ -137,6 +137,12 @@ IPC and HTTP. Commands a turn is waiting for join it through `bg_shell/foregroun
 reply, so lasting commands are handed to Mint with a `run_shell` `background: true` JSON
 action, and Claude's native background mode is turned off.
 
+**User terminals.** Desktop only. `src-tauri/src/native/terminal.rs` owns the shells and a text
+copy of each screen; `system/user_terminals.rs` lends them to a turn through a task-local
+scope that only the Desktop chat commands enter, which is what offers `read_terminal`. Keep
+other surfaces (bridges, HTTP, cron) out of that scope. `shared/terminal/commandRuns.ts`
+links a reply's code block to a `TerminalDock`; a command there starts only from a click.
+
 **Bridges & gateway.** `integrations/channels.rs::start_channels` starts one owned loop per
 bridge; cancellation releases that ownership. `integrations/webhooks.rs` owns LINE and
 WhatsApp listeners, raw-body signature verification, owner checks and acknowledgement

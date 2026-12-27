@@ -106,6 +106,8 @@ pub(crate) struct AgentInput {
     pub(super) retry_reason: String,
     #[serde(default, alias = "job_id")]
     pub(super) job_id: String,
+    #[serde(default, alias = "terminal_id")]
+    pub(super) terminal_id: String,
     #[serde(default)]
     pub(super) commands: Vec<String>,
     #[serde(default)]
@@ -756,6 +758,7 @@ pub(super) fn is_parallelizable_read_only_tool(action: &str) -> bool {
             | "video_filmstrip"
             | "video_waveform"
             | "mcp_list_tools"
+            | "read_terminal"
     )
 }
 

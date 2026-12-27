@@ -80,6 +80,7 @@ pub use system::provider_usage;
 pub use system::release_notes;
 pub use system::shell;
 pub use system::stock;
+pub use system::user_terminals;
 pub use system::weather;
 pub use system::workspace;
 

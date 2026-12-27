@@ -20,6 +20,7 @@ pub mod provider_usage;
 pub mod release_notes;
 pub mod shell;
 pub mod stock;
+pub mod user_terminals;
 pub mod weather;
 pub mod workspace;
 pub mod workspace_history;

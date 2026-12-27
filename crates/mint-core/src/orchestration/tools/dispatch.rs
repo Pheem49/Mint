@@ -729,6 +729,8 @@ async fn execute_tool_text(
             )
             .await
         }
+        "read_terminal" => crate::user_terminals::read(&input.terminal_id, input.limit)
+            .map_err(OrchestrationError::Agent),
         "avatar_signal" => super::avatar::execute(input).await,
         "dispatch_agents" | "dispatch_subagent" | "manage_subagent" | "mcp_tool"
         | "mcp_list_tools" => {

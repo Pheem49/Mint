@@ -861,6 +861,8 @@ export default function ToolSurfacePage({
         {surfaces.filter((surface): surface is Extract<ToolSurface, { kind: 'terminal' }> => surface.kind === 'terminal').map((surface) => (
           <Suspense key={surface.id} fallback={null}>
             <TerminalDock
+              id={surface.id}
+              title={surface.title}
               visible={Boolean(active && surface.id === active.id)}
               page
               size={terminalSize}
