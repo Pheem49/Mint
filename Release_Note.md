@@ -1,6 +1,6 @@
 # Release Notes - Mint Agent v1.19.1
 
-Follow a terminal turn live from the Web and Desktop UI, plus a packaging fix for the prebuilt CLI: `mint web` now works from a standalone binary, and CLI downloads are much smaller.
+Meet **Mintlet** (Mint's new character and app icon), realtime **Live** voice calls with Gemini Live and MCP tools, smarter approval modes with remembered command patterns, tighter Desktop chat-to-terminal and side-panel Files/Review workflows, live terminal progress across Web and Desktop, plus smaller standalone CLI downloads with `mint web` built in.
 
 Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.com/Pheem49/Mint/releases/tag/v1.19.0) first, including its upgrade notes.
 
