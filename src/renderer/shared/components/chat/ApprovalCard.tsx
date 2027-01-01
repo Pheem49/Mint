@@ -14,6 +14,15 @@ const DiffReviewModal = lazy(() =>
   import('./DiffReviewModal').then((m) => ({ default: m.DiffReviewModal })),
 )
 
+// Sent back as the answer; `mint_core::approval_policy` works out the rule itself.
+const REMEMBER_SESSION = '__remember_session__'
+const REMEMBER_PROJECT = '__remember_project__'
+
+interface RememberOption {
+  label: string
+  project: boolean
+}
+
 interface Props {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pendingApproval: any
@@ -156,6 +165,21 @@ export function ApprovalCard({ pendingApproval, onApproval, onOpenPlan }: Props)
 
   const toolMeta = getToolMeta()
 
+  // The policy says what "don't ask again" would cover, or null when this action
+  // has to be decided every time. Live sends nothing and keeps its own allowance.
+  const remember = pendingApproval?.remember as RememberOption | null | undefined
+  const askReason = pendingApproval?.askReason as string | null | undefined
+  const rememberChoices = remember === undefined
+    ? [{ key: '2', title: 'Always allow for this session', variant: 'session', action: () => onApproval(true, true) }]
+    : remember === null
+    ? []
+    : [
+        { key: '2', title: `Don't ask again in this chat: ${remember.label}`, variant: 'session', action: () => onApproval(true, false, REMEMBER_SESSION) },
+        ...(remember.project
+          ? [{ key: '3', title: `Always allow in this project: ${remember.label}`, variant: 'session', action: () => onApproval(true, false, REMEMBER_PROJECT) }]
+          : []),
+      ]
+
   // Standard non-AskUser choices
   const actionChoices = skillWrite
     ? [
@@ -200,15 +224,11 @@ export function ApprovalCard({ pendingApproval, onApproval, onOpenPlan }: Props)
           title: 'Allow once',
           variant: 'approve',
           action: () => onApproval(true, false),
+          note: askReason ? `Can't be remembered: ${askReason}` : undefined,
         },
+        ...rememberChoices,
         {
-          key: '2',
-          title: 'Always allow for this session',
-          variant: 'session',
-          action: () => onApproval(true, true),
-        },
-        {
-          key: '3',
+          key: String(rememberChoices.length + 2),
           title: 'Reject',
           variant: 'cancel',
           action: () => onApproval(false),
@@ -783,6 +803,7 @@ export function ApprovalCard({ pendingApproval, onApproval, onOpenPlan }: Props)
                       <span className="claude-choice-key">{choice.key}</span>
                       <div className="claude-choice-text">
                         <span className="claude-choice-title">{choice.title}</span>
+                        {'note' in choice && choice.note && <span className="claude-choice-desc">{choice.note}</span>}
                       </div>
                     </div>
                     <div className="claude-choice-right">›</div>

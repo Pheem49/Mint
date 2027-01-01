@@ -38,3 +38,38 @@ describe('skill approval', () => {
     expect(html).not.toContain('Always allow for this session')
   })
 })
+
+describe('remembered approvals', () => {
+  const card = (remember?: { label: string; project: boolean } | null) => renderToStaticMarkup(<ApprovalCard
+    pendingApproval={{ approval: { RunShell: { command: 'npm test', mode: 'Claude CLI', background: false } }, ...(remember !== undefined && { remember }) }}
+    onApproval={() => {}}
+  />)
+
+  it('names what would stop asking, in this chat or this project', () => {
+    const html = card({ label: 'npm test *', project: true })
+    expect(html).toContain('in this chat: npm test *')
+    expect(html).toContain('in this project: npm test *')
+    expect(html).not.toContain('Always allow for this session')
+  })
+
+  it('offers only once or not at all when the action must be decided every time', () => {
+    const html = card(null)
+    expect(html).toContain('Allow once')
+    expect(html).toContain('Reject')
+    expect(html).not.toContain('Always allow')
+    expect(html).not.toContain('ask again')
+  })
+
+  it('says why it cannot be remembered', () => {
+    const html = renderToStaticMarkup(<ApprovalCard
+      pendingApproval={{ approval: { RunShell: { command: 'rm a', mode: 'Claude CLI', background: false } }, remember: null, askReason: 'rm always asks' }}
+      onApproval={() => {}}
+    />)
+    expect(html).toContain('be remembered: rm always asks')
+    expect(card({ label: 'npm test *', project: true })).not.toContain('be remembered')
+  })
+
+  it('keeps the session choice where no policy is involved', () => {
+    expect(card()).toContain('Always allow for this session')
+  })
+})

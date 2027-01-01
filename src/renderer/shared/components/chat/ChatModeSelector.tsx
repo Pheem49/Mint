@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useId } from 'react'
+import React, { useId } from 'react'
+import { useMenu } from './useMenu'
 import './ChatModeSelector.css'
 
 export interface ChatModeSelectorProps {
@@ -31,8 +32,7 @@ export default function ChatModeSelector({
   onSetWorktreeMode,
   disabled = false,
 }: ChatModeSelectorProps) {
-  const [isOpen, setIsOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
+  const { isOpen, setIsOpen, rootRef } = useMenu<HTMLDivElement>()
   const menuId = useId()
 
   const currentMode: ChatModeId = worktreeMode
@@ -49,7 +49,7 @@ export default function ChatModeSelector({
       label: 'Agent mode',
       shortLabel: 'Agent',
       title: 'Agent mode: autonomous execution with tool use',
-      desc: 'Runs tools and edits files automatically',
+      desc: 'Uses tools and edits files to do the work',
       icon: (
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
@@ -123,30 +123,6 @@ export default function ChatModeSelector({
     setIsOpen(false)
   }
 
-  // Close when clicking outside
-  useEffect(() => {
-    if (!isOpen) return
-    const onMouseDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setIsOpen(false)
-      }
-    }
-    window.addEventListener('mousedown', onMouseDown)
-    return () => window.removeEventListener('mousedown', onMouseDown)
-  }, [isOpen])
-
-  // Close on Escape
-  useEffect(() => {
-    if (!isOpen) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsOpen(false)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isOpen])
-
   return (
     <div className="chat-mode-selector-wrap" ref={rootRef}>
       <button
@@ -163,7 +139,9 @@ export default function ChatModeSelector({
         <span className="chat-mode-icon" aria-hidden="true">
           {activeOption.icon}
         </span>
-        <span className="chat-mode-label">{activeOption.shortLabel}</span>
+        <span className="chat-mode-label">
+          {activeOption.shortLabel}
+        </span>
         <svg
           className={`chat-mode-chevron ${isOpen ? 'is-open' : ''}`}
           width="10"

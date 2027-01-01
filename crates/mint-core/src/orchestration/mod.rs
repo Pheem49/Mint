@@ -59,6 +59,7 @@ pub(crate) const CONTEXT_LIMIT: usize = 15;
 pub(crate) const MAX_CONTEXT_MESSAGE_CHARS: usize = 4000;
 
 mod agent_loop;
+mod external_images;
 mod request_builder;
 mod stream_retry;
 pub mod worktree_tasks;
@@ -255,10 +256,14 @@ where
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let thought_started = std::time::Instant::now();
-    let (response, fallback) = match {
-        let chat = turn.chat_id.clone();
-        let id = turn.id;
-        stream_chat_events_with_fallback(config, &enriched, move |event| match event {
+    let mut external_images = external_images::ExternalImages::new(&enriched);
+    let chat = turn.chat_id.clone();
+    let id = turn.id;
+    let (response, fallback) = match stream_chat_events_with_fallback(config, &enriched, |event| {
+        if let Some(artifacts) = external_images.observe(&event) {
+            on_progress(artifacts);
+        }
+        match event {
             ChatStreamEvent::ReasoningDelta { delta } if !fast_mode && !delta.is_empty() => {
                 on_progress(AgentProgress::ThinkingDelta {
                     id: "chat-thought".to_owned(),
@@ -351,8 +356,8 @@ where
                 });
             }
             _ => {}
-        })
-    }
+        }
+    })
     .await
     {
         Ok(result) => result,
@@ -361,6 +366,9 @@ where
             return Err(error.into());
         }
     };
+    if let Some(artifacts) = external_images.finish(&response.text) {
+        on_progress(artifacts);
+    }
     turn.complete(&response)?;
     spawn_auto_memory_update(
         config.clone(),
@@ -392,7 +400,7 @@ pub(super) fn is_observation_action(action: &str, command: &str) -> bool {
 
 // Full skill reads must reach the model exactly; other tools keep bounded output.
 // Large outputs (> 3,000 chars) are safely offloaded to .mint/scratch/tool_outputs/ when root is available.
-pub(super) fn model_tool_result(root: Option<&Path>, action: &str, result: &str) -> String {
+pub(crate) fn model_tool_result(root: Option<&Path>, action: &str, result: &str) -> String {
     if action == "read_file" && result.starts_with("[Loaded skill: ") {
         result.to_owned()
     } else {
@@ -434,7 +442,9 @@ pub use memory_skill::{
     compile_wiki_inbox, ingest_wiki_source, promote_wiki_inbox_item, run_wiki_lint,
 };
 pub use tools::execute_mod_requests;
+#[cfg(test)]
 pub(crate) use tools::execute_tool_from_json;
+pub(crate) use tools::execute_tool_outcome_from_json;
 use tools::*;
 use verification::*;
 use workspace_helpers::*;

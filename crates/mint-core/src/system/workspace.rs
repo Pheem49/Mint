@@ -109,7 +109,8 @@ pub fn read_image(
         base64::engine::general_purpose::STANDARD.encode(bytes)
     ))
 }
-const MAX_CHILDREN: usize = 400;
+/// Entries listed per folder. The rest are counted in `hidden`, never dropped silently.
+const MAX_CHILDREN: usize = 5000;
 const COLLAPSED: &[&str] = &[
     ".git",
     "node_modules",
@@ -127,6 +128,13 @@ pub struct WorkspaceTreeEntry {
     pub path: String,
     pub kind: String,
     pub children: Vec<WorkspaceTreeEntry>,
+    /// Entries of this folder left out of `children`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,13 +159,15 @@ pub fn snapshot(operation: &WorkspaceOperation) -> Result<WorkspaceSnapshot, Str
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| root.display().to_string());
+    let (children, hidden) = children(&root, &root, 0)?;
     Ok(WorkspaceSnapshot {
         path: root.display().to_string(),
         tree: WorkspaceTreeEntry {
             name,
             path: ".".into(),
             kind: "directory".into(),
-            children: children(&root, &root, 0)?,
+            children,
+            hidden,
         },
         git: crate::git::read_branch_info(&root)?,
         revision: operation.revision,
@@ -205,6 +215,104 @@ pub fn create_folder(operation: &WorkspaceOperation) -> Result<WorkspaceSnapshot
         ..operation.clone()
     })
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum SaveOutcome {
+    /// `content` is the text now on disk.
+    Saved { content: String },
+    /// The file no longer holds the text the edit started from. Nothing was written.
+    Conflict { content: String },
+}
+
+/// Save an edited text file, unless it changed since `expected` was read.
+///
+/// The previous version is kept in the workspace history, so the save can be
+/// undone. Line endings and permissions stay as they were.
+pub fn save_file(
+    root: &Path,
+    path: &str,
+    content: &str,
+    expected: &str,
+    config: &crate::MintConfig,
+) -> Result<SaveOutcome, String> {
+    let root = canonical_root(root)?;
+    let requested = Path::new(path);
+    let candidate = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        resolve(&root, path)?
+    };
+    // Follow a link to the file itself, so the link is not replaced by a copy.
+    let target = candidate
+        .canonicalize()
+        .map_err(|error| format!("Cannot save {path}: {error}"))?;
+    if !target.starts_with(&root) {
+        return Err("Only files inside the workspace can be saved".into());
+    }
+    for checked in [&candidate, &target] {
+        crate::assert_path_capability(checked, crate::Capability::Write, config)
+            .map_err(|error| error.to_string())?;
+    }
+    let read =
+        || fs::read_to_string(&target).map_err(|error| format!("Cannot save {path}: {error}"));
+    let current = read()?;
+    if current != expected {
+        return Ok(SaveOutcome::Conflict { content: current });
+    }
+    let content = with_line_endings_of(&current, content);
+    if content == current {
+        return Ok(SaveOutcome::Saved { content });
+    }
+    let pending = super::workspace_history::begin_edit(&root, &target)?;
+    let current = read()?;
+    if current != expected {
+        return Ok(SaveOutcome::Conflict { content: current });
+    }
+    replace_file(&target, &content).map_err(|error| format!("Cannot save {path}: {error}"))?;
+    pending.commit()?;
+    Ok(SaveOutcome::Saved { content })
+}
+
+/// Text boxes turn every line ending into `\n`; put back the ones the file uses.
+fn with_line_endings_of(original: &str, edited: &str) -> String {
+    let windows = original.matches("\r\n").count();
+    let unix = original.matches('\n').count() - windows;
+    let edited = edited.replace("\r\n", "\n");
+    if windows > unix {
+        edited.replace('\n', "\r\n")
+    } else {
+        edited
+    }
+}
+
+/// Write beside the file and swap it in, so a crash never leaves half a file.
+fn replace_file(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let permissions = fs::metadata(path)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    let temp = path.with_file_name(format!(".mint-save-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(content.as_bytes())?;
+        file.set_permissions(permissions)?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
 pub fn delete(operation: &WorkspaceOperation) -> Result<WorkspaceSnapshot, String> {
     let path = resolve(&operation.root, &operation.relative_path)?;
     super::workspace_history::record_trash(&operation.root, &path)?;
@@ -247,9 +355,13 @@ fn canonical_root(root: &Path) -> Result<PathBuf, String> {
         Err("workspace is not a directory".into())
     }
 }
-fn children(root: &Path, dir: &Path, depth: usize) -> Result<Vec<WorkspaceTreeEntry>, String> {
+fn children(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+) -> Result<(Vec<WorkspaceTreeEntry>, usize), String> {
     if depth >= MAX_DEPTH {
-        return Ok(vec![]);
+        return Ok((vec![], 0));
     }
     let mut entries = fs::read_dir(dir)
         .map_err(|e| e.to_string())?
@@ -267,14 +379,15 @@ fn children(root: &Path, dir: &Path, depth: usize) -> Result<Vec<WorkspaceTreeEn
         })
         .collect::<Vec<_>>();
     entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let hidden = entries.len().saturating_sub(MAX_CHILDREN);
     entries.truncate(MAX_CHILDREN);
-    entries
+    let entries = entries
         .into_iter()
         .map(|(name, path, is_dir)| {
-            let children = if is_dir && !COLLAPSED.contains(&name.as_str()) {
+            let (children, hidden) = if is_dir && !COLLAPSED.contains(&name.as_str()) {
                 children(root, &path, depth + 1)?
             } else {
-                vec![]
+                (vec![], 0)
             };
             Ok(WorkspaceTreeEntry {
                 name,
@@ -285,9 +398,11 @@ fn children(root: &Path, dir: &Path, depth: usize) -> Result<Vec<WorkspaceTreeEn
                     .to_string(),
                 kind: if is_dir { "directory" } else { "file" }.into(),
                 children,
+                hidden,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((entries, hidden))
 }
 
 #[cfg(test)]

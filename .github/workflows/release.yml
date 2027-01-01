@@ -66,21 +66,30 @@ jobs:
       - name: Build desktop bundle
         run: npm run tauri:build
 
+      - name: Build web UI
+        # crates/mint-cli/build.rs embeds out/web into the CLI, so this must run
+        # before the CLI build or `mint web` ships without a UI.
+        run: npm run build:web
+
       - name: Build CLI binary
         # Reuses the deps already compiled for the desktop bundle, so this is a
         # fast incremental build of just the `mint` binary.
+        env:
+          MINT_REQUIRE_WEB_ASSETS: "1"
         run: cargo build --release -p mint-cli
 
       - name: Collect artifacts
         # Published asset names: desktop bundles are mint-agent_<platform>_<arch>.<ext>,
-        # the standalone CLI is mint-cli_<platform>_<arch>. `npm run tauri:build`
+        # the standalone CLI is mint-cli_<platform>_<arch>.tar.gz (.zip on Windows)
+        # holding a single `mint` binary; install.sh / install.ps1 rely on both the
+        # names and that layout. `npm run tauri:build`
         # already renames the raw bundles to mint-agent_amd64.deb / mint-agent.tar.gz.
         run: |
           mkdir -p release-artifacts
           cp target/release/bundle/deb/mint-agent_amd64.deb release-artifacts/mint-agent_linux_x86_64.deb
           cp target/release/bundle/tar/mint-agent.tar.gz release-artifacts/mint-agent_linux_x86_64.tar.gz
-          cp target/release/mint release-artifacts/mint-cli_linux_x86_64
-          sha256sum release-artifacts/mint-cli_linux_x86_64 | cut -d' ' -f1 > release-artifacts/mint-cli_linux_x86_64.sha256
+          tar -czf release-artifacts/mint-cli_linux_x86_64.tar.gz -C target/release mint
+          sha256sum release-artifacts/mint-cli_linux_x86_64.tar.gz | cut -d' ' -f1 > release-artifacts/mint-cli_linux_x86_64.tar.gz.sha256
 
       - name: Build Companion package
         run: npm run package:companion -- --bundles deb
@@ -147,7 +156,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --bundles nsis
 
+      - name: Build web UI
+        # crates/mint-cli/build.rs embeds out/web into the CLI, so this must run
+        # before the CLI build or `mint web` ships without a UI.
+        run: npm run build:web
+
       - name: Build CLI binary
+        env:
+          MINT_REQUIRE_WEB_ASSETS: "1"
         run: cargo build --release -p mint-cli
 
       - name: Collect artifacts
@@ -155,8 +171,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
           Copy-Item target/release/bundle/nsis/*-setup.exe release-artifacts/mint-agent_windows_x64.exe
-          Copy-Item target/release/mint.exe release-artifacts/mint-cli_windows_x64.exe
-          (Get-FileHash release-artifacts/mint-cli_windows_x64.exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content release-artifacts/mint-cli_windows_x64.exe.sha256 -NoNewline
+          Compress-Archive -Path target/release/mint.exe -DestinationPath release-artifacts/mint-cli_windows_x64.zip
+          (Get-FileHash release-artifacts/mint-cli_windows_x64.zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content release-artifacts/mint-cli_windows_x64.zip.sha256 -NoNewline
 
       - name: Build Companion installer
         run: npm run package:companion -- --bundles nsis
@@ -236,19 +252,27 @@ jobs:
           done
           npx tauri build --bundles dmg
 
+      - name: Build web UI
+        # crates/mint-cli/build.rs embeds out/web into the CLI, so this must run
+        # before the CLI build or `mint web` ships without a UI.
+        run: npm run build:web
+
       - name: Build CLI binary
         # `cargo build` on Apple Silicon ad-hoc signs the binary, which arm64
         # requires to run at all. It is not notarized, so a downloaded copy
         # carries a quarantine flag until the user clears it (`xattr -d
-        # com.apple.quarantine ./mint-cli_macos_arm64`).
+        # com.apple.quarantine ./mint`).
+        env:
+          MINT_REQUIRE_WEB_ASSETS: "1"
         run: cargo build --release -p mint-cli
 
       - name: Collect artifacts
         run: |
           mkdir -p release-artifacts
           cp target/release/bundle/dmg/*.dmg release-artifacts/mint-agent_macos_arm64.dmg
-          cp target/release/mint release-artifacts/mint-cli_macos_arm64
-          shasum -a 256 release-artifacts/mint-cli_macos_arm64 | cut -d' ' -f1 > release-artifacts/mint-cli_macos_arm64.sha256
+          # COPYFILE_DISABLE keeps macOS metadata (._mint) out of the archive.
+          COPYFILE_DISABLE=1 tar -czf release-artifacts/mint-cli_macos_arm64.tar.gz -C target/release mint
+          shasum -a 256 release-artifacts/mint-cli_macos_arm64.tar.gz | cut -d' ' -f1 > release-artifacts/mint-cli_macos_arm64.tar.gz.sha256
 
       - name: Build Companion bundle
         run: npm run package:companion -- --bundles dmg

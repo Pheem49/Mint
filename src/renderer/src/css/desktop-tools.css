@@ -2,17 +2,21 @@
   position: relative;
   z-index: 1001;
   display: grid;
-  grid-template-columns: auto minmax(24px, 1fr) auto auto;
+  grid-template-columns: auto minmax(24px, 1fr) auto;
   align-items: center;
   flex: 0 0 38px;
   min-width: 0;
   height: 38px;
   padding-left: 7px;
-  padding-right: 132px;
+  padding-right: 116px;
   color: var(--text-secondary, #aeb4c0);
   background: var(--chrome-bg, #1b1c20);
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   user-select: none;
+}
+
+.mint-titlebar.is-plain {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .mint-titlebar-left,
@@ -63,7 +67,7 @@
 .mint-titlebar-menu-button:hover,
 .mint-titlebar-menu-button.is-open {
   color: var(--text-main, #f1f2f4);
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 
 .mint-titlebar-icon-button:disabled {
@@ -219,7 +223,7 @@
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: transparent;
   transition: background 140ms ease, color 140ms ease;
 }
 
@@ -235,7 +239,7 @@
 
 .mint-window-control:hover {
   color: var(--text-main, #f1f2f4);
-  background: rgba(255, 255, 255, 0.16);
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .mint-window-control.is-close:hover {

@@ -1,7 +1,7 @@
-/** Capture one frame from an explicitly user-approved screen share. */
-async function captureBrowserScreen(): Promise<string> {
+/** Capture one frame through the webview, where the user picks what to share. */
+async function captureSharedScreen(): Promise<string> {
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    throw new Error('Screen sharing is unavailable in this browser. Use a supported desktop browser or attach an image file.')
+    throw new Error('Screen capture is unavailable on this system. Attach an image file instead.')
   }
 
   const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
@@ -35,9 +35,9 @@ async function captureNativeWithoutMint(): Promise<string> {
   return invoke<string>('capture_chat_screen')
 }
 
-export async function captureScreenForChat(isDesktopApp: boolean): Promise<string> {
-  if (isDesktopApp && navigator.userAgent.toLowerCase().includes('linux')) {
+export async function captureScreenForChat(): Promise<string> {
+  if (navigator.userAgent.toLowerCase().includes('linux')) {
     return captureNativeWithoutMint()
   }
-  return captureBrowserScreen()
+  return captureSharedScreen()
 }

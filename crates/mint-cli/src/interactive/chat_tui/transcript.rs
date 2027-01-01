@@ -21,6 +21,8 @@ pub(crate) struct TranscriptEntry {
     pub rendered_width: u16,
     pub speaker_header: Option<(String, Color)>,
     pub collapsible_activity: bool,
+    /// Finished and total tasks when this entry is the turn's plan checklist.
+    pub plan_progress: Option<(usize, usize)>,
 }
 
 pub(crate) fn parse_hex_color(hex: &str) -> Color {
@@ -55,6 +57,7 @@ impl TranscriptEntry {
             rendered_width: width,
             speaker_header: None,
             collapsible_activity: false,
+            plan_progress: None,
         }
     }
 

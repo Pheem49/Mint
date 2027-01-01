@@ -10,8 +10,7 @@ use ansi_to_tui::IntoText;
 use anyhow::{Result, anyhow};
 use mint_core::{
     AgentApproval, AgentProgress, AgentResult, ApprovalOutcome, AskUserOption, CHAT_CLI_ID,
-    ExecutionState, MemoryStore, MintConfig, OrchestrationError, PermissionDecision,
-    PermissionRule, orchestrate_agent_loop, permission_decision_for,
+    ExecutionState, MemoryStore, MintConfig, OrchestrationError, orchestrate_agent_loop,
 };
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
@@ -158,6 +157,7 @@ fn generic_tool_label(action: &str, input: &serde_json::Value) -> (bool, String)
                 format!("[shell_output] Checking background job {}...", job_id),
             )
         }
+        "read_terminal" => (false, "[read_terminal] Reading the terminal...".into()),
         "kill_shell" => {
             let job_id = input.get("job_id").and_then(|v| v.as_str()).unwrap_or("");
             (
@@ -347,49 +347,26 @@ fn save_plan_file(root: &Path, plan: &str) -> io::Result<std::path::PathBuf> {
     Ok(path)
 }
 
+/// Asks about an action that may be remembered. The answer goes back to
+/// `mint_core::approval_policy`, which keeps the rule.
 fn tui_persistable_approval(
     tui: &crate::interactive::TuiHandle,
-    tool: &str,
-    subject: &str,
+    approval: &AgentApproval,
     title: &str,
     body: String,
     root: &Path,
-    permission_rules: &mut Vec<PermissionRule>,
 ) -> ApprovalOutcome {
-    if let Some(decision) = permission_decision_for(permission_rules, tool, subject, root) {
-        return match decision {
-            PermissionDecision::Allow => ApprovalOutcome::Approved,
-            PermissionDecision::Deny => ApprovalOutcome::Denied,
-        };
-    }
-    match tui.choose(
-        title,
-        body,
-        vec![
-            "Yes".into(),
-            "Yes, allow for this session".into(),
-            "No".into(),
-        ],
-    ) {
-        Some(0) => ApprovalOutcome::Approved,
-        Some(1) => {
-            permission_rules.push(PermissionRule {
-                tool: tool.to_owned(),
-                pattern: subject.to_owned(),
-                decision: PermissionDecision::Allow,
-                project_root: None,
-            });
-            ApprovalOutcome::Approved
-        }
-        _ => ApprovalOutcome::Denied,
-    }
+    let choices = remember_choices(approval, root);
+    let labels = choices.iter().map(|(label, _)| label.clone()).collect();
+    tui.choose(title, body, labels)
+        .and_then(|index| choices.into_iter().nth(index))
+        .map_or(ApprovalOutcome::Denied, |(_, outcome)| outcome)
 }
 
 pub(crate) fn tui_approval(
     tui: &crate::interactive::TuiHandle,
     approval: &AgentApproval,
     root: &Path,
-    permission_rules: &mut Vec<PermissionRule>,
 ) -> Result<ApprovalOutcome, String> {
     let yes_no = |title: &str, body: String| match tui.choose(
         title,
@@ -411,24 +388,20 @@ pub(crate) fn tui_approval(
             tui.record_tool_diff("write_file", path, diff);
             tui_persistable_approval(
                 tui,
-                "write_file",
-                path,
+                approval,
                 "Create file",
                 format!("Path: {path}\n\n{diff}"),
                 root,
-                permission_rules,
             )
         }
         AgentApproval::ApplyPatch { path, diff, .. } => {
             tui.record_tool_diff("apply_patch", path, diff);
             tui_persistable_approval(
                 tui,
-                "apply_patch",
-                path,
+                approval,
                 "Update file",
                 format!("Path: {path}\n\n{diff}"),
                 root,
-                permission_rules,
             )
         }
         AgentApproval::RunShell {
@@ -437,25 +410,17 @@ pub(crate) fn tui_approval(
             background,
         } => tui_persistable_approval(
             tui,
-            "run_shell",
-            command,
+            approval,
             "Local shell command",
             format!(
                 "Command: {command}\nMode: {mode}\nBackground: {}",
                 if *background { "yes" } else { "no" }
             ),
             root,
-            permission_rules,
         ),
-        AgentApproval::NoteWrite { path, .. } => tui_persistable_approval(
-            tui,
-            "note_write",
-            path,
-            "Create note",
-            format!("Path: {path}"),
-            root,
-            permission_rules,
-        ),
+        AgentApproval::NoteWrite { path, .. } => {
+            tui_persistable_approval(tui, approval, "Create note", format!("Path: {path}"), root)
+        }
         AgentApproval::McpTool {
             server,
             tool,
@@ -473,7 +438,9 @@ pub(crate) fn tui_approval(
                 ApprovalOutcome::Denied
             }
         }
-        AgentApproval::UserApproval { title, prompt } => yes_no(title, prompt.to_owned()),
+        AgentApproval::UserApproval { title, prompt } => {
+            tui_persistable_approval(tui, approval, title, prompt.to_owned(), root)
+        }
         AgentApproval::EnterPlanMode { reason } => {
             let outcome = yes_no("Enter plan mode?", reason.to_owned());
             if outcome == ApprovalOutcome::Approved {
@@ -626,6 +593,7 @@ pub(crate) fn mcp_progress_notes(event: &AgentProgress) -> Option<Vec<String>> {
                     let tag = match artifact.server.as_str() {
                         "browser" => "Screenshot".into(),
                         "view_image" => "Viewed image".into(),
+                        "cli_image" => "Image".into(),
                         other if !other.is_empty() => format!("MCP {other}"),
                         _ => format!("MCP {}", artifact.kind),
                     };
@@ -657,7 +625,8 @@ pub(crate) fn publish_mcp_progress(
     };
     for note in notes {
         if let Some(tui) = tui {
-            tui.push_notice(note);
+            // Part of the tool activity, so it folds with the turn.
+            tui.push_activity_notice(note);
         } else {
             println!("{note}");
         }
@@ -783,15 +752,10 @@ pub async fn run_code_agent_with_options(
     }
     let approve_approval_active = Arc::clone(&approval_active);
     let approve_live_status = Arc::clone(&live_status);
-    // Seeded from disk, then grown in-memory as the user picks "Always allow"
-    // during this run, so a rule added mid-run is honored immediately without
-    // waiting for a fresh process start.
-    let mut permission_rules = config.permission_rules.clone();
-
     let approve_cb = |approval: &AgentApproval| -> Result<ApprovalOutcome, String> {
         approve_approval_active.store(true, Ordering::Relaxed);
         if let Some(tui) = &options.tui {
-            let result = tui_approval(tui, approval, root, &mut permission_rules);
+            let result = tui_approval(tui, approval, root);
             approve_approval_active.store(false, Ordering::Relaxed);
             return result;
         }
@@ -831,61 +795,39 @@ pub async fn run_code_agent_with_options(
                     },
                 )
             }
-            AgentApproval::WriteFile { path, diff, .. } => confirm_with_persistence(
-                "write_file",
-                path,
-                root,
-                &mut permission_rules,
-                &approve_approval_active,
-                || {
+            AgentApproval::WriteFile { path, diff, .. } => {
+                confirm_with_persistence(approval, root, &approve_approval_active, || {
                     let (additions, deletions) = diff_stats(diff);
                     print_diff_header("Create", path, additions, deletions);
                     print_colored_diff(diff);
-                },
-            ),
-            AgentApproval::ApplyPatch { path, diff, .. } => confirm_with_persistence(
-                "apply_patch",
-                path,
-                root,
-                &mut permission_rules,
-                &approve_approval_active,
-                || {
+                })
+            }
+            AgentApproval::ApplyPatch { path, diff, .. } => {
+                confirm_with_persistence(approval, root, &approve_approval_active, || {
                     let (additions, deletions) = diff_stats(diff);
                     print_diff_header("Update", path, additions, deletions);
                     print_colored_diff(diff);
-                },
-            ),
+                })
+            }
             AgentApproval::RunShell {
                 command,
                 mode,
                 background,
-            } => confirm_with_persistence(
-                "run_shell",
-                command,
-                root,
-                &mut permission_rules,
-                &approve_approval_active,
-                || {
-                    print_approval_card(
-                        if *background {
-                            "Local Shell Command (background)"
-                        } else {
-                            "Local Shell Command"
-                        },
-                        &[("Command", command), ("Mode", mode)],
-                    );
-                },
-            ),
-            AgentApproval::NoteWrite { path, .. } => confirm_with_persistence(
-                "note_write",
-                path,
-                root,
-                &mut permission_rules,
-                &approve_approval_active,
-                || {
+            } => confirm_with_persistence(approval, root, &approve_approval_active, || {
+                print_approval_card(
+                    if *background {
+                        "Local Shell Command (background)"
+                    } else {
+                        "Local Shell Command"
+                    },
+                    &[("Command", command), ("Mode", mode)],
+                );
+            }),
+            AgentApproval::NoteWrite { path, .. } => {
+                confirm_with_persistence(approval, root, &approve_approval_active, || {
                     print_approval_card("Note Creation", &[("Path", path)]);
-                },
-            ),
+                })
+            }
             AgentApproval::McpTool {
                 server,
                 tool,
@@ -924,6 +866,16 @@ pub async fn run_code_agent_with_options(
                     ApprovalOutcome::Intercepted(l) if l == "No" => Ok(ApprovalOutcome::Denied),
                     other => Ok(other),
                 }
+            }
+            AgentApproval::UserApproval { title, prompt }
+                if mint_core::approval_policy::remember_option(approval, root).is_some() =>
+            {
+                confirm_with_persistence(approval, root, &approve_approval_active, || {
+                    print_approval_card(
+                        "Security Authorization",
+                        &[("Title", title), ("Detail", prompt)],
+                    );
+                })
             }
             AgentApproval::UserApproval { title, prompt } => {
                 print_approval_card(
@@ -1590,6 +1542,7 @@ pub async fn run_code_agent_with_options(
 
     let target_chat_id = options.chat_id.as_deref().unwrap_or(CHAT_CLI_ID);
 
+    let policy = mint_core::approval_policy::ApprovalPolicy::new(config, root, target_chat_id);
     let agent_loop = mint_core::with_turn_start_listener(
         target_chat_id.to_owned(),
         move |id| {
@@ -1599,22 +1552,25 @@ pub async fn run_code_agent_with_options(
                 eprintln!("Library reference: {error}")
             }
         },
-        orchestrate_agent_loop(
-            config,
-            task,
-            root,
-            image_data_uri,
-            None,
-            video_data_uri,
-            Some(target_chat_id),
-            None,
-            user_name.as_deref(),
-            options.pinned_mcp_server.as_deref(),
-            options.fast_mode,
-            options.plan_mode,
-            approve_cb,
-            progress_cb,
-            on_chunk,
+        mint_core::approval_policy::scope(
+            policy,
+            orchestrate_agent_loop(
+                config,
+                task,
+                root,
+                image_data_uri,
+                None,
+                video_data_uri,
+                Some(target_chat_id),
+                None,
+                user_name.as_deref(),
+                options.pinned_mcp_server.as_deref(),
+                options.fast_mode,
+                options.plan_mode,
+                approve_cb,
+                progress_cb,
+                on_chunk,
+            ),
         ),
     );
     let res = tokio::select! {

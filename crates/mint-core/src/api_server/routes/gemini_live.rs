@@ -1,3 +1,5 @@
+//! WebSocket adapter for Live sessions; the path predates the other Live modes.
+
 use super::RequestCtx;
 use tokio::net::TcpStream;
 
@@ -37,6 +39,15 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                 return;
             }
 
+            let mode = match crate::LiveMode::parse(query_param(query, "mode").as_deref()) {
+                Ok(mode) => mode,
+                Err(error) => {
+                    let body = serde_json::json!({ "error": error }).to_string();
+                    send_json_response(socket, "400 Bad Request", &body).await;
+                    return;
+                }
+            };
+
             let accept_key = websocket_accept_header(&ws_key);
             let handshake_response = format!(
                 "HTTP/1.1 101 Switching Protocols\r\n\
@@ -68,13 +79,14 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
 
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
             let tx_approval = tx.clone();
-            let handle = crate::gemini_live::start_session(
+            let session = crate::start_live_session(
+                mode,
                 config,
                 root,
                 chat_id,
                 move |approval| {
                     crate::PENDING_APPROVALS.request_blocking(|token| {
-                        let event = crate::gemini_live::GeminiLiveEvent::ApprovalRequested {
+                        let event = crate::LiveEvent::ApprovalRequested {
                             token: token.to_owned(),
                             approval: approval.clone(),
                         };
@@ -91,6 +103,18 @@ pub(in crate::api_server) async fn execute(ctx: RequestCtx<'_>, mut socket: TcpS
                     }
                 },
             );
+            let handle = match session {
+                Ok(handle) => handle,
+                Err(message) => {
+                    if let Ok(json_val) =
+                        serde_json::to_string(&crate::LiveEvent::Error { message })
+                    {
+                        let _ = ws_write.send(Message::Text(json_val.into())).await;
+                    }
+                    let _ = ws_write.close().await;
+                    return;
+                }
+            };
 
             let writer_task = tokio::spawn(async move {
                 while let Some(json_val) = rx.recv().await {

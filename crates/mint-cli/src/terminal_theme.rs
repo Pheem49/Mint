@@ -76,10 +76,6 @@ pub struct ThemeTokens {
     pub removed: Color,
     pub added_background: Color,
     pub removed_background: Color,
-    pub watermark_mark: Color,
-    pub watermark_rim: Color,
-    pub watermark_band: Color,
-    pub watermark_orbit: Color,
     pub selection_background: Color,
 }
 
@@ -100,10 +96,6 @@ pub const fn theme_tokens(theme: TuiTheme) -> ThemeTokens {
             removed: Color::Red,
             added_background: Color::Rgb(24, 55, 37),
             removed_background: Color::Rgb(57, 30, 30),
-            watermark_mark: WATERMARK_MARK,
-            watermark_rim: WATERMARK_RIM,
-            watermark_band: WATERMARK_BAND,
-            watermark_orbit: WATERMARK_ORBIT,
             selection_background: SELECTION_BACKGROUND,
         },
         TuiTheme::Dark => ThemeTokens {
@@ -121,10 +113,6 @@ pub const fn theme_tokens(theme: TuiTheme) -> ThemeTokens {
             removed: Color::Rgb(238, 126, 126),
             added_background: Color::Rgb(24, 55, 37),
             removed_background: Color::Rgb(57, 30, 30),
-            watermark_mark: WATERMARK_MARK,
-            watermark_rim: WATERMARK_RIM,
-            watermark_band: WATERMARK_BAND,
-            watermark_orbit: WATERMARK_ORBIT,
             selection_background: SELECTION_BACKGROUND,
         },
         TuiTheme::Light => ThemeTokens {
@@ -142,10 +130,6 @@ pub const fn theme_tokens(theme: TuiTheme) -> ThemeTokens {
             removed: Color::Rgb(171, 55, 55),
             added_background: Color::Rgb(221, 239, 225),
             removed_background: Color::Rgb(248, 229, 229),
-            watermark_mark: Color::Rgb(20, 119, 77),
-            watermark_rim: Color::Rgb(86, 145, 122),
-            watermark_band: Color::Rgb(171, 200, 182),
-            watermark_orbit: Color::Rgb(112, 161, 132),
             selection_background: Color::Rgb(185, 215, 196),
         },
     }
@@ -211,12 +195,9 @@ pub fn apply_tui_theme(buffer: &mut Buffer, theme: TuiTheme) {
                     Color::Reset | Color::White | Color::Black => tokens.text,
                     Color::DarkGray => tokens.muted,
                     Color::Gray => tokens.subtle,
-                    ACCENT | WATERMARK_MARK => tokens.accent,
+                    ACCENT => tokens.accent,
                     BLUE => tokens.blue,
                     CARD_BORDER => Color::Rgb(175, 180, 188),
-                    WATERMARK_RIM => tokens.watermark_rim,
-                    WATERMARK_BAND => tokens.watermark_band,
-                    WATERMARK_ORBIT => tokens.watermark_orbit,
                     Color::Yellow => tokens.warning,
                     other => other,
                 };
@@ -237,10 +218,6 @@ pub const BLUE: Color = Color::Rgb(96, 165, 250); // #60A5FA
 pub const TEXT: Color = Color::White;
 pub const MUTED: Color = Color::DarkGray;
 pub const SUBTLE: Color = Color::Gray;
-pub const WATERMARK_MARK: Color = Color::Rgb(105, 165, 138);
-pub const WATERMARK_RIM: Color = Color::Rgb(77, 111, 109);
-pub const WATERMARK_BAND: Color = Color::Rgb(54, 79, 80);
-pub const WATERMARK_ORBIT: Color = Color::Rgb(78, 128, 112);
 pub const WARNING: Color = Color::Yellow;
 pub const SELECTION_TEXT: Color = Color::Black;
 pub const SELECTION_BACKGROUND: Color = Color::Gray;

@@ -277,7 +277,12 @@ export interface WorkspaceTreeEntry {
   path: string
   kind: 'file' | 'directory'
   children: WorkspaceTreeEntry[]
+  /** Entries of a very large folder that were left out of `children`. */
+  hidden?: number
 }
+/** `content` is the text now on disk, whether it was saved or someone else's. */
+export interface SaveFileOutcome { status: 'saved' | 'conflict'; content: string }
+
 export interface WorkspaceSnapshot { path: string; tree: WorkspaceTreeEntry; git: GitBranchInfo; revision: number }
 export interface WorkspaceMediaSource { url: string; fallbackUrl?: string; mimeType: string; byteLength?: number; objectUrl?: boolean; range?: boolean }
 export interface WorkspaceOperation { root: string; relativePath: string; revision: number }
@@ -405,6 +410,8 @@ export interface LinkedFolderNote {
 export interface DiffHunk {
   oldText: string
   newText: string
+  oldStart?: number
+  newStart?: number
 }
 
 export interface FileChange {
@@ -449,6 +456,10 @@ export interface CustomProviderConfig {
 export type BackgroundJobStatus = 'running' | 'stopping' | 'completed' | 'failed' | 'stopped'
 export interface BackgroundJob {
   id: string
+  /** What the command is for, written by the model. */
+  title?: string | null
+  /** The provider CLI running it, such as "Claude"; empty for Mint itself. */
+  source?: string | null
   command: string
   cwd: string
   workspacePath: string
@@ -488,6 +499,8 @@ export interface WorktreeTask {
 export interface DiffHunk {
   oldText: string
   newText: string
+  oldStart?: number
+  newStart?: number
 }
 
 export interface WorkspaceFileChange {

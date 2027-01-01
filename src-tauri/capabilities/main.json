@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "description": "Capabilities for Mint desktop windows managed by the Rust backend.",
-  "windows": ["main", "settings", "spotlight", "widget", "screen-picker", "live-translate-controls"],
+  "windows": ["main", "settings", "spotlight", "widget"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

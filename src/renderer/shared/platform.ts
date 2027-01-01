@@ -208,6 +208,8 @@ export interface MintPlatformApi extends CoopTransport, SubagentLiveTransport {
   checkoutRemoteGitBranch(workspacePath: string, remoteBranch: string, confirmedDirtyWorkspace?: boolean): Promise<GitBranchChangeOutcome>
   getGitGraph(workspacePath: string): Promise<string[]>
   createWorkspaceFile(operation: WorkspaceOperation): Promise<import('./types').WorkspaceSnapshot>
+  /** Save text over `expected`; when the file holds something else, nothing is written. */
+  saveWorkspaceFile(root: string, path: string, content: string, expected: string): Promise<import('./types').SaveFileOutcome>
   createWorkspaceFolder(operation: WorkspaceOperation): Promise<import('./types').WorkspaceSnapshot>
   deleteWorkspaceItem(operation: WorkspaceOperation): Promise<import('./types').WorkspaceSnapshot>
   moveWorkspaceItem(operation: WorkspaceOperation, destination: string): Promise<import('./types').WorkspaceSnapshot>
@@ -246,6 +248,7 @@ export type WorkspacePlatform = Pick<
   | 'getGitGraph'
   | 'createWorkspaceFile'
   | 'createWorkspaceFolder'
+  | 'saveWorkspaceFile'
   | 'deleteWorkspaceItem'
   | 'moveWorkspaceItem'
   | 'startHtmlPreview'
@@ -277,9 +280,9 @@ export type RendererAdapter = MintPlatformApi & {
   listLinkedFolderNotes: RuntimeOperation
   readLinkedFolderNote: RuntimeOperation
   openLinkedFolderNote: RuntimeOperation
-  startGeminiLiveSession: RuntimeOperation
-  sendGeminiLiveAudioChunk: RuntimeOperation
-  stopGeminiLiveSession: RuntimeOperation
+  startLiveSession: RuntimeOperation
+  sendLiveAudioChunk: RuntimeOperation
+  stopLiveSession: RuntimeOperation
   generateVideo: RuntimeOperation
   getVideoGenProviders: RuntimeOperation
   convertFileSrc: RuntimeOperation
@@ -326,8 +329,8 @@ export const conversationPlatform = {
   saveInteractionAgentActivity: operation('saveInteractionAgentActivity'), streamChatMessage: operation('streamChatMessage'),
   cancelChatMessage: operation('cancelChatMessage'), submitToolApproval: operation('submitToolApproval'),
   listen: operation('listen'), readClipboardImage: operation('readClipboardImage'), getTtsUrls: operation('getTtsUrls'), speechRequest: operation('speechRequest'),
-  startGeminiLiveSession: operation('startGeminiLiveSession'), sendGeminiLiveAudioChunk: operation('sendGeminiLiveAudioChunk'),
-  stopGeminiLiveSession: operation('stopGeminiLiveSession'), listGitCheckpoints: operation('listGitCheckpoints'),
+  startLiveSession: operation('startLiveSession'), sendLiveAudioChunk: operation('sendLiveAudioChunk'),
+  stopLiveSession: operation('stopLiveSession'), listGitCheckpoints: operation('listGitCheckpoints'),
   rollbackGitCheckpoint: operation('rollbackGitCheckpoint'), undoGitCheckpoint: operation('undoGitCheckpoint'),
 }
 
@@ -715,6 +718,7 @@ export const workspacePlatform: WorkspacePlatform = {
   checkoutRemoteGitBranch: (...args) => requireWorkspacePlatform().checkoutRemoteGitBranch(...args),
   getGitGraph: (...args) => requireWorkspacePlatform().getGitGraph(...args),
   createWorkspaceFile: (...args) => requireWorkspacePlatform().createWorkspaceFile(...args),
+  saveWorkspaceFile: (...args) => requireWorkspacePlatform().saveWorkspaceFile(...args),
   createWorkspaceFolder: (...args) => requireWorkspacePlatform().createWorkspaceFolder(...args),
   deleteWorkspaceItem: (...args) => requireWorkspacePlatform().deleteWorkspaceItem(...args),
   moveWorkspaceItem: (...args) => requireWorkspacePlatform().moveWorkspaceItem(...args),

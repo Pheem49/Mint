@@ -20,7 +20,7 @@ mod tests;
 
 use anthropic::*;
 pub(crate) use cli_bridge::{
-    clear_cli_session_for_chat, forward_cli_permissions, generate_agy_image,
+    clear_cli_session_for_chat, forward_cli_permissions, generate_agy_image, is_raster_image_path,
 };
 use custom::*;
 pub(crate) use gemini::gemini_sanitize_schema;
@@ -72,6 +72,12 @@ pub enum ChatStreamEvent {
         success: bool,
         elapsed_ms: Option<u64>,
         subagent: Option<String>,
+    },
+    /// Pictures an external CLI tool returned inline (e.g. a browser MCP
+    /// screenshot), sent just before that call's `ExternalToolEnd`.
+    ExternalToolImages {
+        call_id: String,
+        data_uris: Vec<String>,
     },
     /// A subagent was spawned by an external CLI agent subprocess (e.g. `agy`
     /// `invoke_subagent` or `claude` `Agent`/`Task`).

@@ -169,7 +169,8 @@ where
                 on_chunk(chunk);
             };
             let approval_chat_id = turn.chat_id.clone();
-            let mut approve = move |request: &AgentApproval| {
+            let policy = crate::approval_policy::current();
+            let mut ask = move |request: &AgentApproval| {
                 crate::companion::update(
                     &approval_chat_id,
                     companion_turn_id,
@@ -184,6 +185,9 @@ where
                     None,
                 );
                 result
+            };
+            let mut approve = move |request: &AgentApproval| {
+                crate::approval_policy::answer(policy.as_ref(), request, &mut ask)
             };
             let mut progress_clock = progress_clock::ProgressClock::default();
             let mut progress = move |mut event: AgentProgress| {
@@ -332,7 +336,7 @@ where
         let mut turn_generated_tokens: u64 = 0;
         let mut executed_tools: Vec<ToolExecutionRecord> = Vec::new();
         let mut mod_truncation_retries = 0;
-        let mut mcp_review = mcp_review::McpReview::default();
+        let mut mcp_review = mcp_review::McpReview::for_chat(chat_id);
         let mut files_modified: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
         let mut files_created: std::collections::BTreeSet<String> =
@@ -368,6 +372,11 @@ where
             let mut active_system_prompt = system_prompt.clone();
             let mcp_context = mcp_review.context();
             if !mcp_context.is_empty() { active_system_prompt.push_str(&format!("\n\n{mcp_context}")); }
+            let review_model = format!("{}/{}", active_config.ai_provider, active_model_name.as_deref().unwrap_or_default());
+            if let Some(prompt) = pending_cli_resume_prompt.as_mut() {
+                let added = mcp_review.resume_context(&review_model);
+                if !added.is_empty() { prompt.push_str(&format!("\n\n{added}")); }
+            }
             // Pin the catalog and only successfully read, unchanged skill bodies
             // to every request, including after JSON history rebuilds/compaction.
             let visible_history = if active_config.tool_calling_mode() == ToolCallingMode::Native {
@@ -598,6 +607,7 @@ where
                 }
             };
 
+            mcp_review.delivered(chat_id, response.fallback_provider.is_none().then_some(review_model));
             final_provider = response.provider.clone();
             final_model = response.model.clone();
             turn_total_tokens += response.total_tokens.unwrap_or(0) as u64;
@@ -2251,7 +2261,7 @@ fn format_followup_turn_cli_resume_prompt(task: &str, root: &Path) -> String {
         "New user message in this conversation (Workspace: {}):\n{}\n\n\
          Continue using the files and context already in this session — avoid re-reading files \
          unless they may have changed. Use your own native tools as needed and reply directly in \
-         plain Markdown (or emit a Mint JSON action only for Mint-only tools like ask_user).",
+         plain Markdown (or, for Mint-only tools like ask_user or mcp_tool, write the Mint JSON action as your message text without calling a native tool to send it).",
         root.display(),
         task.trim()
     )
@@ -2267,7 +2277,7 @@ fn format_step_cli_resume_prompt(step: usize, results: &[ToolResultEntry]) -> St
     out.push_str(
         "\nProceed using these results and the context already in this session. \
          Use your own native tools as needed and reply directly in plain Markdown when done \
-         (or emit a Mint JSON action only for Mint-only tools like ask_user).",
+         (or, for Mint-only tools like ask_user or mcp_tool, write the Mint JSON action as your message text without calling a native tool to send it).",
     );
     out
 }

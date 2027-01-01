@@ -20,13 +20,18 @@ export interface ViewedImageItem {
   artifactId?: string
   path: string
   name: string
+  /** Size, dimensions and origin, when the image is a stored artifact. */
+  artifact?: McpArtifact
 }
 
+/**
+ * Every image a turn brought in: opened with view_image, captured by a browser
+ * or CLI provider, or returned by an MCP tool. Each stored image appears once.
+ */
 export function viewedImagesFrom(progress: AgentProgress[]): ViewedImageItem[] {
   const images = new Map<string, ViewedImageItem>()
   const artifactsByCallId = new Map<string, McpArtifact>()
   const artifactsById = new Map<string, McpArtifact>()
-  const viewImageArtifacts: McpArtifact[] = []
 
   progress.forEach(event => {
     if (event.type === 'ToolArtifacts') {
@@ -35,9 +40,6 @@ export function viewedImagesFrom(progress: AgentProgress[]): ViewedImageItem[] {
           artifactsById.set(artifact.id, artifact)
           if (event.data.callId) artifactsByCallId.set(event.data.callId, artifact)
           if (artifact.callId) artifactsByCallId.set(artifact.callId, artifact)
-          if (artifact.server === 'view_image') {
-            viewImageArtifacts.push(artifact)
-          }
         }
       }
     }
@@ -81,21 +83,22 @@ export function viewedImagesFrom(progress: AgentProgress[]): ViewedImageItem[] {
         artifactId: artifact.id,
         path: path || artifact.name,
         name: artifact.name || fallbackName,
+        artifact,
       })
     }
   })
 
-  // 3. Fallback for ToolArtifacts tagged as view_image when ToolEnd might be compacted or delayed
-  for (const artifact of viewImageArtifacts) {
-    if (handledArtifactIds.has(artifact.id) || (artifact.callId && handledCallIds.has(artifact.callId))) {
-      continue
-    }
-    const id = artifact.callId || artifact.id
-    images.set(id, {
-      id,
+  // 3. Images no view_image call accounts for: captures, MCP results, and views
+  // whose ToolEnd was compacted or delayed.
+  for (const artifact of artifactsById.values()) {
+    if (handledArtifactIds.has(artifact.id)) continue
+    if (artifact.server === 'view_image' && artifact.callId && handledCallIds.has(artifact.callId)) continue
+    images.set(artifact.id, {
+      id: artifact.id,
       artifactId: artifact.id,
       path: artifact.name,
       name: artifact.name || 'Image',
+      artifact,
     })
   }
 

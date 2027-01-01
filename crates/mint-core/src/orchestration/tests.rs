@@ -518,6 +518,45 @@ async fn test_turn_lease_persists_agent_activity_on_complete() {
 }
 
 #[tokio::test]
+async fn test_turn_lease_saves_activity_while_running() {
+    let memory = MemoryStore::open(std::env::temp_dir().join(format!(
+        "mint-turn-lease-live-{}.sqlite",
+        uuid::Uuid::new_v4()
+    )));
+    let turn = TurnLease::start(&memory, "cli::test_live", "run something")
+        .await
+        .unwrap();
+    turn.activity.lock().unwrap().extend([
+        AgentProgress::Thought {
+            thought: "Looking".into(),
+            subagent: None,
+        },
+        AgentProgress::ToolStart {
+            call_id: None,
+            action: "read_file".into(),
+            input: serde_json::json!({ "path": "test.txt" }),
+            subagent: None,
+        },
+    ]);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+
+    let rows = memory.interactions_for_chat("cli::test_live").unwrap();
+    assert_eq!(rows[0].status, "running");
+    let activity = rows[0].agent_activity.as_ref().unwrap();
+    assert_eq!(activity[0]["type"], "Thought");
+    assert_eq!(activity[1]["type"], "ToolStart");
+    drop(turn);
+}
+
+#[test]
+fn large_activity_is_saved_less_often() {
+    let secs = |bytes| activity_save_interval(bytes).as_secs();
+    assert_eq!(secs(4 * 1024), 1);
+    assert_eq!(secs(256 * 1024), 5);
+    assert_eq!(secs(3 * 1024 * 1024), 15);
+}
+
+#[tokio::test]
 async fn test_turn_lease_persists_partial_activity_on_interrupt() {
     let memory = MemoryStore::open(std::env::temp_dir().join(format!(
         "mint-turn-lease-interrupt-{}.sqlite",

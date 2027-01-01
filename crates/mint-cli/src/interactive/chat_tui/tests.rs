@@ -271,6 +271,10 @@ mod dialog_tests {
                 .count(),
             1
         );
+        // The finished turn folds its device activity; open it to read it.
+        let groups = state.compute_turn_activity_groups();
+        assert_eq!(groups.len(), 1);
+        state.toggle_activity_group(groups[0].key);
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal
             .draw(|frame| {
@@ -365,55 +369,36 @@ mod dialog_tests {
     }
 
     #[test]
-    fn mint_watermark_frames_fit_available_terminal_height() {
+    fn mintlet_fits_available_terminal_height() {
+        let faces = [
+            MintletFace::Prompt,
+            MintletFace::PromptCursorOff,
+            MintletFace::Wink,
+            MintletFace::Happy,
+        ];
         for height in [3, 7, WATERMARK_HEIGHT as usize] {
-            for frame in 0..WATERMARK_FRAME_COUNT {
-                let text = mint_m_watermark(Some(frame), height);
+            for face in faces {
+                let text = mintlet_watermark(face, height);
                 assert_eq!(text.lines.len(), height);
-                assert!(text.lines.iter().all(|line| {
-                    line.spans
-                        .iter()
-                        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
-                        .sum::<usize>()
-                        == WATERMARK_WIDTH as usize
-                }));
+                assert!(text.lines.iter().all(|line| line.width() == height * 2));
             }
         }
-        assert_ne!(
-            mint_m_watermark(Some(0), WATERMARK_HEIGHT as usize),
-            mint_m_watermark(Some(6), WATERMARK_HEIGHT as usize)
-        );
-        let front = mint_m_watermark(None, WATERMARK_HEIGHT as usize);
-        assert_eq!(front.lines[8].spans[19].content.as_ref(), " ");
-        let back = mint_m_watermark(Some(WATERMARK_FRAME_COUNT / 2), WATERMARK_HEIGHT as usize);
-        assert_eq!(back.lines[8].spans[19].content.as_ref(), "⣿");
+        let drawn = faces.map(|face| mintlet_watermark(face, WATERMARK_HEIGHT as usize));
+        for (index, face) in drawn.iter().enumerate() {
+            assert!(!drawn[..index].contains(face));
+        }
     }
 
     #[test]
-    fn watermark_animation_eases_to_leaf_holds_then_continues_forward_to_m() {
-        let at = |ms| watermark_animation_at(std::time::Duration::from_millis(ms));
-        assert_eq!(at(0).0, Some(0));
-        // Slower movement near the endpoints, faster through the middle.
-        assert_eq!(at(300).0, Some(2));
-        assert_eq!(at(1500).0, Some(50));
-        assert_eq!(at(2700).0, Some(98));
-        assert_eq!(
-            at(3000),
-            (Some(100), Some(std::time::Duration::from_millis(4000)))
-        );
-        assert_eq!(
-            at(3999),
-            (Some(100), Some(std::time::Duration::from_millis(4000)))
-        );
-        assert_eq!(at(4000).0, Some(100));
-        assert_eq!(at(4300).0, Some(102));
-        assert_eq!(at(5500).0, Some(150));
-        assert_eq!(at(6700).0, Some(198));
-        assert_eq!(
-            at(6999),
-            (Some(0), Some(std::time::Duration::from_millis(7000)))
-        );
-        assert_eq!(at(7000), (None, None));
+    fn mintlet_blinks_at_rest_and_greets_a_click() {
+        let ms = std::time::Duration::from_millis;
+        let at = |idle, click: Option<u64>| mintlet_face_at(ms(idle), click.map(ms));
+        assert_eq!(at(0, None), (MintletFace::Prompt, ms(600)));
+        assert_eq!(at(700, None), (MintletFace::PromptCursorOff, ms(500)));
+        assert_eq!(at(1200, None).0, MintletFace::Prompt);
+        assert_eq!(at(700, Some(0)), (MintletFace::Wink, ms(900)));
+        assert_eq!(at(700, Some(1000)), (MintletFace::Happy, ms(800)));
+        assert_eq!(at(1300, Some(1800)).0, MintletFace::Prompt);
     }
 
     #[test]
@@ -2295,6 +2280,49 @@ mod dialog_tests {
     }
 
     #[test]
+    fn external_running_turn_adds_its_activity_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "mint-tui-running-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let memory = mint_core::MemoryStore::open(dir.join("memory.sqlite"));
+        let scoped = mint_core::scoped_chat_id("running", Some(&dir.to_string_lossy()));
+        let mut state = ChatViewState {
+            chat_id: "running".into(),
+            current_dir: dir.clone(),
+            ..ChatViewState::default()
+        };
+        state.reload_transcript_with(&memory, "running", &dir);
+
+        let id = memory.start_turn(&scoped, "Look around").unwrap();
+        memory.claim_turn(&scoped, id).unwrap();
+        let start = serde_json::json!({"type":"ToolStart","data":{"callId":"a","action":"run_shell","input":{"command":"ls"}}});
+        let end = serde_json::json!({"type":"ToolEnd","data":{"callId":"a","action":"run_shell","input":{"command":"ls"},"result":"ok"}});
+        memory
+            .set_interaction_agent_activity_json(id, &serde_json::json!([start]).to_string())
+            .unwrap();
+        assert!(state.refresh_shared_transcript_with(&memory));
+        assert!(state.tools.is_empty());
+        assert_eq!(state.transcript.last().unwrap().text, "Mint is responding…");
+
+        memory
+            .set_interaction_agent_activity_json(id, &serde_json::json!([start, end]).to_string())
+            .unwrap();
+        memory
+            .finish_turn(id, "Done", "provider", "model", None)
+            .unwrap();
+        assert!(state.refresh_shared_transcript_with(&memory));
+        assert_eq!(state.tools.len(), 1);
+        assert_eq!(state.transcript.last().unwrap().text, "Done");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn test_refresh_shared_transcript_external_turn_lifecycle() {
         let temp_dir = std::env::temp_dir().join(format!(
             "mint-test-tui-sync-lifecycle-{}",
@@ -3063,9 +3091,38 @@ mod swarm_panel_tests {
     }
 
     #[test]
+    fn shift_tab_steps_through_the_modes_and_keeps_the_draft() {
+        let state = Arc::new(Mutex::new(ChatViewState::default()));
+        let handle = ChatTui::handle(Arc::clone(&state));
+        let mut state = state.lock().unwrap();
+        state.set_draft("half written".into());
+        let key = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::BackTab,
+            crossterm::event::KeyModifiers::SHIFT,
+        );
+        let mut seen = vec![state.mode.label()];
+        for _ in 0..4 {
+            handle_busy_composer_key(&handle, &mut state, key, 80, false);
+            assert!(state.active_notice().unwrap().contains("next message"));
+            seen.push(state.mode.label());
+        }
+        assert_eq!(
+            seen,
+            [
+                "[Agent]",
+                "[Agent · Accept edits]",
+                "[Plan]",
+                "[Agent · Auto]",
+                "[Agent]"
+            ]
+        );
+        assert_eq!(state.composer_text(), "half written");
+    }
+
+    #[test]
     fn swarm_panel_renders_smoothly_in_plan_mode() {
         let mut state = ChatViewState::default();
-        state.plan_mode = true;
+        state.mode.plan = true;
         state.swarm_agents.push(SwarmAgentUiState {
             label: "recon".to_string(),
             profile: "explorer".to_string(),
@@ -3883,7 +3940,7 @@ mod swarm_panel_tests {
             .map(|c| c.symbol())
             .collect();
         assert!(empty_screen.contains("Active AI: Google Gemini"));
-        assert!(empty_screen.contains("? /help · F7 mods"));
+        assert!(empty_screen.contains("? /help · Shift+Tab mode · F7 mods"));
 
         // Long conversation: banner scrolls out of view instead of pinning at top.
         state.push_user("Long conversation start".to_string());
@@ -4022,6 +4079,136 @@ mod swarm_panel_tests {
             .collect();
         assert!(recollapsed.contains("▸ Worked for 6.9s · Thought 6.4s · ✓ Verified"));
         assert!(!recollapsed.contains("Checking Google Drive latency"));
+    }
+
+    fn plan_turn(before: bool, statuses: [&str; 2]) -> ChatViewState {
+        let plan = serde_json::from_value(serde_json::json!({
+            "objective":"Ship it",
+            "tasks":[
+                {"id":"1","title":"Write code","status":statuses[0]},
+                {"id":"2","title":"Run tests","status":statuses[1]}
+            ]
+        }))
+        .unwrap();
+        let mut state = ChatViewState::default();
+        state.push_user("Do the work".into());
+        if before {
+            state.push_activity_notice("Reading files");
+        }
+        state.upsert_active_plan_card(&plan);
+        state.push_activity_notice("Editing files");
+        state.push_notice("✓ Verified in 9s · 2 tools");
+        state
+    }
+
+    fn screen(state: &mut ChatViewState) -> String {
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                state.render(f);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer
+            .content
+            .chunks(buffer.area.width as usize)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn plan_card_stays_visible_while_the_turn_runs() {
+        let mut state = plan_turn(true, ["completed", "completed"]);
+        assert!(state.compute_turn_activity_groups().is_empty());
+        assert!(screen(&mut state).contains("Plan: Ship it"));
+    }
+
+    #[test]
+    fn finished_plan_folds_with_the_turn_and_leaves_its_count() {
+        let mut state = plan_turn(true, ["completed", "completed"]);
+        state.push_assistant("All done.");
+        let folded = screen(&mut state);
+        assert!(!folded.contains("Plan: Ship it"), "{folded}");
+        assert!(!folded.contains("Reading files"), "{folded}");
+        let groups = state.compute_turn_activity_groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[0].summary_label,
+            "Worked for 9s · 📋 2/2 · ✓ Verified"
+        );
+        state.toggle_activity_group(groups[0].key);
+        assert!(screen(&mut state).contains("Plan: Ship it"));
+    }
+
+    #[test]
+    fn unfinished_plan_stays_below_the_folded_activity() {
+        for (before, last) in [(true, "pending"), (false, "failed"), (true, "in_progress")] {
+            let mut state = plan_turn(before, ["completed", last]);
+            state.push_assistant("Stopped early.");
+            let folded = screen(&mut state);
+            assert!(!folded.contains("Reading files"), "{folded}");
+            assert!(!folded.contains("Editing files"), "{folded}");
+            assert_eq!(folded.matches("Worked for").count(), 1, "{folded}");
+            let position = |text: &str| folded.find(text).unwrap_or_else(|| panic!("{folded}"));
+            assert!(position("Worked for") < position("Plan: Ship it"));
+            assert!(position("Plan: Ship it") < position("Stopped early."));
+        }
+    }
+
+    /// MCP notes sit between tool cards; one left outside splits the turn and
+    /// only the part next to the reply folds.
+    #[test]
+    fn mcp_notes_fold_with_the_turn_live_and_replayed() {
+        let input = serde_json::json!({"server":"Playwright","tool":"browser_click"});
+        let events = serde_json::json!([
+            {"type":"Thought","data":{"thought":"Opening the song"}},
+            {"type":"ToolDiscovery","data":{"server":"Playwright","tool":"browser_click","message":"Tool definition ready"}},
+            {"type":"ToolStart","data":{"callId":"a","action":"mcp_tool","input":input}},
+            {"type":"ToolEnd","data":{"callId":"a","action":"mcp_tool","input":input,"result":"ok","status":"success","elapsed_ms":5}},
+            {"type":"ToolStart","data":{"callId":"b","action":"view_image","input":{"path":"shot.png"}}},
+            {"type":"ToolArtifacts","data":{"callId":"b","warnings":["Preview skipped"],"artifacts":[
+                {"id":"1","name":"shot.png","mimeType":"image/png","kind":"image","size":1,"chatId":"c","callId":"b","server":"view_image"}]}},
+            {"type":"ToolEnd","data":{"callId":"b","action":"view_image","input":{"path":"shot.png"},"result":"ok","status":"success","elapsed_ms":5}},
+        ]);
+
+        let mut replayed = ChatViewState::default();
+        replayed.push_user("Next song".into());
+        replayed.push_saved_activity(Some(&events), "completed");
+
+        let mut live = ChatViewState::default();
+        live.push_user("Next song".into());
+        let tui = TuiHandle {
+            state: Arc::new(Mutex::new(live)),
+            interrupted: Arc::new(AtomicBool::new(false)),
+            force_send: Arc::new(AtomicBool::new(false)),
+            queued: Arc::new(Mutex::new(Vec::new())),
+        };
+        for event in events.as_array().unwrap() {
+            let event: mint_core::AgentProgress = serde_json::from_value(event.clone()).unwrap();
+            if let mint_core::AgentProgress::Thought { thought, .. } = &event {
+                tui.push_activity_notice(thought.clone());
+            } else if !crate::agent::publish_mcp_progress(Some(&tui), &event) {
+                tui.tool_progress(&event);
+            }
+        }
+        let live = std::mem::take(&mut *tui.state.lock().unwrap());
+
+        for (name, mut state) in [("replayed", replayed), ("live", live)] {
+            state.push_notice("✓ Verified in 9s · 2 tools");
+            state.push_assistant("Playing now.");
+            let groups = state.compute_turn_activity_groups();
+            assert_eq!(groups.len(), 1, "{name}");
+            assert_eq!(
+                groups[0].entry_indices.len(),
+                state.transcript.len() - 2,
+                "{name}: everything between the message and the reply folds"
+            );
+            assert_eq!(
+                groups[0].summary_label, "Worked for 9s · 2 tools · ✓ Verified · ⚠ 1 warning",
+                "{name}"
+            );
+        }
     }
 
     #[test]

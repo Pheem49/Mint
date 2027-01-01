@@ -1257,6 +1257,18 @@ pub fn config_for_agent(base: &MintConfig, agent: &CoopAgent) -> MintConfig {
     cfg
 }
 
+/// The folder a turn in `room_id` works in, for deciding its approvals.
+pub fn coop_workspace_root(
+    store: &CoopStore,
+    room_id: &str,
+    override_path: Option<&str>,
+) -> PathBuf {
+    match store.get_room(room_id) {
+        Ok(Some(room)) => resolve_workspace_root(&room, override_path),
+        _ => PathBuf::from(override_path.unwrap_or(".")),
+    }
+}
+
 fn resolve_workspace_root(room: &CoopRoom, override_path: Option<&str>) -> PathBuf {
     override_path
         .map(str::trim)

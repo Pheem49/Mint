@@ -161,6 +161,13 @@ pub(crate) async fn coop_stream_message(
     let approve_app = app.clone();
     let approve_emit = emit.clone();
     let approve_room = room_id.clone();
+    let approve_root =
+        mint_core::coop::coop_workspace_root(&store, &room_id, request.workspace_path.as_deref());
+    let policy = mint_core::approval_policy::ApprovalPolicy::new(
+        &config,
+        &approve_root,
+        &coop_room_chat_id(&room_id),
+    );
     let approve = Arc::new(
         move |agent: &CoopAgent,
               run_id: &str,
@@ -171,19 +178,25 @@ pub(crate) async fn coop_stream_message(
             let agent_name = agent.name.clone();
             let run_copy = run_id.to_string();
             let approval_copy = approval.clone();
-            approve_app
-                .state::<ApprovalsState>()
-                .request_blocking(move |token| {
-                    emit_ref(CoopEvent::ApprovalRequested {
-                        run_id: run_copy,
-                        room_id: room_copy,
-                        agent_id,
-                        agent_name,
-                        token: token.to_string(),
-                        approval: approval_copy,
-                    });
-                    Ok(())
-                })
+            let remember = mint_core::approval_policy::remember_option(approval, &approve_root);
+            let ask_reason = mint_core::approval_policy::ask_reason(approval, &approve_root);
+            mint_core::approval_policy::answer(Some(&policy), approval, |_| {
+                approve_app
+                    .state::<ApprovalsState>()
+                    .request_blocking(move |token| {
+                        emit_ref(CoopEvent::ApprovalRequested {
+                            run_id: run_copy,
+                            room_id: room_copy,
+                            agent_id,
+                            agent_name,
+                            token: token.to_string(),
+                            approval: approval_copy,
+                            remember,
+                            ask_reason,
+                        });
+                        Ok(())
+                    })
+            })
         },
     );
 

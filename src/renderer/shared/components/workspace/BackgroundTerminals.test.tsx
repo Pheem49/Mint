@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backgroundPollIntervalMs, filterScopedJobs } from './BackgroundTerminals'
+import { backgroundPollIntervalMs, filterScopedJobs, formatElapsed, jobOutcome, jobTitle } from './BackgroundTerminals'
 import { shouldPollSessionSources } from '../../utils/useSessionSources'
 import type { BackgroundJob } from '../../types'
 
@@ -51,6 +51,22 @@ describe('BackgroundTerminals scoping and polling optimization', () => {
     expect(backgroundPollIntervalMs(false, idleJobs)).toBe(10000)
     expect(backgroundPollIntervalMs(true, idleJobs)).toBe(3000)
     expect(backgroundPollIntervalMs(false, sampleJobs)).toBe(3000)
+  })
+
+  it('titles a task by its description, or the first line of its command', () => {
+    const job = { ...sampleJobs[0], command: 'cd app\nnpm run dev' }
+    expect(jobTitle({ ...job, title: 'Start the dev server' })).toBe('Start the dev server')
+    expect(jobTitle({ ...job, title: ' ' })).toBe('cd app')
+  })
+
+  it('shows how long a task took, or how it ended', () => {
+    expect([4, 181, 3720].map(formatElapsed)).toEqual(['4s', '3m 01s', '1h 02m'])
+    const job = { ...sampleJobs[0], elapsedSeconds: 4 }
+    expect(jobOutcome(job)).toBe('4s')
+    expect(jobOutcome({ ...job, status: 'completed', exitCode: 0 })).toBe('4s')
+    expect(jobOutcome({ ...job, status: 'stopped' })).toBe('Stopped')
+    expect(jobOutcome({ ...job, status: 'failed', exitCode: 2 })).toBe('Exit 2')
+    expect(jobOutcome({ ...job, status: 'failed', exitCode: null })).toBe('Failed')
   })
 
   it('polls session sources only when the Tools launcher or Sources tab is active', () => {

@@ -2,9 +2,8 @@ use crate::app::shortcuts::install_shortcuts;
 use crate::app::tray::install_tray;
 use crate::background::events::start_system_events;
 use crate::background::headless::start_headless_queue;
-use crate::background::proactive::start_loop as start_proactive_loop;
 use crate::commands::approvals::ApprovalsState;
-use crate::commands::voice::{GeminiLiveState, MicRecordingState};
+use crate::commands::voice::{LiveState, MicRecordingState};
 use crate::native::terminal::TerminalSessions;
 use crate::native::windows::{open_desktop_window, position_widget};
 use crate::{app, background, commands, native};
@@ -135,8 +134,25 @@ fn raise_on_pointer_press(window: &tauri::WebviewWindow) {
 )))]
 fn raise_on_pointer_press(_window: &tauri::WebviewWindow) {}
 
+/// WebKitGTK plays Web Audio (Live replies, read-aloud) through GStreamer's `pulsesink` with a
+/// fixed 80ms buffer. Bluetooth outputs need more than that, and the sound is dropped: the call
+/// looks fine but is silent. `pipewiresink` plays correctly there. Raising its rank only makes
+/// it the first choice, so systems without PipeWire still fall back to `pulsesink`.
+#[cfg(target_os = "linux")]
+fn prefer_pipewire_audio() {
+    const RANK: &str = "GST_PLUGIN_FEATURE_RANK";
+    if std::env::var_os(RANK).is_none() {
+        // SAFETY: first statement of `run`, before any other thread exists.
+        unsafe { std::env::set_var(RANK, "pipewiresink:MAX") };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefer_pipewire_audio() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    prefer_pipewire_audio();
     if std::env::args().nth(1).as_deref() == Some("--mint-mod-host") {
         if let Err(error) = mint_core::mods::worker_main() {
             eprintln!("{error}");
@@ -149,7 +165,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(CompanionNavigation::default())
         .manage(ApprovalsState::default())
-        .manage(GeminiLiveState::default())
+        .manage(LiveState::default())
         .manage(MicRecordingState::default())
         .manage(TerminalSessions::default())
         .manage(mint_core::avatar_bridge::AvatarBridge::new(
@@ -198,7 +214,6 @@ pub fn run() {
             install_shortcuts(app.handle())?;
             start_system_events(app.handle().clone());
             start_headless_queue(app.handle().clone());
-            start_proactive_loop(app.handle().clone());
             commands::subagents::start_subagent_live_forwarder(app.handle().clone());
             tauri::async_runtime::spawn(async {
                 mint_core::companion::start();
@@ -225,6 +240,7 @@ pub fn run() {
             native::terminal::write_interactive_terminal,
             native::terminal::resize_interactive_terminal,
             native::terminal::stop_interactive_terminal,
+            native::terminal::interactive_terminal_idle,
             commands::settings::get_runtime_status,
             commands::settings::discover_environment,
             commands::settings::test_bridge_connection,
@@ -256,6 +272,7 @@ pub fn run() {
             commands::workspace::get_git_graph,
             commands::workspace::get_workspace_git_diff,
             commands::workspace::create_workspace_file,
+            commands::workspace::save_workspace_file,
             commands::workspace::create_workspace_folder,
             commands::workspace::delete_workspace_item,
             commands::workspace::move_workspace_item,
@@ -380,17 +397,8 @@ pub fn run() {
             commands::integrations::get_integration_inventory,
             native::capture::capture_chat_screen,
             native::capture::read_clipboard_image,
-            native::capture::capture_translation_frame,
-            native::capture::translate_captured_frame,
-            native::actions::get_smart_context,
-            native::capture::start_live_translate,
-            native::capture::open_live_translate_controls,
-            native::capture::live_translate_geometry,
-            native::capture::set_live_translate_passthrough,
             native::windows::submit_spotlight,
             native::windows::set_ai_state,
-            background::proactive::toggle_proactive,
-            background::proactive::save_behavior_context,
             background::headless::run_next_queued_task,
             app::lifecycle::exit_app,
             commands::conversation::save_system_interaction,

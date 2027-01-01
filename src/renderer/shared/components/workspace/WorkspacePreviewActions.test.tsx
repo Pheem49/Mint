@@ -10,7 +10,7 @@ function renderActions(name: string, kind: 'file' | 'directory' = 'file', pendin
 
 describe('workspace preview menu', () => {
   for (const name of ['README.md', 'notes.MARKDOWN', 'index.html', 'page.HTM', 'photo.PNG', 'cat.jpeg', 'animation.gif', 'icon.svg', 'photo.webp', 'icon.ico', 'photo.jpg']) {
-    it(`offers an in-app preview for ${name}`, () => { expect(renderActions(name)).toContain('Preview in Mint') })
+    it(`offers an in-app preview for ${name}`, () => { expect(renderActions(name)).toContain('Open in new tab') })
   }
   it('offers browser launch only for HTML files', () => {
     expect(renderActions('index.html')).toContain('Open in Browser')
@@ -18,8 +18,8 @@ describe('workspace preview menu', () => {
   })
   it('keeps directories out of previews and provides a menu alternative to dragging any file', () => {
     expect(renderActions('guide.md', 'directory')).toBe('')
-    expect(renderActions('script.rs')).toContain('Preview in Mint')
-    expect(renderActions('archive.zip')).toContain('Preview in Mint')
+    expect(renderActions('script.rs')).toContain('Open in new tab')
+    expect(renderActions('archive.zip')).toContain('Open in new tab')
   })
   it('disables preview actions while another operation is pending', () => { expect(renderActions('README.md', 'file', true)).toContain('disabled=""') })
 })

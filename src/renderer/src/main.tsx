@@ -6,16 +6,18 @@ import './index.css'
 import { installTauriAdapters } from './tauri'
 import * as tauriPlatform from './tauri'
 import {
-  checkoutRemoteGitBranch, createGitBranch, createWorkspaceFile, createWorkspaceFolder,
+  checkoutRemoteGitBranch, createGitBranch, createWorkspaceFile, saveWorkspaceFile, createWorkspaceFolder,
   deleteWorkspaceItem, moveWorkspaceItem, startHtmlPreview, listWorkspaceHistory, undoWorkspaceAction, getGitBranchInfo, getGitGraph, getWorkspaceGitDiff, getWorkspaceSnapshot, switchGitBranch,
 } from './tauri'
+import { installHistoryPosition } from '@shared/utils/historyPosition'
 import { installRendererPlatform, installWorkspacePlatform } from '@shared/platform'
 
+installHistoryPosition()
 installTauriAdapters()
 installRendererPlatform(tauriPlatform)
 installWorkspacePlatform({
   getWorkspaceSnapshot, getWorkspaceGitDiff, getGitBranchInfo, switchGitBranch, createGitBranch,
-  checkoutRemoteGitBranch, getGitGraph, createWorkspaceFile, createWorkspaceFolder, deleteWorkspaceItem,
+  checkoutRemoteGitBranch, getGitGraph, createWorkspaceFile, saveWorkspaceFile, createWorkspaceFolder, deleteWorkspaceItem,
   moveWorkspaceItem, startHtmlPreview, listWorkspaceHistory, undoWorkspaceAction,
 })
 

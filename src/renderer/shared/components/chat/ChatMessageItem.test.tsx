@@ -6,7 +6,7 @@ import { FormattedMessage } from '../../utils/markdown'
 import ChatMessageItem, { type ChatMessageItemProps } from './ChatMessageItem'
 import { TurnFileChanges } from './TurnFileChanges'
 import type { AgentProgress } from '../../types'
-import { compactAgentProgressForPersistence, reduceLiveAgentProgress } from '../../agentProgress'
+import { compactAgentProgressForPersistence, reduceLiveAgentProgress, settleStoppedProgress } from '../../agentProgress'
 
 const action = () => {}
 const base: ChatMessageItemProps = {
@@ -272,4 +272,32 @@ it('does not label a finished turn without tools as Working', () => {
   const html = renderToStaticMarkup(<ChatMessageItem {...base} interaction={{ ...base.interaction, agentActivity: progress }} />)
   expect(html).toContain('Worked for')
   expect(html).not.toContain('modern-activity-natural-summary')
+})
+
+describe('a turn running on another surface', () => {
+  const partial: AgentProgress[] = [
+    { type: 'Thought', data: { thought: 'Checking the sprint notes' } },
+    { type: 'ToolStart', data: { callId: 'a', action: 'read_file', input: { path: 'docs/a.md' } } },
+    { type: 'ToolEnd', data: { callId: 'a', action: 'read_file', input: { path: 'docs/a.md' }, result: 'ok', status: 'success' } },
+    { type: 'ToolStart', data: { callId: 'b', action: 'run_shell', input: { command: 'sleep 60' } } },
+  ]
+  const render = (status: 'running' | 'interrupted') => renderToStaticMarkup(
+    <ChatMessageItem {...base} openActivityIds={{ '7': true }} interaction={{ ...base.interaction, aiText: '', status, agentActivity: partial }} />)
+
+  it('shows its tools and thoughts before it finishes', () => {
+    const html = render('running')
+    expect(html).toContain('Checking the sprint notes')
+    expect(html).toContain('sleep 60')
+    expect(html).toContain('Mint is responding')
+  })
+
+  it('keeps them, without a spinning tool, once interrupted', () => {
+    const html = render('interrupted')
+    expect(html).toContain('sleep 60')
+    expect(html).toContain('This turn was interrupted')
+    const settled = settleStoppedProgress(partial)
+    expect(settled).toHaveLength(5)
+    expect(settled[4]).toMatchObject({ type: 'ToolEnd', data: { callId: 'b', status: 'cancelled' } })
+    expect(settleStoppedProgress(settled)).toBe(settled)
+  })
 })

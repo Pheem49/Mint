@@ -1,14 +1,16 @@
 //! Native push-to-talk microphone capture (via `cpal`) and transcription through
-//! whichever chat provider the user already has configured for `MintConfig`.
+//! the chat provider configured in `MintConfig`, or the saved Gemini API key.
 //!
 //! This is deliberately *not* the same as `speech::transcribe` (which is
 //! Whisper-API/CLI specific and used for transcribing existing audio/video
-//! files via the `speech_transcribe` agent action). This module always routes
+//! files via the `speech_transcribe` agent action). This module routes
 //! through the provider the user already picked for chat, reusing the
-//! multimodal audio support `chat.rs` has for Gemini and OpenAI, so no second
-//! API key is needed. Providers that don't accept audio surface a specific,
-//! actionable error instead of silently falling back to a different provider.
+//! multimodal audio support `chat.rs` has for Gemini and OpenAI. When that
+//! provider can't take audio (including Gemini and OpenAI through their CLIs),
+//! the saved Gemini API key transcribes instead, as Settings states. Without
+//! one, the error says what to set up.
 
+use std::borrow::Cow;
 use std::io::Cursor;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -22,9 +24,14 @@ use thiserror::Error;
 
 use crate::MintConfig;
 use crate::chat::{ChatError, ChatRequest, send_chat};
+use crate::provider_auth::{ProviderAuthMethod, auth_method_for_provider, provider_is_configured};
 
 /// Defensive cap so a forgotten/stuck recording doesn't grow memory unbounded.
 const MAX_RECORDING_SECS: u32 = 120;
+
+/// Transcribes when the chat provider can't take audio. The saved Gemini chat model is not
+/// used: with CLI sign-in it can be a name that only the CLI knows.
+const FALLBACK_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 #[derive(Debug, Error)]
 pub enum MicTranscribeError {
@@ -41,7 +48,7 @@ pub enum MicTranscribeError {
     #[error("no recording is in progress")]
     NotRecording,
     #[error(
-        "provider '{0}' does not support audio input for voice transcription — switch to a provider that does (Gemini or OpenAI) in Settings, or type your message instead"
+        "provider '{0}' can't transcribe voice. Add a Gemini API key in Settings, or type your message instead"
     )]
     ProviderDoesNotSupportAudio(String),
     #[error("transcription failed: {0}")]
@@ -89,10 +96,30 @@ pub fn stop_recording(handle: MicRecordingHandle) -> Result<Vec<u8>, MicTranscri
         .map_err(|_| MicTranscribeError::RecordingFailed("recording thread panicked".into()))?
 }
 
-/// Sends recorded WAV audio to whichever provider `config.ai_provider` points
-/// at and returns the transcript. Providers that don't support audio input
-/// return [`MicTranscribeError::ProviderDoesNotSupportAudio`] rather than
-/// silently trying a different provider.
+/// The config to transcribe with: the user's own when its provider takes audio, otherwise
+/// the saved Gemini API key.
+fn transcription_config(config: &MintConfig) -> Result<Cow<'_, MintConfig>, MicTranscribeError> {
+    let provider = config.ai_provider.as_str();
+    let takes_audio = matches!(provider, "gemini" | "openai")
+        && auth_method_for_provider(config, provider) != ProviderAuthMethod::Cli;
+    if takes_audio {
+        return Ok(Cow::Borrowed(config));
+    }
+    let mut fallback = config.clone();
+    fallback.ai_provider = "gemini".into();
+    fallback.gemini_auth_method = "api_key".into();
+    fallback.gemini_model = FALLBACK_GEMINI_MODEL.into();
+    if provider_is_configured(&fallback, "gemini") {
+        Ok(Cow::Owned(fallback))
+    } else {
+        Err(MicTranscribeError::ProviderDoesNotSupportAudio(
+            provider.into(),
+        ))
+    }
+}
+
+/// Sends recorded WAV audio to the chat provider, or to Gemini when that provider can't take
+/// audio, and returns the transcript.
 pub async fn transcribe_recording(
     config: &MintConfig,
     wav_bytes: Vec<u8>,
@@ -100,6 +127,7 @@ pub async fn transcribe_recording(
     if wav_bytes.is_empty() {
         return Err(MicTranscribeError::EmptyRecording);
     }
+    let config = transcription_config(config)?;
 
     let audio_data_uri = format!(
         "data:audio/wav;base64,{}",
@@ -126,13 +154,13 @@ pub async fn transcribe_recording(
         messages: None,
         tools: None,
         temperature: config.temperature,
+        thinking_enabled: Some(false),
         ..Default::default()
     };
 
-    // Deliberately `send_chat`, not `send_chat_with_fallback` — the fallback path
-    // treats `UnsupportedAttachments` as recoverable and would silently retry a
-    // different provider, which defeats the point of surfacing a clear error here.
-    match send_chat(config, &request).await {
+    // Deliberately `send_chat`, not `send_chat_with_fallback`: a recording only goes to the
+    // provider chosen above, never to whichever fallback provider happens to be configured.
+    match send_chat(&config, &request).await {
         Ok(response) => Ok(response.text.trim().to_string()),
         Err(ChatError::UnsupportedAttachments(provider)) => {
             Err(MicTranscribeError::ProviderDoesNotSupportAudio(provider))
@@ -316,4 +344,48 @@ fn encode_wav(
     }
 
     Ok(cursor.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(provider: &str, gemini_auth: &str) -> MintConfig {
+        MintConfig {
+            ai_provider: provider.into(),
+            gemini_auth_method: gemini_auth.into(),
+            gemini_model: "cli-only-model".into(),
+            api_key: "test-key".into(),
+            ..MintConfig::default()
+        }
+    }
+
+    #[test]
+    fn providers_that_take_audio_transcribe_themselves() {
+        for (provider, auth) in [
+            ("gemini", "api_key"),
+            ("gemini", "oauth"),
+            ("openai", "cli"),
+        ] {
+            let config = config(provider, auth);
+            let chosen = transcription_config(&config).unwrap();
+            assert!(matches!(chosen, Cow::Borrowed(_)), "{provider} via {auth}");
+        }
+    }
+
+    #[test]
+    fn other_providers_and_clis_use_the_gemini_key() {
+        let mut openai_cli = config("openai", "api_key");
+        openai_cli.openai_auth_method = "cli".into();
+        for config in [
+            config("gemini", "cli"),
+            config("anthropic", "api_key"),
+            openai_cli,
+        ] {
+            let chosen = transcription_config(&config).unwrap();
+            assert_eq!(chosen.ai_provider, "gemini");
+            assert_eq!(chosen.gemini_auth_method, "api_key");
+            assert_eq!(chosen.gemini_model, FALLBACK_GEMINI_MODEL);
+        }
+    }
 }

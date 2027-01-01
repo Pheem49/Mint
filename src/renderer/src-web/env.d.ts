@@ -37,14 +37,7 @@ interface Window {
     getSettings: () => Promise<any>;
     saveSettings: (config: any) => Promise<any>;
     onSettingsChanged: (callback: (data: any) => void) => void;
-    startVision: () => Promise<any>;
-    getSmartContext: () => Promise<any>;
-    onProactiveSuggestion: (callback: (data: any) => void) => void;
     onProactiveNotification: (callback: (data: any) => void) => void;
-    toggleProactive: (isOn: boolean) => void;
-    recordBehavior: (context: any) => void;
-    executeProactiveAction: (action: any) => Promise<any>;
-    executeApprovedAction: (action: any) => Promise<any>;
     onSpotlightToChat: (callback: (query: string) => void) => void;
     notifyAiResponse: (preview: string, chatId?: string) => Promise<void>;
     clearAiNotifications: () => void;

@@ -37,6 +37,16 @@ describe('Shared Tools entry point', () => {
     expect(html).toContain('placeholder="Ask anything, @ to mention, / for actions"')
   })
 
+  it('offers screen capture only where the app provides it', () => {
+    installRendererPlatform(webAdapter)
+    const fixture = chatPanelFixture()
+    const render = (onCaptureScreen?: () => void) => renderToStaticMarkup(createElement(ChatPanel, {
+      ...fixture, actions: { ...fixture.actions, onCaptureScreen },
+    } as any))
+    expect(render(() => {})).toContain('id="screen-capture-btn"')
+    expect(render()).not.toContain('id="screen-capture-btn"')
+  })
+
   it('renders file reference directly in the chat input when message contains @reference', () => {
     installRendererPlatform(webAdapter)
     const fixture = chatPanelFixture()

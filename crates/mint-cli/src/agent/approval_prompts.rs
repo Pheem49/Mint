@@ -685,107 +685,96 @@ pub(super) fn print_approval_card(title: &str, fields: &[(&str, &str)]) {
     println!("{}", bot_bar);
 }
 
-/// Approval prompt for the persistable `AgentApproval` variants (`run_shell`,
-/// `write_file`, `apply_patch`, `note_write`, `mcp_tool`).
-///
-/// Checks `permission_rules` (in-memory rules from this run, seeded from
-/// disk) first — if `tool`/`subject` already has a saved decision, returns
-/// immediately without prompting or calling `render_card`. Otherwise calls
-/// `render_card` (each approval type prints its own card format — a diff for
-/// file edits, a plain field list for everything else) and shows a 3-option
-/// prompt (Yes / Yes-and-don't-ask-again-this-session / No); the middle
-/// choice appends the new rule to `permission_rules` for the rest of this
-/// run only — deliberately *not* persisted via `save_config`, so it doesn't
-/// outlive the process. Rules already on disk from before this change (or
-/// added via `mint safety permissions`) are still honored by the lookup
-/// above; this prompt just no longer creates new durable ones.
-pub(super) fn confirm_with_persistence(
-    tool: &str,
-    subject: &str,
+/// The answers to offer for `approval`: once, remembered (when
+/// `mint_core::approval_policy` says what that would cover), or no.
+pub(super) fn remember_choices(
+    approval: &AgentApproval,
     root: &Path,
-    permission_rules: &mut Vec<PermissionRule>,
+) -> Vec<(String, ApprovalOutcome)> {
+    use mint_core::approval_policy::{
+        REMEMBER_PROJECT, REMEMBER_SESSION, ask_reason, remember_option,
+    };
+
+    let yes = ask_reason(approval, root).map_or_else(
+        || "Yes".to_string(),
+        |reason| format!("Yes, this time (can't be remembered: {reason})"),
+    );
+    let mut choices = vec![(yes, ApprovalOutcome::Approved)];
+    if let Some(remember) = remember_option(approval, root) {
+        // Kept short so the option still fits on one line in the picker.
+        let mut label: String = remember.label.chars().take(60).collect();
+        if label.len() < remember.label.len() {
+            label.push('…');
+        }
+        choices.push((
+            format!("Yes, don't ask again in this chat: {label}"),
+            ApprovalOutcome::Intercepted(REMEMBER_SESSION.into()),
+        ));
+        if remember.project {
+            choices.push((
+                format!("Yes, always in this project: {label}"),
+                ApprovalOutcome::Intercepted(REMEMBER_PROJECT.into()),
+            ));
+        }
+    }
+    choices.push(("No".to_string(), ApprovalOutcome::Denied));
+    choices
+}
+
+/// Approval prompt for actions that may be remembered. `render_card` prints the
+/// card for this kind of action (a diff for edits, plain fields otherwise).
+pub(super) fn confirm_with_persistence(
+    approval: &AgentApproval,
+    root: &Path,
     approval_active: &AtomicBool,
     render_card: impl FnOnce(),
 ) -> Result<ApprovalOutcome, String> {
-    if let Some(decision) = permission_decision_for(permission_rules, tool, subject, root) {
-        return Ok(match decision {
-            PermissionDecision::Allow => {
-                println!(
-                    "  {DIM}Auto-approved by saved permission rule ({tool}: {subject}){RESET}"
-                );
-                ApprovalOutcome::Approved
-            }
-            PermissionDecision::Deny => {
-                println!("  {DIM}Auto-denied by saved permission rule ({tool}: {subject}){RESET}");
-                ApprovalOutcome::Denied
-            }
-        });
-    }
-
     render_card();
     approval_active.store(true, Ordering::Relaxed);
-    let choice = prompt_persistent_approval(subject);
+    let outcome = prompt_persistent_approval(remember_choices(approval, root));
     approval_active.store(false, Ordering::Relaxed);
-
-    match choice {
-        0 => Ok(ApprovalOutcome::Approved),
-        1 => {
-            let rule = PermissionRule {
-                tool: tool.to_string(),
-                pattern: subject.to_string(),
-                decision: PermissionDecision::Allow,
-                project_root: None,
-            };
-            permission_rules.push(rule);
-            Ok(ApprovalOutcome::Approved)
-        }
-        _ => Ok(ApprovalOutcome::Denied),
-    }
+    Ok(outcome)
 }
 
-/// Renders the 3-option approval choice and returns its index (0 = Yes,
-/// 1 = Yes and don't ask again this session, 2 = No). Falls back to a plain
-/// stdin line read (matching `crate::confirm`'s non-TTY behavior, e.g.
-/// piped/CI invocations) when not running in a real terminal, rather than
-/// silently defaulting to deny like the underlying `prompt_interactive_select`
-/// does on its own.
-pub(super) fn prompt_persistent_approval(subject: &str) -> usize {
+/// Falls back to a plain stdin line read (matching `crate::confirm`'s non-TTY
+/// behavior, e.g. piped/CI invocations) when not running in a real terminal,
+/// rather than silently defaulting to deny like `prompt_interactive_select`.
+fn prompt_persistent_approval(choices: Vec<(String, ApprovalOutcome)>) -> ApprovalOutcome {
     use crossterm::tty::IsTty;
 
-    // Kept short so the option still fits on one line in the picker.
-    let truncated: String = if subject.chars().count() > 60 {
-        subject.chars().take(60).collect::<String>() + "…"
-    } else {
-        subject.to_string()
-    };
-
-    let options = [
-        "Yes".to_string(),
-        format!("Yes, and don't ask again for: {truncated}"),
-        "No".to_string(),
-    ];
-
     if !io::stdout().is_tty() || !io::stdin().is_tty() {
-        print!("  Approve? [y]es / [d]on't ask again this session / [N]o: ");
+        let session = choices.iter().find(|(_, outcome)| {
+            *outcome
+                == ApprovalOutcome::Intercepted(mint_core::approval_policy::REMEMBER_SESSION.into())
+        });
+        if session.is_some() {
+            print!("  Approve? [y]es / [d]on't ask again in this chat / [N]o: ");
+        } else {
+            print!("  Approve? [y]es / [N]o: ");
+        }
         let _ = io::stdout().flush();
         let mut answer = String::new();
         if io::stdin().read_line(&mut answer).is_err() {
-            return 2;
+            return ApprovalOutcome::Denied;
         }
-        return match answer.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => 0,
-            "d" | "dont" | "don't" => 1,
-            _ => 2,
+        return match (answer.trim().to_ascii_lowercase().as_str(), session) {
+            ("y" | "yes", _) => ApprovalOutcome::Approved,
+            ("d" | "dont" | "don't", Some((_, outcome))) => outcome.clone(),
+            _ => ApprovalOutcome::Denied,
         };
     }
 
+    let options: Vec<_> = choices.iter().map(|(label, _)| label.clone()).collect();
     match crate::interactive::prompt_interactive_select(
         "Approve this action?",
         &options,
         &options[0],
     ) {
-        Ok(Some(choice)) => options.iter().position(|o| *o == choice).unwrap_or(2),
-        _ => 2,
+        Ok(Some(choice)) => choices
+            .into_iter()
+            .find(|(label, _)| *label == choice)
+            .map_or(ApprovalOutcome::Denied, |(_, outcome)| outcome),
+        _ => ApprovalOutcome::Denied,
     }
 }
 

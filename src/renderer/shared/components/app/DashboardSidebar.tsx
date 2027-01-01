@@ -5,7 +5,7 @@ import { useAuthUser } from './AuthGate'
 import { runtimePlatform } from '../../platform'
 import { getProjectInfo, promoteProjectToTop, sortProjectGroups } from '../../utils/sidebarProjects'
 
-export type DashboardView = 'chat' | 'coop' | 'pictures' | 'workspace' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'cron' | 'link' | 'code'
+export type DashboardView = 'chat' | 'coop' | 'pictures' | 'imagine' | 'veo' | 'skills' | 'mcp' | 'cron' | 'link' | 'code'
 
 interface ChatSessionItem {
   id: string
@@ -35,7 +35,9 @@ interface DashboardSidebarProps {
   isSearchOpen: boolean
   onSetSearchOpen: (open: boolean) => void
   /** Desktop only — web has no local workspace-folder concept to browse. */
-  showWorkspaceTab?: boolean
+  /** Desktop only: shows or hides the workspace files beside the chat. */
+  onOpenFiles?: () => void
+  filesOpen?: boolean
   /**
    * Web only — web surfaces Image Studio/Veo Studio as top-level sidebar
    * buttons; desktop tucks them inside the "More" popover instead. Real UX
@@ -65,7 +67,8 @@ function DashboardSidebar({
   onSetView,
   isSearchOpen,
   onSetSearchOpen,
-  showWorkspaceTab,
+  onOpenFiles,
+  filesOpen = false,
   promoteMediaStudios,
   activeWorkspacePath,
   recentWorkspacePaths,
@@ -263,6 +266,11 @@ function DashboardSidebar({
   // Promote the project currently being chatted in to the top of the Projects list.
   const isCliConversation = activeConversationId === 'cli' || activeConversationId.startsWith('cli')
   const activeSession = conversationSessions.find((s) => s.id === activeConversationId)
+  // Only the page on screen is filled in; the chat to return to is just brighter.
+  const chatItemState = (id: string) => {
+    if (id !== activeConversationId) return ''
+    return view === 'chat' ? 'active' : 'is-current'
+  }
   const activeProjectPath = isCliConversation
     ? null
     : activeSession
@@ -520,8 +528,8 @@ function DashboardSidebar({
           </button>
         </>
       )}
-      {showWorkspaceTab && (
-        <button className={`sidebar-top-action ${view === 'workspace' ? 'is-active' : ''}`} onClick={() => onSetView('workspace')} title="Workspace">
+      {onOpenFiles && (
+        <button className="sidebar-top-action" onClick={onOpenFiles} aria-pressed={filesOpen} title={filesOpen ? 'Hide workspace files' : 'Show workspace files'}>
           <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 6h7l2 2h9v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path>
@@ -604,7 +612,7 @@ function DashboardSidebar({
           {pinnedCliSession && (
             <button
               type="button"
-              className={`sidebar-collapsed-item ${pinnedCliSession.id === activeConversationId && view !== 'code' ? 'is-active' : ''}`}
+              className={`sidebar-collapsed-item ${pinnedCliSession.id === activeConversationId && view === 'chat' ? 'is-active' : ''}`}
               onClick={() => onSelectConversation(pinnedCliSession.id)}
               title={pinnedCliSession.title && pinnedCliSession.title !== 'cli' ? pinnedCliSession.title : 'Terminal Session'}
               aria-label={pinnedCliSession.title && pinnedCliSession.title !== 'cli' ? pinnedCliSession.title : 'Terminal Session'}
@@ -613,11 +621,11 @@ function DashboardSidebar({
                 <polyline points="4 17 10 11 4 5"></polyline>
                 <line x1="12" y1="19" x2="20" y2="19"></line>
               </svg>
-              {pinnedCliSession.id === activeConversationId && view !== 'code' && <span className="sidebar-collapsed-dot" />}
+              {pinnedCliSession.id === activeConversationId && view === 'chat' && <span className="sidebar-collapsed-dot" />}
             </button>
           )}
           {conversationSessions.slice(0, 25).map((session) => {
-            const isActive = session.id === activeConversationId && view !== 'code'
+            const isActive = session.id === activeConversationId && view === 'chat'
             return (
               <button
                 type="button"
@@ -668,7 +676,7 @@ function DashboardSidebar({
 
           {pinnedCliSession && (
             <button
-              className={`sidebar-project sidebar-chat-item ${pinnedCliSession.id === activeConversationId ? 'active' : ''}`}
+              className={`sidebar-project sidebar-chat-item ${chatItemState(pinnedCliSession.id)}`}
               onClick={() => onSelectConversation(pinnedCliSession.id)}
               title={pinnedCliSession.title || 'Terminal Session'}
               style={{ paddingLeft: '16px' }}
@@ -805,7 +813,7 @@ function DashboardSidebar({
                         {visibleSessions.map((session) => (
                           <button
                             key={session.id}
-                            className={`sidebar-project sidebar-chat-item is-indented ${session.id === activeConversationId ? 'active' : ''}`}
+                            className={`sidebar-project sidebar-chat-item is-indented ${chatItemState(session.id)}`}
                             onClick={() => onSelectConversation(session.id)}
                             title={session.title}
                           >
@@ -950,7 +958,7 @@ function DashboardSidebar({
               {recentSessions.map((session) => (
                 <button
                   key={session.id}
-                  className={`sidebar-project sidebar-chat-item ${session.id === activeConversationId ? 'active' : ''}`}
+                  className={`sidebar-project sidebar-chat-item ${chatItemState(session.id)}`}
                   onClick={() => onSelectConversation(session.id)}
                   title={session.title}
                 >

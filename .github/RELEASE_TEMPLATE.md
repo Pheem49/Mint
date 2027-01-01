@@ -41,7 +41,7 @@ its checksum. Installing via `npm` remains the source-build path.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Mint.app     # desktop app
-xattr -d com.apple.quarantine ./mint-cli_macos_arm64      # CLI binary
+xattr -d com.apple.quarantine ./mint                      # CLI binary, after extracting
 ```
 
 Or right-click the app → **Open** → **Open**.

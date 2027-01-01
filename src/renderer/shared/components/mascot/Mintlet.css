@@ -1,0 +1,84 @@
+.mintlet {
+  display: block;
+  margin: 16px auto;
+  padding: 0;
+  border: 0;
+  border-radius: 28px 8px;
+  background: none;
+  cursor: pointer;
+  /* The empty-chat heading around it lets clicks through. */
+  pointer-events: auto;
+}
+
+.mintlet:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 6px;
+}
+
+.mintlet svg {
+  display: block;
+  transform-origin: 10% 95%;
+  animation: mintlet-sway 5s ease-in-out infinite;
+}
+
+.mintlet path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mintlet-body {
+  fill: #34d399;
+  stroke: #34d399;
+  stroke-width: 7;
+}
+
+.mintlet-vein {
+  fill: none;
+  stroke: #06251a;
+  stroke-width: 5;
+  opacity: 0.22;
+}
+
+.mintlet-face {
+  fill: none;
+  stroke: #06251a;
+  stroke-width: 13;
+}
+
+.mintlet-cursor {
+  animation: mintlet-blink 1.2s steps(1) infinite;
+}
+
+@keyframes mintlet-sway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(4deg); }
+}
+
+@keyframes mintlet-blink {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mintlet svg,
+  .mintlet-cursor {
+    animation: none;
+  }
+}
+
+/* The wide empty chat places its heading by itself; sit on top of it so the
+   heading keeps clear of the setup card and composer below. */
+@media (min-width: 761px) {
+  .empty-chat-prompt > .mintlet {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    margin: 0 0 16px;
+    transform: translateX(-50%);
+  }
+}
+
+@media (max-height: 480px) {
+  .empty-chat-prompt > .mintlet {
+    display: none;
+  }
+}

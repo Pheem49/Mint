@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { useHistoryPosition } from '../../utils/historyPosition'
 import { useWorkspaceUndo } from '../../workspaceUndo'
+import { useDesktopWindow, WindowControls, WindowResizeHandles } from './DesktopWindow'
 import ToolsPanelToggle from '../workspace/ToolsPanelToggle'
-
-type ResizeDirection = 'East' | 'North' | 'NorthEast' | 'NorthWest' | 'South' | 'SouthEast' | 'SouthWest' | 'West'
 
 type MenuName = 'File' | 'Edit' | 'View' | 'Help'
 
@@ -11,9 +11,10 @@ interface DesktopTitlebarProps {
   onToggleSidebar: () => void
   onNewChat: () => void
   onOpenWorkspace: () => void
-  onShowWorkspace: () => void
   onOpenTerminal: () => void
   onOpenBrowser: () => void
+  onOpenFiles: () => void
+  onOpenReview: () => void
   toolsPanelOpen: boolean
   backgroundTaskCount?: number
   onToggleToolsPanel: () => void
@@ -29,16 +30,16 @@ interface DesktopTitlebarProps {
 }
 
 const MENU_NAMES: MenuName[] = ['File', 'Edit', 'View', 'Help']
-const RESIZE_DIRECTIONS: ResizeDirection[] = ['NorthWest', 'North', 'NorthEast', 'West', 'East', 'SouthWest', 'South', 'SouthEast']
 
 export default function DesktopTitlebar({
   sidebarCollapsed,
   onToggleSidebar,
   onNewChat,
   onOpenWorkspace,
-  onShowWorkspace,
   onOpenTerminal,
   onOpenBrowser,
+  onOpenFiles,
+  onOpenReview,
   toolsPanelOpen,
   backgroundTaskCount,
   onToggleToolsPanel,
@@ -53,8 +54,8 @@ export default function DesktopTitlebar({
   onRefreshWorkspace,
 }: DesktopTitlebarProps) {
   const [openMenu, setOpenMenu] = useState<MenuName | null>(null)
-  const [isMaximized, setIsMaximized] = useState(false)
-  const [isFullscreen, setIsFullscreen] = useState(false)
+  const { canGoBack, canGoForward } = useHistoryPosition()
+  const { isMaximized, isFullscreen, setIsFullscreen, toggleMaximize: toggleMaximizeWindow } = useDesktopWindow()
   const [zoom, setZoom] = useState(() => Number(window.localStorage.getItem('mint:ui-zoom')) || 1)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [hasEditableFocus, setHasEditableFocus] = useState(false)
@@ -65,59 +66,6 @@ export default function DesktopTitlebar({
   const undoErrorHandler = useRef(onWorkspaceUndoError)
   undoErrorHandler.current = onWorkspaceUndoError
   useEffect(() => { if (history.error) undoErrorHandler.current(history.error) }, [history.error])
-
-  useEffect(() => {
-    let mounted = true
-    let unlistenResize: (() => void) | undefined
-    void import('@tauri-apps/api/window')
-      .then(async ({ getCurrentWindow }) => {
-        const currentWindow = getCurrentWindow()
-        const syncWindowState = async () => {
-          const [maximized, fullscreen] = await Promise.all([currentWindow.isMaximized(), currentWindow.isFullscreen()])
-          if (mounted) {
-            setIsMaximized(maximized)
-            setIsFullscreen(fullscreen)
-          }
-        }
-        await syncWindowState()
-        const unlisten = await currentWindow.onResized(() => {
-          void syncWindowState()
-        })
-        if (mounted) {
-          unlistenResize = unlisten
-        } else {
-          unlisten()
-        }
-      })
-      .catch(() => {})
-    return () => {
-      mounted = false
-      unlistenResize?.()
-    }
-  }, [])
-
-  useEffect(() => {
-    document.documentElement.dataset.windowMaximized = String(isMaximized || isFullscreen)
-    return () => {
-      delete document.documentElement.dataset.windowMaximized
-    }
-  }, [isMaximized, isFullscreen])
-
-  const minimizeWindow = () => {
-    void import('@tauri-apps/api/window')
-      .then(({ getCurrentWindow }) => getCurrentWindow().minimize())
-      .catch((error) => console.error('Failed to minimize Mint window:', error))
-  }
-
-  const toggleMaximizeWindow = () => {
-    void import('@tauri-apps/api/window')
-      .then(async ({ getCurrentWindow }) => {
-        const currentWindow = getCurrentWindow()
-        await currentWindow.toggleMaximize()
-        setIsMaximized(await currentWindow.isMaximized())
-      })
-      .catch((error) => console.error('Failed to toggle Mint window size:', error))
-  }
 
   const toggleFullscreenWindow = () => {
     void import('@tauri-apps/api/window')
@@ -162,12 +110,6 @@ export default function DesktopTitlebar({
     }
   }
 
-  const startResize = (direction: ResizeDirection) => {
-    void import('@tauri-apps/api/window')
-      .then(({ getCurrentWindow }) => getCurrentWindow().startResizeDragging(direction))
-      .catch((error) => console.error('Failed to start Mint window resize:', error))
-  }
-
   useEffect(() => {
     const closeMenu = (event: MouseEvent) => {
       if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpenMenu(null)
@@ -209,9 +151,24 @@ export default function DesktopTitlebar({
         toggleFullscreenWindow()
         return
       }
-      if (!modifier || editing) return
+      if (!modifier) return
 
       const key = event.key.toLowerCase()
+      // These open a tool, so they also work while writing a message. A
+      // terminal keeps them: shells use Ctrl+P and Ctrl+T themselves.
+      const inTerminal = event.target instanceof Element && event.target.closest('.xterm')
+      const openTool = event.altKey || inTerminal ? undefined
+        : key === 'p' && !event.shiftKey ? onOpenFiles
+        : key === 't' && !event.shiftKey ? onOpenBrowser
+        : key === 'g' && event.shiftKey ? onOpenReview
+        : event.code === 'Backquote' && event.shiftKey ? onOpenTerminal
+        : undefined
+      if (openTool) {
+        event.preventDefault()
+        openTool()
+        return
+      }
+      if (editing) return
       if (key === 'z' && !event.shiftKey && workspaceActive) {
         event.preventDefault()
         if (!history.busy && !sending) void history.undo()
@@ -222,7 +179,6 @@ export default function DesktopTitlebar({
       else if (key === 'b') { event.preventDefault(); onToggleSidebar() }
       else if (key === ',') { event.preventDefault(); onOpenSettings() }
       else if (key === '/') { event.preventDefault(); setShortcutsOpen(true) }
-      else if (event.code === 'Backquote' && event.shiftKey) { event.preventDefault(); onOpenTerminal() }
       else if (event.code === 'Backquote') { event.preventDefault(); onToggleToolsPanel() }
       else if (key === '+' || key === '=') { event.preventDefault(); updateZoom(zoom + 0.1) }
       else if (key === '-') { event.preventDefault(); updateZoom(zoom - 0.1) }
@@ -230,7 +186,7 @@ export default function DesktopTitlebar({
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [zoom, onNewChat, onOpenWorkspace, onOpenBrowser, onOpenSettings, onToggleSidebar, onOpenTerminal, onToggleToolsPanel, workspaceActive, history.undo, history.busy, sending])
+  }, [zoom, onNewChat, onOpenWorkspace, onOpenBrowser, onOpenFiles, onOpenReview, onOpenSettings, onToggleSidebar, onOpenTerminal, onToggleToolsPanel, workspaceActive, history.undo, history.busy, sending])
 
   const runMenuAction = (action: () => void | Promise<void>) => {
     void action()
@@ -256,6 +212,8 @@ export default function DesktopTitlebar({
     View: [
       { label: sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar', shortcut: 'Ctrl+B', action: onToggleSidebar },
       { label: toolsPanelOpen ? 'Hide tools panel' : 'Show tools panel', shortcut: 'Ctrl+`', action: onToggleToolsPanel },
+      { label: 'Workspace files', shortcut: 'Ctrl+P', action: onOpenFiles },
+      { label: 'Review changes', shortcut: 'Ctrl+Shift+G', action: onOpenReview },
       { label: 'Open in default browser', shortcut: 'Ctrl+Shift+B', action: onOpenBrowser },
       { label: 'Zoom in', shortcut: 'Ctrl++', action: () => updateZoom(zoom + 0.1) },
       { label: 'Zoom out', shortcut: 'Ctrl+-', action: () => updateZoom(zoom - 0.1) },
@@ -282,10 +240,10 @@ export default function DesktopTitlebar({
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16"/></svg>
         </button>
-        <button className="mint-titlebar-icon-button" type="button" aria-label="Go back" title="Go back" disabled={window.history.length <= 1} onClick={() => window.history.back()}>
+        <button className="mint-titlebar-icon-button" type="button" aria-label="Go back" title="Go back" disabled={!canGoBack} onClick={() => window.history.back()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7M8 12h12"/></svg>
         </button>
-        <button className="mint-titlebar-icon-button" type="button" aria-label="Go forward" title="Go forward" onClick={() => window.history.forward()}>
+        <button className="mint-titlebar-icon-button" type="button" aria-label="Go forward" title="Go forward" disabled={!canGoForward} onClick={() => window.history.forward()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7M16 12H4"/></svg>
         </button>
         <span className="mint-titlebar-divider" aria-hidden="true" />
@@ -322,23 +280,8 @@ export default function DesktopTitlebar({
           aria-hidden="true"
           onDoubleClick={toggleMaximizeWindow}
         />
-        <button className="mint-titlebar-icon-button" type="button" aria-label="Show workspace" title="Show workspace" aria-pressed={workspaceActive} onClick={onShowWorkspace}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h6l1.7 2H20v9.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 6.5v-1a2 2 0 0 1 2-2h4l1.7 2H18a2 2 0 0 1 2 2v1"/></svg>
-        </button>
         <ToolsPanelToggle className="mint-titlebar-icon-button mint-tools-panel-toggle" open={toolsPanelOpen} count={backgroundTaskCount} onToggle={onToggleToolsPanel} />
-        <div className="mint-titlebar-window-controls">
-          <button type="button" className="mint-window-control" aria-label="Minimize window" title="Minimize" onClick={minimizeWindow}>
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg>
-          </button>
-          <button type="button" className="mint-window-control" aria-label={isMaximized ? 'Restore window' : 'Maximize window'} title={isMaximized ? 'Restore' : 'Maximize'} onClick={toggleMaximizeWindow}>
-            <svg viewBox="0 0 12 12" aria-hidden="true">
-              {isMaximized ? <><path d="M4 2.5h5.5V8"/><path d="M8 4H2.5v5.5H8z"/></> : <rect x="2.5" y="2.5" width="7" height="7" rx="0.7"/>}
-            </svg>
-          </button>
-          <button type="button" className="mint-window-control is-close" aria-label="Close window" title="Close" onClick={() => window.api.closeWindow()}>
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6m0-6L3 9"/></svg>
-          </button>
-        </div>
+        <WindowControls isMaximized={isMaximized} onToggleMaximize={toggleMaximizeWindow} />
       </header>
       {shortcutsOpen && (
         <div className="mint-shortcuts-backdrop" role="presentation" onMouseDown={() => setShortcutsOpen(false)}>
@@ -349,6 +292,8 @@ export default function DesktopTitlebar({
               <div><dt>Open workspace</dt><dd><kbd>Ctrl+O</kbd></dd></div>
               <div><dt>Toggle sidebar</dt><dd><kbd>Ctrl+B</kbd></dd></div>
               <div><dt>Toggle tools panel</dt><dd><kbd>Ctrl+`</kbd></dd></div>
+              <div><dt>Workspace files</dt><dd><kbd>Ctrl+P</kbd></dd></div>
+              <div><dt>Review changes</dt><dd><kbd>Ctrl+Shift+G</kbd></dd></div>
               <div><dt>Open in default browser</dt><dd><kbd>Ctrl+Shift+B</kbd></dd></div>
               <div><dt>Settings</dt><dd><kbd>Ctrl+,</kbd></dd></div>
               <div><dt>Zoom</dt><dd><kbd>Ctrl++</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></dd></div>
@@ -357,19 +302,7 @@ export default function DesktopTitlebar({
           </section>
         </div>
       )}
-      <div className="mint-window-resize-handles" aria-hidden="true">
-        {RESIZE_DIRECTIONS.map((direction) => (
-          <span
-            key={direction}
-            className={`mint-window-resize-handle is-${direction.toLowerCase()}`}
-            onMouseDown={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              startResize(direction)
-            }}
-          />
-        ))}
-      </div>
+      <WindowResizeHandles />
     </>
   )
 }

@@ -1,7 +1,8 @@
 import SelectField from '../ui/SelectField'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
-import type { FileChange, GitBranchInfo, WorkspaceHistoryEntry } from '../../types'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, PanelRight, RefreshCw, Search, Undo2, X } from 'lucide-react'
+import '../../../src/css/tool-surfaces.css'
+import type { FileChange, WorkspaceHistoryEntry } from '../../types'
 import { gitOpsPlatform, workspacePlatform } from '../../platform'
 import '../../css/canvas.css'
 import { useWorkspaceUndo } from '../../workspaceUndo'
@@ -14,9 +15,16 @@ import {
   folderIcon,
   documentIcon,
 } from '../../utils/fileIcons'
+import { linesBetween, reviewLines } from '../../utils/reviewDiff'
 import { tokenizeLine } from '../../utils/syntaxHighlight'
 import { setWorkspaceDragData } from '../../utils/workspaceDrag'
+import { readChoice, saveChoice, useListWidth } from './useListWidth'
 import '../../css/code-review.css'
+
+const LIST_OPEN_KEY = 'mint:review-list-open'
+/** Below this width the list opens over the code instead of beside it. */
+const TWO_COLUMNS_MIN = 560
+const SIGNS = { add: '+', remove: '−', context: '' }
 
 export function undoDescription(entry: WorkspaceHistoryEntry) {
   switch (entry.kind) {
@@ -62,13 +70,8 @@ interface Props {
   title: string
   changes?: FileChange[]
   workspacePath?: string | null
-  onBack: () => void
-  onOpenFiles?: () => void
-}
-
-function diffLines(text: string) {
-  if (!text) return []
-  return text.replace(/\n$/, '').split('\n')
+  /** Set where the page has no tab of its own to close it. */
+  onBack?: () => void
 }
 
 /** Display paths inside the selected workspace, with a boundary-safe prefix. */
@@ -152,7 +155,6 @@ export default function CodeReviewPage({
   changes,
   workspacePath,
   onBack,
-  onOpenFiles,
 }: Props) {
   const workspaceRef = useRef(workspacePath)
   workspaceRef.current = workspacePath
@@ -172,7 +174,6 @@ export default function CodeReviewPage({
   const [undonePaths, setUndonePaths] = useState<Set<string>>(new Set())
   const [workspaceDiffs, setWorkspaceDiffs] = useState<FileChange[]>([])
   const [isLoadingDiff, setIsLoadingDiff] = useState(false)
-  const [gitInfo, setGitInfo] = useState<GitBranchInfo | null>(null)
   const agentChanges = useMemo(() => (changes || []).flatMap(change => {
     const path = workspaceRelativePath(change.path, workspacePath)
     return path ? [{ ...change, path }] : []
@@ -185,23 +186,18 @@ export default function CodeReviewPage({
   const [filterQuery, setFilterQuery] = useState('')
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
 
-  // Fetch real Git diff and branch info from workspace
   const loadWorkspaceDiff = useCallback(async () => {
     if (!workspacePath) return
     const request = ++diffRequest.current
     setHistoryRevision(value => value + 1)
     setIsLoadingDiff(true)
     try {
-      const [diffs, branch] = await Promise.all([
-        workspacePlatform.getWorkspaceGitDiff(workspacePath),
-        workspacePlatform.getGitBranchInfo(workspacePath).catch(() => null),
-      ])
+      const diffs = await workspacePlatform.getWorkspaceGitDiff(workspacePath)
       if (workspaceRef.current !== workspacePath || request !== diffRequest.current) return
       setWorkspaceDiffs((diffs || []).flatMap(change => {
         const path = workspaceRelativePath(change.path, workspacePath)
         return path ? [{ ...change, path }] : []
       }))
-      if (branch) setGitInfo(branch)
     } catch (e) {
       console.error('Failed to load workspace git diff:', e)
     } finally {
@@ -264,7 +260,7 @@ export default function CodeReviewPage({
   }, [filteredChanges, selectedPath])
 
   const currentIndex = Math.max(0, filteredChanges.findIndex((c) => c.path === selectedPath))
-  const selectedChange = filteredChanges[currentIndex] || filteredChanges[0]
+  const selectedChange = filteredChanges[currentIndex] || activeChanges.find(change => change.path === selectedPath) || activeChanges[0]
 
   const selectedHistory = history.entries.find(entry => entry.id === historySelection) || history.entries[0]
   const selectedFileHistory = selectedChange && history.entries.find(entry =>
@@ -275,96 +271,82 @@ export default function CodeReviewPage({
     if (workspacePath) setConfirmation({ root: workspacePath, entry })
   }
 
+  // Both lists get a tab only when there are both.
+  const twoScopes = hasAgentChanges && workspaceDiffs.length > 0
+  const view = tab === 'history' ? 'history' : twoScopes && diffScope === 'agent' ? 'agent' : 'changes'
+  const tabs = [
+    { id: 'changes', label: 'Changes', count: twoScopes ? workspaceDiffs.length : activeChanges.length },
+    ...(twoScopes ? [{ id: 'agent', label: 'AI edits', count: agentChanges.length }] : []),
+    { id: 'history', label: 'History', count: history.entries.length },
+  ]
+  const selectTab = (id: string) => {
+    setTab(id === 'history' ? 'history' : 'changes')
+    if (twoScopes && id !== 'history') setDiffScope(id === 'agent' ? 'agent' : 'workspace')
+  }
+
   const totalAdditions = activeChanges.reduce((sum, change) => sum + change.additions, 0)
   const totalDeletions = activeChanges.reduce((sum, change) => sum + change.deletions, 0)
 
   const tree = useMemo(() => buildTree(filteredChanges), [filteredChanges])
 
-  // Split resizer state
-  const splitContainerRef = useRef<HTMLDivElement | null>(null)
-  const [treeWidth, setTreeWidth] = useState(250)
-  const [isDragging, setIsDragging] = useState(false)
-  const [isTreeCollapsed, setIsTreeCollapsed] = useState(false)
-
-  const handleSplitResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    event.preventDefault()
-    setIsDragging(true)
-
-    const startX = event.clientX
-    const startWidth = isTreeCollapsed ? 0 : treeWidth
-    const container = splitContainerRef.current
-    const containerWidth = container?.getBoundingClientRect().width ?? 600
-
-    const onMove = (moveEvent: PointerEvent) => {
-      const deltaX = startX - moveEvent.clientX
-      const proposedWidth = startWidth + deltaX
-
-      if (proposedWidth < 70) {
-        setIsTreeCollapsed(true)
-      } else {
-        setIsTreeCollapsed(false)
-        const minW = 100
-        const maxW = Math.max(minW, containerWidth - 100)
-        const nextWidth = Math.max(minW, Math.min(maxW, proposedWidth))
-        setTreeWidth(Math.round(nextWidth))
-      }
-    }
-
-    const onUp = () => {
-      setIsDragging(false)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-    }
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp, { once: true })
+  const page = useRef<HTMLElement>(null)
+  const split = useRef<HTMLDivElement>(null)
+  const { width: listWidth, resizer } = useListWidth(split)
+  const [narrow, setNarrow] = useState(false)
+  const [listOpen, setListOpen] = useState(() => readChoice(LIST_OPEN_KEY) !== 'false')
+  const [listOver, setListOver] = useState(false)
+  useLayoutEffect(() => {
+    const element = page.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const measure = () => setNarrow(element.clientWidth > 0 && element.clientWidth < TWO_COLUMNS_MIN)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const listShown = narrow ? listOver : listOpen
+  const toggleList = () => {
+    if (narrow) return setListOver(!listOver)
+    saveChoice(LIST_OPEN_KEY, String(!listOpen))
+    setListOpen(!listOpen)
   }
+  const selectFile = (path: string) => { setSelectedPath(path); setListOver(false) }
 
-  const handleResetSplit = () => {
-    if (isTreeCollapsed) {
-      setIsTreeCollapsed(false)
-      setTreeWidth(250)
-    } else if (treeWidth === 250) {
-      setTreeWidth(320)
-    } else {
-      setTreeWidth(250)
-    }
+  const lines = useMemo(() => selectedChange?.hunks?.map(hunk => reviewLines(hunk, selectedChange.created)) ?? [], [selectedChange])
+  const extension = selectedChange ? getExtension(selectedChange.path) : ''
+
+  const openCommit = (push: boolean) => {
+    if (!workspacePath) return
+    setCommitMenuOpen(false)
+    setCommitPushAfter(push)
+    setCommitModalOpen(true)
+    setCommitNotice('')
+    void gitOpsPlatform.suggestCommitMessage(workspacePath)
+      .then(res => { setCommitMessage(previous => previous || res.message); setCommitBranch(res.branch) })
+      .catch(() => {})
   }
-
-  const handleResizerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowLeft') {
-      setIsTreeCollapsed(false)
-      setTreeWidth((w) => Math.min(500, w + 20))
-    } else if (e.key === 'ArrowRight') {
-      setTreeWidth((w) => {
-        if (w <= 110) {
-          setIsTreeCollapsed(true)
-          return 100
-        }
-        return Math.max(100, w - 20)
-      })
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      handleResetSplit()
-    }
+  const pushOnly = () => {
+    if (!workspacePath) return
+    setCommitMenuOpen(false)
+    setCommitBusy(true)
+    setCommitNotice('')
+    void gitOpsPlatform.push(workspacePath)
+      .then(res => setCommitNotice(`Pushed to ${res.branch} (${res.commitHash.slice(0, 7)})`))
+      .catch(err => setCommitNotice(`Push failed: ${String(err)}`))
+      .finally(() => setCommitBusy(false))
   }
 
   const toggleFolder = (path: string) => {
     setCollapsedFolders((prev) => ({ ...prev, [path]: !prev[path] }))
   }
 
-  const handlePrevFile = () => {
-    if (currentIndex > 0) {
-      setSelectedPath(filteredChanges[currentIndex - 1].path)
-    }
+  const step = (by: number) => {
+    const next = filteredChanges[currentIndex + by]
+    if (next) setSelectedPath(next.path)
   }
 
-  const handleNextFile = () => {
-    if (currentIndex < filteredChanges.length - 1) {
-      setSelectedPath(filteredChanges[currentIndex + 1].path)
-    }
-  }
-
+  // Files line up with the names of folders beside them.
+  const hasFolders = tree.some(node => node.isDir)
   const renderTreeNodes = (nodes: TreeNode[], depth = 0) => {
     return nodes.map((node) => {
       if (node.isDir) {
@@ -375,7 +357,7 @@ export default function CodeReviewPage({
             <button
               type="button"
               className="code-review-tree-folder-btn"
-              style={{ paddingLeft: `${depth * 14 + 10}px` }}
+              style={{ paddingLeft: `${depth * 16 + 8}px` }}
               onClick={() => toggleFolder(node.path)}
               aria-expanded={!isCollapsed}
               draggable="true"
@@ -389,7 +371,7 @@ export default function CodeReviewPage({
               }}
               title={`${node.path} (Drag to chat)`}
             >
-              <span className="code-review-chevron">{isCollapsed ? '›' : '⌄'}</span>
+              <ChevronRight className="code-review-chevron" data-open={!isCollapsed} size={13} aria-hidden="true" />
               <span className="code-review-tree-icon material-icon folder" aria-hidden="true">
                 {folderIconSrc && <img src={folderIconSrc} alt="" draggable={false} />}
               </span>
@@ -416,8 +398,9 @@ export default function CodeReviewPage({
           type="button"
           key={node.path}
           className={`code-review-tree-file${isSelected ? ' is-selected' : ''}`}
-          style={{ paddingLeft: `${depth * 14 + 12}px` }}
-          onClick={() => setSelectedPath(node.path)}
+          aria-current={isSelected || undefined}
+          style={{ paddingLeft: `${depth * 16 + (hasFolders ? 27 : 8)}px` }}
+          onClick={() => selectFile(node.path)}
           title={`${node.path} (Drag to chat)`}
           draggable="true"
           onDragStart={(event) => {
@@ -442,176 +425,47 @@ export default function CodeReviewPage({
   }
 
   return (
-    <main className="code-review-page">
-      {/* Top branch & actions toolbar */}
-      <header className="code-review-top-bar">
-        <div className="code-review-branch-group">
-          {workspacePath ? (
-            <GitBranchSelector
-              workspacePath={workspacePath}
-              onBranchChanged={loadWorkspaceDiff}
-            />
-          ) : (
-            <span className="code-review-branch-static">
-              {gitInfo?.currentBranch || 'Review'}
-            </span>
-          )}
-          <span className="code-review-branch-stat-add">+{totalAdditions.toLocaleString()}</span>
-          <span className="code-review-branch-stat-del">-{totalDeletions.toLocaleString()}</span>
-        </div>
-
-        <div className="code-review-top-actions">
-          {/* Refresh button */}
-          <button
-            type="button"
-            className="code-review-icon-btn"
-            onClick={loadWorkspaceDiff}
-            disabled={isLoadingDiff}
-            title="Refresh changes"
-            aria-label="Refresh changes"
-          >
-            <svg
-              className={isLoadingDiff ? 'code-review-spin' : ''}
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-            </svg>
-          </button>
-
-          {/* Workspace files button */}
-          {onOpenFiles && (
-            <button
-              type="button"
-              className="code-review-icon-btn"
-              onClick={onOpenFiles}
-              title="Open workspace files (Ctrl+P)"
-              aria-label="Open workspace files"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 6h7l2 2h9v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-                <path d="M3 6v12" />
-              </svg>
+    <main className="code-review-page" ref={page}>
+      <header className="tool-header code-review-header">
+        <div className="review-tabs" role="tablist" aria-label="Review views">
+          {tabs.map(item => (
+            <button key={item.id} type="button" role="tab" id={`review-${item.id}-tab`} aria-selected={item.id === view}
+              aria-controls={item.id === 'history' ? 'review-history' : 'review-changes'} onClick={() => selectTab(item.id)}>
+              {item.label} <span>{item.count}</span>
             </button>
-          )}
-
-          {workspacePath && (
-            <div className="review-commit-split">
-              <button
-                type="button"
-                className="review-commit-main"
-                disabled={commitBusy || filteredChanges.length === 0}
-                title={filteredChanges.length === 0 ? 'Working tree is clean' : 'Stage and commit changes'}
-                onClick={() => {
-                  setCommitMenuOpen(false)
-                  setCommitPushAfter(false)
-                  setCommitModalOpen(true)
-                  setCommitNotice('')
-                  void gitOpsPlatform.suggestCommitMessage(workspacePath)
-                    .then((res) => {
-                      setCommitMessage((prev) => prev || res.message)
-                      setCommitBranch(res.branch)
-                    })
-                    .catch(() => {})
-                }}
-              >
-                Commit
-              </button>
-              <button
-                type="button"
-                className="review-commit-caret"
-                aria-label="Commit and push options"
-                aria-expanded={commitMenuOpen}
-                disabled={commitBusy}
-                onClick={() => setCommitMenuOpen((v) => !v)}
-              >
-                ▾
-              </button>
-              {commitMenuOpen && (
-                <div className="review-commit-menu" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={filteredChanges.length === 0}
-                    onClick={() => {
-                      setCommitMenuOpen(false)
-                      setCommitPushAfter(false)
-                      setCommitModalOpen(true)
-                      void gitOpsPlatform.suggestCommitMessage(workspacePath)
-                        .then((res) => { setCommitMessage(res.message); setCommitBranch(res.branch) })
-                        .catch(() => {})
-                    }}
-                  >
-                    Commit
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={filteredChanges.length === 0}
-                    onClick={() => {
-                      setCommitMenuOpen(false)
-                      setCommitPushAfter(true)
-                      setCommitModalOpen(true)
-                      void gitOpsPlatform.suggestCommitMessage(workspacePath)
-                        .then((res) => { setCommitMessage(res.message); setCommitBranch(res.branch) })
-                        .catch(() => {})
-                    }}
-                  >
-                    Commit &amp; Push
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setCommitMenuOpen(false)
-                      setCommitBusy(true)
-                      setCommitNotice('')
-                      void gitOpsPlatform.push(workspacePath)
-                        .then((res) => {
-                          setCommitNotice(`Pushed to ${res.branch} (${res.commitHash.slice(0, 7)})`)
-                        })
-                        .catch((err) => setCommitNotice(`Push failed: ${String(err)}`))
-                        .finally(() => setCommitBusy(false))
-                    }}
-                  >
-                    Push
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Sidebar tree toggle button */}
-          <button
-            type="button"
-            className={`code-review-icon-btn ${!isTreeCollapsed ? 'is-active' : ''}`}
-            onClick={() => setIsTreeCollapsed((prev) => !prev)}
-            aria-label={isTreeCollapsed ? 'Show file tree' : 'Hide file tree'}
-            title={isTreeCollapsed ? 'Show file tree' : 'Hide file tree'}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M15 3v18" />
-            </svg>
-          </button>
-
-          {/* Close button */}
-          <button type="button" className="code-review-close-btn" onClick={onBack} aria-label="Close review" title="Close review">
-            ×
-          </button>
+          ))}
         </div>
+        {workspacePath && <div className="code-review-branch-group"><GitBranchSelector workspacePath={workspacePath} onBranchChanged={loadWorkspaceDiff} /></div>}
+        <span className="code-review-totals" title={`${activeChanges.length} changed ${activeChanges.length === 1 ? 'file' : 'files'}`}>
+          <span className="code-review-added">+{totalAdditions.toLocaleString()}</span>
+          <span className="code-review-removed">−{totalDeletions.toLocaleString()}</span>
+        </span>
+        <button type="button" className="tool-header-btn" onClick={loadWorkspaceDiff} disabled={isLoadingDiff} aria-label="Refresh changes" title="Refresh changes">
+          <RefreshCw size={14} className={isLoadingDiff ? 'code-review-spin' : ''} aria-hidden="true" />
+        </button>
+        {workspacePath && (
+          <div className="review-commit-split">
+            <button type="button" className="review-commit-main" disabled={commitBusy || !activeChanges.length}
+              title={activeChanges.length ? 'Stage and commit changes' : 'Working tree is clean'} onClick={() => openCommit(false)}>Commit</button>
+            <button type="button" className="review-commit-caret" aria-label="Commit and push options" aria-haspopup="menu" aria-expanded={commitMenuOpen}
+              disabled={commitBusy} onClick={() => setCommitMenuOpen(open => !open)}><ChevronDown size={13} aria-hidden="true" /></button>
+            {commitMenuOpen && (
+              <div className="review-commit-menu" role="menu">
+                <button type="button" role="menuitem" disabled={!activeChanges.length} onClick={() => openCommit(false)}>Commit</button>
+                <button type="button" role="menuitem" disabled={!activeChanges.length} onClick={() => openCommit(true)}>Commit &amp; Push</button>
+                <button type="button" role="menuitem" onClick={pushOnly}>Push</button>
+              </div>
+            )}
+          </div>
+        )}
+        {tab === 'changes' && activeChanges.length > 0 && (
+          <button type="button" className="tool-header-btn" aria-pressed={listShown} onClick={toggleList}
+            aria-label={listShown ? 'Hide file list' : 'Show file list'} title={listShown ? 'Hide file list' : 'Show file list'}>
+            <PanelRight size={15} aria-hidden="true" />
+          </button>
+        )}
+        {onBack && <button type="button" className="tool-header-btn" onClick={onBack} aria-label="Close review" title="Close review"><X size={15} aria-hidden="true" /></button>}
       </header>
-
-      <div className="review-tabs" role="tablist" aria-label="Review views">
-        <button type="button" role="tab" id="review-changes-tab" aria-selected={tab === 'changes'} aria-controls="review-changes" onClick={() => setTab('changes')}>Changes</button>
-        <button type="button" role="tab" id="review-history-tab" aria-selected={tab === 'history'} aria-controls="review-history" onClick={() => setTab('history')}>File history ({history.entries.length})</button>
-      </div>
       {history.error && <p className="review-feedback" role="alert">{history.error}</p>}
       {undoNotice && <p className="review-feedback" role="status">{undoNotice}</p>}
       {commitNotice && <p className="review-feedback" role="status">{commitNotice}</p>}
@@ -668,84 +522,14 @@ export default function CodeReviewPage({
           </>}
         </>}
       </section>}
-      {tab === 'changes' && <div id="review-changes" role="tabpanel" aria-labelledby="review-changes-tab" className="review-changes-panel">
-      {/* Large diff / status banner */}
-      <div className="code-review-banner">
-        <div className="code-review-banner-left">
-          <svg className="code-review-banner-info-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
-
-          {hasAgentChanges && workspaceDiffs.length > 0 ? (
-            <div className="code-review-scope-group">
-              <button
-                type="button"
-                className={`code-review-scope-btn ${diffScope === 'workspace' ? 'is-active' : ''}`}
-                onClick={() => setDiffScope('workspace')}
-              >
-                Workspace Git ({workspaceDiffs.length})
-              </button>
-              <button
-                type="button"
-                className={`code-review-scope-btn ${diffScope === 'agent' ? 'is-active' : ''}`}
-                onClick={() => setDiffScope('agent')}
-              >
-                AI Edits ({agentChanges.length})
-              </button>
-            </div>
-          ) : (
-            <span>
-              {isLoadingDiff
-                ? 'Scanning workspace Git changes...'
-                : filteredChanges.length > 0
-                ? `${filteredChanges.length} changed file${filteredChanges.length === 1 ? '' : 's'} in workspace`
-                : 'Working tree is clean · No uncommitted changes'}
-            </span>
-          )}
-        </div>
-
-        {filteredChanges.length > 1 && (
-          <div className="code-review-pagination">
-            <button
-              type="button"
-              className="code-review-page-arrow"
-              onClick={handlePrevFile}
-              disabled={currentIndex <= 0}
-              aria-label="Previous file"
-              title="Previous file"
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              className="code-review-page-arrow"
-              onClick={handleNextFile}
-              disabled={currentIndex >= filteredChanges.length - 1}
-              aria-label="Next file"
-              title="Next file"
-            >
-              ›
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Main split view: Diff code (Left) + Resizer + File Tree (Right) */}
-      <div
-        className={`code-review-split ${isDragging ? 'is-resizing' : ''}`}
-        ref={splitContainerRef}
-      >
-        {/* Left: Code Diff Pane */}
-        <section className="code-review-diff-pane" aria-label="Diff viewer">
-          {selectedChange ? (
-            <article className="code-review-file-view" key={selectedChange.path}>
-              <div className="code-review-file-bar">
+      {tab === 'changes' && (
+        <div id="review-changes" role="tabpanel" aria-labelledby={`review-${view}-tab`} className="code-review-split" ref={split}
+          style={{ '--files-list-width': `${listWidth}px` } as CSSProperties}>
+          <section className="code-review-diff-pane" aria-label="Diff viewer">
+            {selectedChange ? <>
+              <div className="tool-header code-review-file-bar">
                 <span className="code-review-tree-icon material-icon file" aria-hidden="true">
-                  <img src={materialFileIcon(selectedChange.path.split('/').pop() || '', getExtension(selectedChange.path)) || documentIcon} alt="" draggable={false} />
-                </span>
-                <span className={`code-review-file-bar-status ${selectedChange.created ? 'is-created' : 'is-modified'}`}>
-                  {selectedChange.created ? 'A' : 'M'}
+                  <img src={materialFileIcon(selectedChange.path.split('/').pop() || '', extension) || documentIcon} alt="" draggable={false} />
                 </span>
                 <span
                   className="code-review-file-bar-path"
@@ -753,149 +537,71 @@ export default function CodeReviewPage({
                   draggable="true"
                   onDragStart={(event) => {
                     event.stopPropagation()
-                    setWorkspaceDragData(event.dataTransfer, {
-                      path: selectedChange.path,
-                      root: workspacePath,
-                      kind: 'file',
-                    })
+                    setWorkspaceDragData(event.dataTransfer, { path: selectedChange.path, root: workspacePath, kind: 'file' })
                   }}
                 >
-                  {selectedChange.path}
+                  <bdi><span className="file-header-folder">{selectedChange.path.slice(0, selectedChange.path.lastIndexOf('/') + 1)}</span>{selectedChange.path.split('/').pop()}</bdi>
                 </span>
-                <button type="button" className="review-undo-button" disabled={!canUndoFile || history.busy} title={canUndoFile ? selectedFileHistory?.label : selectedFileHistory ? 'Undo newer workspace actions first in File history.' : 'No saved undo action for this file.'} onClick={() => selectedFileHistory && requestUndo(selectedFileHistory)}>Undo edit…</button>
-                <span className="code-review-file-bar-stat-add">+{selectedChange.additions}</span>
-                <span className="code-review-file-bar-stat-del">-{selectedChange.deletions}</span>
+                {selectedChange.created && <span className="code-review-file-status-icon is-created" title="New file">A</span>}
+                <span className="code-review-added">+{selectedChange.additions}</span>
+                <span className="code-review-removed">−{selectedChange.deletions}</span>
+                <span className="code-review-file-actions">
+                  <button type="button" className="tool-header-btn" disabled={!canUndoFile || history.busy} aria-label="Undo edit…"
+                    title={canUndoFile ? selectedFileHistory?.label : selectedFileHistory ? 'Undo newer workspace actions first in History.' : 'No saved undo action for this file.'}
+                    onClick={() => selectedFileHistory && requestUndo(selectedFileHistory)}><Undo2 size={15} aria-hidden="true" /></button>
+                  {filteredChanges.length > 1 && <>
+                    <button type="button" className="tool-header-btn" onClick={() => step(-1)} disabled={currentIndex <= 0} aria-label="Previous file" title="Previous file"><ChevronLeft size={16} aria-hidden="true" /></button>
+                    <button type="button" className="tool-header-btn" onClick={() => step(1)} disabled={currentIndex >= filteredChanges.length - 1} aria-label="Next file" title="Next file"><ChevronRight size={16} aria-hidden="true" /></button>
+                  </>}
+                </span>
               </div>
-
-              <div className="code-review-code-container">
-                {selectedChange.hunks && selectedChange.hunks.length > 0 ? (
-                  selectedChange.hunks.map((hunk, hunkIdx) => {
-                    const fileExt = getExtension(selectedChange.path)
-                    const oldLines = diffLines(hunk.oldText)
-                    const newLines = diffLines(hunk.newText)
-                    let lineCounter = 1
+              <div className="code-review-code-container" key={selectedChange.path}>
+                <div className="code-review-rows">
+                  {lines.length ? lines.map((hunkLines, index) => {
+                    const hidden = linesBetween(selectedChange.hunks[index - 1], selectedChange.hunks[index])
                     return (
-                      <div className="code-review-hunk-block" key={`${selectedChange.path}-hunk-${hunkIdx}`}>
-                        {oldLines.map((line, idx) => {
-                          const tokens = tokenizeLine(line, fileExt)
-                          return (
-                            <div className="code-review-line is-del" key={`del-${idx}`}>
-                              <span className="code-review-gutter">{lineCounter++}</span>
-                              <span className="code-review-sign">−</span>
-                              <code className="code-review-code-text">
-                                {tokens.length === 0 ? (
-                                  ' '
-                                ) : (
-                                  tokens.map((tok, tIdx) => (
-                                    <span key={tIdx} className={tok.type}>
-                                      {tok.text}
-                                    </span>
-                                  ))
-                                )}
-                              </code>
-                            </div>
-                          )
-                        })}
-                        {newLines.map((line, idx) => {
-                          const tokens = tokenizeLine(line, fileExt)
-                          return (
-                            <div className="code-review-line is-add" key={`add-${idx}`}>
-                              <span className="code-review-gutter">{lineCounter++}</span>
-                              <span className="code-review-sign">+</span>
-                              <code className="code-review-code-text">
-                                {tokens.length === 0 ? (
-                                  ' '
-                                ) : (
-                                  tokens.map((tok, tIdx) => (
-                                    <span key={tIdx} className={tok.type}>
-                                      {tok.text}
-                                    </span>
-                                  ))
-                                )}
-                              </code>
-                            </div>
-                          )
-                        })}
+                      <div className="code-review-hunk-block" key={index}>
+                        {(hidden > 0 || index > 0) && <div className="code-review-gap"><span>{hidden > 0 ? `${hidden.toLocaleString()} unchanged ${hidden === 1 ? 'line' : 'lines'}` : '⋯'}</span></div>}
+                        {hunkLines.map((line, row) => (
+                          <div className={`code-review-line is-${line.type}`} key={row}>
+                            <span className="code-review-gutter">{line.number}</span>
+                            <span className="code-review-sign">{SIGNS[line.type]}</span>
+                            <code className="code-review-code-text">
+                              {line.text ? tokenizeLine(line.text, extension).map((token, i) => <span key={i} className={token.type}>{token.text}</span>) : ' '}
+                            </code>
+                          </div>
+                        ))}
                       </div>
                     )
-                  })
-                ) : (
-                  <div className="code-review-empty-diff">No diff hunks available for this file.</div>
-                )}
+                  }) : <div className="code-review-empty-diff">No text changes to show for this file.</div>}
+                </div>
               </div>
-            </article>
-          ) : (
-            <div className="code-review-clean-state">
-              <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--status-success, #22c55e)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                <polyline points="22 4 12 14.01 9 11.01" />
-              </svg>
-              <h3>Working tree is clean</h3>
-              <p>No uncommitted changes found in this workspace.</p>
-              <button type="button" className="code-review-clean-refresh-btn" onClick={loadWorkspaceDiff}>
-                ↻ Refresh Git status
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Resizer Divider */}
-        {filteredChanges.length > 0 && (
-          <div
-            className={`code-review-resizer ${isDragging ? 'is-dragging' : ''} ${isTreeCollapsed ? 'is-collapsed' : ''}`}
-            onPointerDown={handleSplitResizeStart}
-            onDoubleClick={handleResetSplit}
-            onKeyDown={handleResizerKeyDown}
-            role="separator"
-            tabIndex={0}
-            aria-orientation="vertical"
-            aria-valuenow={isTreeCollapsed ? 0 : treeWidth}
-            aria-label="Resize panel divider"
-            title={isTreeCollapsed ? 'Drag or double-click to expand file list' : 'Drag to resize file list / Double click to reset'}
-          >
-            <div className="code-review-resizer-line" />
-            <div className="code-review-resizer-handle" />
-          </div>
-        )}
-
-        {/* Right: File Tree Pane */}
-        {filteredChanges.length > 0 && !isTreeCollapsed && (
-          <aside
-            className="code-review-tree-pane"
-            style={{ width: `${treeWidth}px` }}
-            aria-label="Changed files tree"
-          >
-            <div className="code-review-search-wrap">
-              <svg className="code-review-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="text"
-                className="code-review-search-input"
-                placeholder="Filter files..."
-                value={filterQuery}
-                onChange={(e) => setFilterQuery(e.target.value)}
-                spellCheck={false}
-              />
-              <button
-                type="button"
-                className="code-review-tree-collapse-btn"
-                onClick={() => setIsTreeCollapsed(true)}
-                title="Collapse file list"
-                aria-label="Collapse file list"
-              >
-                ›
-              </button>
-            </div>
-
-            <div className="code-review-tree-list" role="tree">
-              {renderTreeNodes(tree)}
-            </div>
-          </aside>
-        )}
-      </div>
-      </div>}
+            </> : isLoadingDiff ? <div className="files-surface-empty" role="status">Checking for changes…</div> : (
+              <div className="files-surface-empty">
+                <CircleCheck size={26} strokeWidth={1.5} aria-hidden="true" />
+                <strong>No uncommitted changes</strong>
+                <span>Edits in this workspace appear here</span>
+              </div>
+            )}
+          </section>
+          {activeChanges.length > 0 && listShown && <>
+            {narrow ? <div className="code-review-list-backdrop" onClick={() => setListOver(false)} /> : <div {...resizer} />}
+            <aside className={`code-review-tree-pane ${narrow ? 'is-over' : ''}`} aria-label="Changed files"
+              onKeyDown={event => { if (narrow && event.key === 'Escape') { event.stopPropagation(); setListOver(false) } }}>
+              <div className="tool-header code-review-list-header">
+                <div className="code-review-filter">
+                  <Search size={14} aria-hidden="true" />
+                  <input type="text" placeholder="Filter files" aria-label="Filter files" value={filterQuery} onChange={event => setFilterQuery(event.target.value)} spellCheck={false} />
+                  {filterQuery && <button type="button" aria-label="Clear filter" title="Clear filter" onClick={() => setFilterQuery('')}><X size={13} aria-hidden="true" /></button>}
+                </div>
+              </div>
+              <div className="code-review-tree-list">
+                {filteredChanges.length ? renderTreeNodes(tree) : <div className="code-review-empty-diff" role="status">No files match “{filterQuery.trim()}”.</div>}
+              </div>
+            </aside>
+          </>}
+        </div>
+      )}
       {confirmation && confirmation.root === workspacePath && <UndoConfirmation entry={confirmation.entry} busy={history.busy} error={history.error} onCancel={() => setConfirmation(null)} onConfirm={() => { void undoConfirmed() }} />}
     </main>
   )

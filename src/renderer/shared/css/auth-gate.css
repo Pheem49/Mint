@@ -18,6 +18,47 @@
   overflow: hidden;
 }
 
+/* Desktop window: same frame as .app-container, with the title bar on top. */
+.auth-gate-window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-gradient, var(--bg-color, #0a0a0b));
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: 12px;
+}
+
+html[data-window-maximized="true"] .auth-gate-window {
+  border-color: transparent;
+  border-radius: 0;
+}
+
+.auth-gate-window > .auth-gate-loading,
+.auth-gate-window > .auth-gate-overlay {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+/* Centres the card, but lets a tall one scroll in a short window. */
+.auth-gate-window > .auth-gate-overlay {
+  align-items: flex-start;
+  overflow: hidden auto;
+}
+
+/* Fixed, so the glow never adds to the scroll height. */
+.auth-gate-window > .auth-gate-overlay::before,
+.auth-gate-window > .auth-gate-overlay::after {
+  position: fixed;
+}
+
+.auth-gate-window .auth-gate-card {
+  margin: auto;
+}
+
 .auth-gate-overlay::before,
 .auth-gate-overlay::after {
   content: '';
@@ -77,12 +118,8 @@
   }
 }
 
-.auth-gate-logo {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-lg);
-  margin-bottom: 4px;
-  box-shadow: var(--glow-accent-md, 0 6px 18px color-mix(in srgb, var(--accent, #10b981) 28%, transparent));
+.auth-gate-card .mintlet {
+  margin: 0 auto 4px 0;
 }
 
 .auth-gate-title {

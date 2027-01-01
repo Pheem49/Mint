@@ -1472,41 +1472,58 @@ pub(super) async fn handle_legacy_slash_command(
                     .collect();
                 if jobs.is_empty() {
                     ui.push_notice(
-                        "No background shell jobs. The agent starts one when it calls run_shell with background: true."
+                        "No background tasks. Long-running commands from Mint, Claude, Codex, Antigravity and OpenCode appear here."
                     );
                 } else {
-                    let mut lines = vec![format!("{BLUE}Background shell jobs{RESET}")];
-                    for job in &jobs {
-                        let status_str = match &job.status {
-                            mint_core::bg_shell::JobStatus::Running => {
-                                format!("{MINT}running{RESET}")
+                    use mint_core::bg_shell::JobStatus;
+                    let (running, finished): (Vec<_>, Vec<_>) =
+                        jobs.iter().rev().partition(|job| {
+                            matches!(job.status, JobStatus::Running | JobStatus::Stopping)
+                        });
+                    let mut lines = vec![format!("{BLUE}Background tasks{RESET}")];
+                    for (heading, group) in [("Running", running), ("Finished", finished)] {
+                        if group.is_empty() {
+                            continue;
+                        }
+                        lines.push(format!("{DIM}{heading} {}{RESET}", group.len()));
+                        for job in group {
+                            let state = match &job.status {
+                                JobStatus::Running => format!("{MINT}{}s{RESET}", job.elapsed_secs),
+                                JobStatus::Stopping => "stopping".to_string(),
+                                JobStatus::Exited(0) => format!("{}s", job.elapsed_secs),
+                                JobStatus::Exited(code) => format!("{ERROR}exit {code}{RESET}"),
+                                JobStatus::Killed => format!("{DIM}stopped{RESET}"),
+                                JobStatus::Failed(error) => {
+                                    format!("{ERROR}failed: {error}{RESET}")
+                                }
+                            };
+                            let one_line =
+                                job.command.split_whitespace().collect::<Vec<_>>().join(" ");
+                            let shorten = |text: &str| {
+                                let mut short: String = text.chars().take(70).collect();
+                                if text.chars().count() > 70 {
+                                    short.push('…');
+                                }
+                                short
+                            };
+                            lines.push(format!(
+                                "  {} · {state}",
+                                shorten(job.title.as_deref().unwrap_or(&one_line))
+                            ));
+                            if job.title.is_some() {
+                                lines.push(format!("    {DIM}$ {}{RESET}", shorten(&one_line)));
                             }
-                            mint_core::bg_shell::JobStatus::Stopping => "stopping".to_string(),
-                            mint_core::bg_shell::JobStatus::Exited(0) => "exited(0)".to_string(),
-                            mint_core::bg_shell::JobStatus::Exited(code) => {
-                                format!("{ERROR}exited({code}){RESET}")
+                            let mut details = job.id.clone();
+                            if let Some(source) = &job.source {
+                                details.push_str(&format!(" · {source}"));
                             }
-                            mint_core::bg_shell::JobStatus::Killed => {
-                                format!("{DIM}killed{RESET}")
+                            if rest == "all" {
+                                details.push_str(&format!(" · {}", job.workspace.display()));
                             }
-                            mint_core::bg_shell::JobStatus::Failed(err) => {
-                                format!("{ERROR}failed: {err}{RESET}")
+                            lines.push(format!("    {DIM}{details}{RESET}"));
+                            if let Some(url) = &job.server_url {
+                                lines.push(format!("    Ready URL: {url}"));
                             }
-                        };
-                        let preview: String = job.command.chars().take(50).collect();
-                        let suffix = if job.command.chars().count() > 50 {
-                            "…"
-                        } else {
-                            ""
-                        };
-                        lines.push(format!(
-                            "  {:<6} [{status_str}] {DIM}{:>4}s{RESET}  {preview}{suffix} · {}",
-                            job.id,
-                            job.elapsed_secs,
-                            job.workspace.display(),
-                        ));
-                        if let Some(url) = &job.server_url {
-                            lines.push(format!("    Ready URL: {url}"));
                         }
                     }
                     ui.push_command_output(lines.join("\n"));
@@ -1556,7 +1573,7 @@ pub(super) async fn handle_legacy_slash_command(
                 },
                 "kill" | "stop" if !arg.is_empty() => match mint_core::bg_shell::kill_job(arg) {
                     Ok(msg) => ui.push_notice(msg),
-                    Err(_) => ui.push_notice("No such job."),
+                    Err(error) => ui.push_notice(error.to_string()),
                 },
                 _ => ui.push_notice("Usage: /shells [all|show <id>|stop [<id>]|kill <id>]"),
             }

@@ -30,6 +30,24 @@ describe('Tools launcher', () => {
     expect(html).toContain('aria-label="Session sources"')
     expect(html).not.toContain('Duplicate tab')
   })
+  it('keeps workspace files mounted in their own tab, behind the open file', () => {
+    const surfaces = [
+      { id: 'files', kind: 'files' as const, title: 'Files' },
+      { id: 'note', kind: 'preview' as const, title: 'note.txt', artifact: { path: 'note.txt' } },
+    ]
+    const render = (activeSurfaceId: string) => renderToStaticMarkup(<ToolSurfacePage {...props}
+      surfaces={surfaces} activeSurfaceId={activeSurfaceId} filesContent={<p>file tree</p>} />)
+    expect(render('files')).toMatch(/<div class="tool-surface-panel-host"><div class="files-surface[^]*<p>file tree/)
+    expect(render('note')).toMatch(/<div class="tool-surface-panel-host" hidden=""><div class="files-surface[^]*<p>file tree/)
+  })
+  it('shows an open file beside the list inside the Files tab', () => {
+    const html = renderToStaticMarkup(<ToolSurfacePage {...props} activeSurfaceId="files" filesContent={<p>file tree</p>}
+      surfaces={[{ id: 'files', kind: 'files', title: 'cat.png', artifact: { path: 'cat.png', type: 'image', url: 'data:image/png;base64,' } }]} />)
+    expect(html.match(/role="tab"/g)).toHaveLength(1)
+    expect(html).toContain('files-surface-viewer')
+    expect(html).toContain('aria-label="Resize file list"')
+    expect(html).toContain('<p>file tree</p>')
+  })
   it('makes workspace mods and running background tasks discoverable on its first screen', () => {
     const html = renderToStaticMarkup(<ToolSurfacePage {...props} backgroundTaskCount={2} />)
     expect(html).toMatch(/role="menuitem"[^>]*title="Workspace mods"/)

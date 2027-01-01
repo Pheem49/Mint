@@ -27,6 +27,7 @@ pub mod swarm;
 pub mod system;
 
 pub use agent::agent_loop;
+pub use agent::approval_policy;
 pub use agent::chat;
 pub use agent::code_tools;
 pub use agent::memory;
@@ -39,12 +40,12 @@ pub use agent::wiki;
 
 pub use media::api_error;
 pub use media::auto_shorts;
-pub use media::gemini_live;
 pub use media::image_gen;
 pub use media::image_proxy;
 pub use media::image_search;
 pub use media::image_workflow;
 pub use media::library;
+pub use media::live;
 pub use media::mic_transcribe;
 pub use media::model_catalog;
 pub use media::pictures;
@@ -80,6 +81,7 @@ pub use system::provider_usage;
 pub use system::release_notes;
 pub use system::shell;
 pub use system::stock;
+pub use system::user_terminals;
 pub use system::weather;
 pub use system::workspace;
 
@@ -121,9 +123,6 @@ pub use eval::{
     evaluate_task_result, load_suite_from_file, load_suite_from_json,
 };
 pub use files::{FileOperationError, PathKind, PathMatch, create_folder, find_paths};
-pub use gemini_live::{
-    GeminiLiveEvent, GeminiLiveHandle, start_session as start_gemini_live_session,
-};
 pub use git::{
     BranchChange, BranchChangeOutcome, BranchInfo, Checkpoint, CommitAndPushOutcome, DiffHunk,
     WorkspaceFileChange, change_branch, checkout_remote_branch, commit_task_changes,
@@ -150,6 +149,7 @@ pub use linked_folders::{
     list_linked_folders, read_linked_folder_note, refresh_linked_folder, remove_linked_folder,
     save_linked_folder_note, spawn_linked_folder_note, update_linked_folder_description,
 };
+pub use live::{LiveEvent, LiveMode, LiveSessionHandle, start_live_session};
 pub use mcp::{
     McpError, McpRegistryArgInput, McpRegistryEntry, McpRegistryEnvVar, McpServer, add_mcp_server,
     add_remote_mcp_server, allow_mcp_tool, allow_tool_in, call_configured_mcp_tool, call_mcp_tool,

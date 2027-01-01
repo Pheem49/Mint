@@ -154,6 +154,8 @@ pub(super) fn initialize(
          END;
          CREATE INDEX IF NOT EXISTS idx_conversation_changes_chat_sequence
            ON conversation_changes(chat_id, sequence);
+         CREATE INDEX IF NOT EXISTS idx_conversation_changes_chat_interaction
+           ON conversation_changes(chat_id, interaction_id);
           CREATE TABLE IF NOT EXISTS chat_sessions (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL DEFAULT 'New chat',
@@ -322,6 +324,9 @@ pub(super) fn initialize(
          CREATE TRIGGER trg_conversation_change_update
          AFTER UPDATE OF user_text, ai_text, provider, model, fallback_provider,
                          status, agent_activity_json, chat_id ON interaction_memories BEGIN
+           -- Readers only use a turn's latest change, and a running turn saves often.
+           DELETE FROM conversation_changes
+             WHERE chat_id = new.chat_id AND interaction_id = new.id;
            INSERT INTO conversation_changes(chat_id, interaction_id) VALUES (new.chat_id, new.id);
          END;
          CREATE TRIGGER IF NOT EXISTS trg_conversation_change_delete

@@ -5,9 +5,11 @@ import { CheckCircle2, Circle, Loader2, XCircle, ListTodo } from 'lucide-react'
 interface PlanChecklistWidgetProps {
   plan: ActivePlan
   className?: string
+  /** The turn is over, so an unfinished task must not look like it is still running. */
+  finished?: boolean
 }
 
-export function PlanChecklistWidget({ plan, className = '' }: PlanChecklistWidgetProps) {
+export function PlanChecklistWidget({ plan, className = '', finished = false }: PlanChecklistWidgetProps) {
   if (!plan || !plan.tasks || plan.tasks.length === 0) {
     return null
   }
@@ -37,7 +39,7 @@ export function PlanChecklistWidget({ plan, className = '' }: PlanChecklistWidge
       <div className="plan-tasks-list">
         {plan.tasks.map((task, idx) => {
           const isDone = task.status === 'completed'
-          const isRunning = task.status === 'in_progress'
+          const isRunning = !finished && task.status === 'in_progress'
           const isFailed = task.status === 'failed'
 
           const stateClass = isRunning

@@ -1,12 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { GitBranch, GitMerge, Trash2, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, GitBranch, GitMerge, Square, Trash2, X } from 'lucide-react'
 import { backgroundPlatform, runtimePlatform, worktreeTasksPlatform } from '../../platform'
 import type { BackgroundJob, BackgroundJobOutput, WorkspaceFileChange, WorktreeTask } from '../../types'
 import './background-terminals.css'
 
 const active = (job: BackgroundJob) => job.status === 'running' || job.status === 'stopping'
-const elapsed = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
+export const formatElapsed = (seconds: number): string => {
+  if (seconds < 60) return `${seconds}s`
+  const pad = (value: number) => value.toString().padStart(2, '0')
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${pad(seconds % 60)}s`
+  return `${Math.floor(seconds / 3600)}h ${pad(Math.floor(seconds / 60) % 60)}m`
+}
+export const jobTitle = (job: BackgroundJob): string => job.title?.trim() || job.command.trim().split('\n')[0]
+/** How long a job took, or how it ended when that matters more. */
+export const jobOutcome = (job: BackgroundJob): string => {
+  if (job.status === 'stopping') return 'Stopping…'
+  if (job.status === 'stopped') return 'Stopped'
+  if (job.status === 'failed') return job.exitCode !== null && job.exitCode !== undefined ? `Exit ${job.exitCode}` : 'Failed'
+  return formatElapsed(job.elapsedSeconds)
+}
 const workspaceName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path
 
 export const filterScopedJobs = (jobs: BackgroundJob[], workspacePath?: string | null): BackgroundJob[] =>
@@ -33,6 +46,7 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
   const [follow, setFollow] = useState(true)
+  const [showFinished, setShowFinished] = useState(true)
   const [pending, setPending] = useState<Set<string>>(new Set())
   const [worktreeTasks, setWorktreeTasks] = useState<WorktreeTask[]>([])
   const [taskPrompt, setTaskPrompt] = useState('')
@@ -68,7 +82,7 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
         for (const job of next) {
           const previous = statuses.current.get(job.id)
           if (previous && (previous === 'running' || previous === 'stopping') && !active(job)) {
-            message = `${workspaceName(job.workspacePath)} · ${job.id}: ${job.status}${job.exitCode !== null ? ` (exit ${job.exitCode})` : ''}`
+            message = `${jobTitle(job)}: ${job.status}${job.exitCode ? ` (exit ${job.exitCode})` : ''}`
           }
           statuses.current.set(job.id, job.status)
         }
@@ -183,6 +197,19 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
     } catch (cause) { setActionError(String(cause)) }
     finally { setPending(previous => { const next = new Set(previous); next.delete(job.id); return next }) }
   }
+  const clearFinished = async () => {
+    setActionError('')
+    const removed = new Set<string>()
+    for (const job of visible.filter(item => !active(item))) {
+      try {
+        await backgroundPlatform.delete(job.id)
+        removed.add(job.id)
+        statuses.current.delete(job.id)
+      } catch (cause) { setActionError(String(cause)) }
+    }
+    setJobs(previous => previous.filter(item => !removed.has(item.id)))
+    setSelected(previous => previous && removed.has(previous) ? null : previous)
+  }
   const canOpen = Boolean(runtimePlatform.isTauriRuntime()) || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
   const startWorktree = async () => {
@@ -254,27 +281,69 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
 
   const visibleTasks = all ? worktreeTasks : (workspacePath ? worktreeTasks.filter(t => t.repoRoot === workspacePath) : worktreeTasks)
 
+  const newestFirst = [...visible].reverse()
+  const running = newestFirst.filter(active)
+  const finished = newestFirst.filter(job => !active(job))
+
+  const renderOutput = (job: BackgroundJob) => {
+    if (!output || output.id !== job.id) return <p>{actionError ? 'Output unavailable.' : 'Loading output…'}</p>
+    if (!output.stdout && !output.stderr) {
+      return <p>{active(job) ? (job.source ? `Output appears when ${job.source} finishes this command.` : 'No output yet.') : 'No output.'}</p>
+    }
+    return <>
+      {output.truncated && <p>Older output was truncated.</p>}
+      {output.stdout && <pre>{output.stdout}</pre>}
+      {output.stderr && <pre className="is-stderr">{output.stderr}</pre>}
+    </>
+  }
+
+  const renderJob = (job: BackgroundJob) => {
+    const expanded = selected === job.id
+    const title = jobTitle(job)
+    return <article key={job.id} className={`background-terminal-job${expanded ? ' is-expanded' : ''}`}>
+      <div className="background-terminal-job-heading">
+        <button type="button" className="background-terminal-toggle" aria-expanded={expanded} onClick={() => setSelected(expanded ? null : job.id)}>
+          <span className="background-terminal-title" title={title}>{title}</span>
+          {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+        </button>
+        <span className={`background-terminal-state ${job.status}`}>{pending.has(job.id) && active(job) ? 'Stopping…' : jobOutcome(job)}</span>
+        {active(job)
+          ? <button type="button" className="background-terminal-icon background-terminal-stop" aria-label={`Stop ${title}`} title="Stop" disabled={Boolean(error) || pending.has(job.id) || job.status === 'stopping'} onClick={() => void stop(job)}><Square size={11} fill="currentColor" aria-hidden="true" /></button>
+          : <button type="button" className="background-terminal-icon background-terminal-delete" aria-label={`Remove ${title}`} title="Remove" disabled={pending.has(job.id)} onClick={() => void remove(job)}><X size={13} aria-hidden="true" /></button>}
+      </div>
+      {job.serverUrl && <div className="background-terminal-actions">{canOpen
+        ? <button type="button" onClick={() => void openServer(job.serverUrl!)}><ExternalLink size={12} aria-hidden="true" /> {job.serverUrl}</button>
+        : <small>Backend-local address: {job.serverUrl} · unavailable from this device</small>}</div>}
+      {expanded && <>
+        <code className="background-terminal-command">$ {job.command}</code>
+        {job.error && <small className="background-terminal-error">{job.error}</small>}
+        <div ref={log} className="background-terminal-log" aria-label={`Output of ${title}`} tabIndex={0}
+          onWheel={event => { if (event.deltaY < 0) setFollow(false) }}
+          onKeyDown={event => { if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) setFollow(false) }}
+          onScroll={event => {
+            const element = event.currentTarget
+            setFollow(element.scrollHeight - element.scrollTop - element.clientHeight <= 30)
+          }}>{renderOutput(job)}</div>
+        <small>{[job.source, job.id, all ? workspaceName(job.workspacePath) : null, job.cwd].filter(Boolean).join(' · ')}</small>
+      </>}
+    </article>
+  }
+
   return <>
     {notice && <span className="background-task-announcement" role="status">{notice}</span>}
     {panelTarget && createPortal(<section className="background-terminals background-terminal-panel" aria-label="Background tasks">
       <header className="background-terminal-panel-header">
-        <span className="background-terminal-heading-icon" aria-hidden="true">›_</span>
-        <span className="background-terminal-panel-title">
-          <strong>Background tasks</strong>
-          <small>{all ? 'All workspaces' : workspaceName(workspacePath || '') || 'No workspace'}</small>
-        </span>
+        <label className="background-terminal-filter"><input type="checkbox" checked={all} onChange={event => { setAll(event.target.checked); setSelected(null) }} /> All workspaces</label>
+        <button type="button" className="background-terminal-icon background-terminal-clear" aria-label="Clear finished tasks" title="Clear finished tasks" disabled={!finished.length} onClick={() => void clearFinished()}><Trash2 size={14} aria-hidden="true" /></button>
       </header>
-      {notice && <p>{notice}</p>}
-      <label className="background-terminal-filter"><input type="checkbox" checked={all} onChange={event => { setAll(event.target.checked); setSelected(null) }} /> All workspaces</label>
       {workspacePath && (
-        <form className="background-worktree-form" onSubmit={e => { e.preventDefault(); void startWorktree() }} style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+        <form className="background-worktree-form" onSubmit={e => { e.preventDefault(); void startWorktree() }}>
           <input
             type="text"
             value={taskPrompt}
             onChange={e => setTaskPrompt(e.target.value)}
             placeholder="Start autonomous worktree task…"
             aria-label="New worktree task prompt"
-            style={{ flex: 1, minWidth: 0 }}
           />
           <button type="submit" disabled={!taskPrompt.trim()}>Run</button>
         </form>
@@ -285,7 +354,7 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
         {!visible.length && !visibleTasks.length && <div className="background-terminal-empty" role="status">
           <span aria-hidden="true">›_</span>
           <strong>{loading ? 'Loading tasks…' : error ? 'Waiting for connection…' : 'No background tasks'}</strong>
-          {!loading && !error && <small>Commands started in the background will appear here.</small>}
+          {!loading && !error && <small>Commands that take a while appear here, whether Mint or a provider CLI runs them.</small>}
         </div>}
         {visibleTasks.map(task => <article key={`wt-${task.id}`} className="background-terminal-job">
           <div className="background-terminal-job-heading">
@@ -328,18 +397,12 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
             )}
           </div>
         </article>)}
-        {[...visible].reverse().map(job => <article key={job.id} className="background-terminal-job">
-          <div className="background-terminal-job-heading"><strong>{job.id}</strong><span className={`background-terminal-state ${job.status}`}>{job.status}</span><span>{elapsed(job.elapsedSeconds)}</span></div>
-          <code title={job.command}>{job.command}</code>
-          <small>{workspaceName(job.workspacePath)} · {job.cwd}{job.exitCode !== null ? ` · exit ${job.exitCode}` : ''}</small>
-          {job.error && <small className="background-terminal-error">{job.error}</small>}
-          <div className="background-terminal-actions">
-            <button type="button" onClick={() => { setSelected(job.id); setFollow(true) }}>View output</button>
-            {job.serverUrl && (canOpen ? <button type="button" onClick={() => void openServer(job.serverUrl!)}>Open browser</button> : <small>Backend-local address: {job.serverUrl} · unavailable from this device</small>)}
-            {!active(job) && <button type="button" className="background-terminal-delete" aria-label={`Remove terminal ${job.id}`} title="Remove terminal" disabled={pending.has(job.id)} onClick={() => void remove(job)}><Trash2 size={14} aria-hidden="true" /></button>}
-            {active(job) && <button type="button" className="background-terminal-stop" disabled={Boolean(error) || pending.has(job.id) || job.status === 'stopping'} onClick={() => void stop(job)}>{job.status === 'stopping' || pending.has(job.id) ? 'Stopping…' : 'Stop'}</button>}
-          </div>
-        </article>)}
+        {running.length > 0 && <h3 className="background-terminal-group">Running {running.length}</h3>}
+        {running.map(renderJob)}
+        {finished.length > 0 && <h3 className="background-terminal-group">
+          <button type="button" aria-expanded={showFinished} onClick={() => setShowFinished(!showFinished)}>Finished {finished.length} {showFinished ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}</button>
+        </h3>}
+        {showFinished && finished.map(renderJob)}
       </div>
       {selectedTaskId && (
         <section aria-label={`Diff for ${selectedTaskId}`} className="background-terminal-output">
@@ -359,16 +422,6 @@ export function BackgroundTerminals({ workspacePath, panelTarget, onCountChange,
           </div>
         </section>
       )}
-      {selected && <section aria-label={`Output for ${selected}`} className="background-terminal-output">
-        <header><strong>{selected} · output</strong><label><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> Follow</label><button type="button" aria-label="Close terminal output" title="Close output" onClick={() => setSelected(null)}><X size={14} aria-hidden="true" /></button></header>
-        {output?.truncated && <small>Older output was truncated.</small>}
-        <div ref={log} className="background-terminal-log" onWheel={event => { if (event.deltaY < 0) setFollow(false) }} onKeyDown={event => { if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) setFollow(false) }} onScroll={event => {
-          const element = event.currentTarget
-          if (element.scrollHeight - element.scrollTop - element.clientHeight > 30) setFollow(false)
-        }} tabIndex={0}>
-          {output ? <><strong>stdout</strong><pre>{output.stdout || '(empty)'}</pre><strong>stderr</strong><pre>{output.stderr || '(empty)'}</pre></> : <p>{actionError ? 'Output unavailable.' : 'Loading output…'}</p>}
-        </div>
-      </section>}
     </section>, panelTarget)}
   </>
 }

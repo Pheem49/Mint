@@ -61,8 +61,8 @@ Mint is a local-first AI assistant running on your machine, capable of handling 
 
 ---
 
-### 8. <img src="../assets/screencapture.svg" width="18" height="18" valign="middle" /> Screen Capture & Translation
-- Capture screen snapshots for instant visual analysis, or run real-time continuous overlay translation of a screen region.
+### 8. <img src="../assets/screencapture.svg" width="18" height="18" valign="middle" /> Screen Capture
+- In Mint Desktop, capture the screen from the composer and attach all of it, or just the part you select, to your message.
 
 ---
 

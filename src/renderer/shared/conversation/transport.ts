@@ -13,13 +13,13 @@ type StreamEvent =
   | { type: 'started'; interactionId: number }
   | { type: 'chunk'; chunk: string }
   | { type: 'progress'; progress: AgentProgress }
-  | { type: 'approval-requested'; token: string; approval: any }
+  | { type: 'approval-requested'; token: string; approval: any; remember?: { label: string; project: boolean } | null; askReason?: string | null }
   | { type: 'done'; response: ChatResponse }
 
 type StreamCallbacks = {
   onChunk(chunk: string): void
   onProgress?: (progress: AgentProgress) => void
-  onApprovalRequested?: (payload: { token: string; approval: any }) => void
+  onApprovalRequested?: (payload: { token: string; approval: any; remember?: { label: string; project: boolean } | null; askReason?: string | null }) => void
   onTurnStarted?: (interactionId: number) => void
 }
 
@@ -28,7 +28,7 @@ function deliverEvent(event: StreamEvent, callbacks: StreamCallbacks): ChatRespo
     case 'chunk': callbacks.onChunk(event.chunk); break
     case 'started': callbacks.onTurnStarted?.(event.interactionId); break
     case 'progress': callbacks.onProgress?.(event.progress); break
-    case 'approval-requested': callbacks.onApprovalRequested?.({ token: event.token, approval: event.approval }); break
+    case 'approval-requested': callbacks.onApprovalRequested?.({ token: event.token, approval: event.approval, ...('remember' in event && { remember: event.remember }), ...(event.askReason && { askReason: event.askReason }) }); break
     case 'done': return event.response
   }
 }

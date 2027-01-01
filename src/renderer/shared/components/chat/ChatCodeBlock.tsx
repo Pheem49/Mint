@@ -4,14 +4,19 @@
  * Shared by both Desktop and Web ChatPanel — do NOT duplicate this.
  */
 import { memo, useState, useMemo } from 'react'
-import { ListOrdered } from 'lucide-react'
+import { ListOrdered, Play } from 'lucide-react'
 import { renderHighlightedCode } from '../../utils/syntaxHighlight'
+import { useCommandRun } from '../../terminal/commandRuns'
+import { CommandRunOutput } from './CommandRunOutput'
+import { LongCode, LONG_CODE_LINES } from './LongCode'
 
 interface Props {
   code: string
   language: string
   /** Whether line numbers are visible before the user toggles them. Defaults to false for chat snippets; pass true for full workspace file previews. */
   defaultShowLineNumbers?: boolean
+  /** Only the code, for a file view that has its own header and actions. */
+  bare?: boolean
   key?: any
 }
 
@@ -19,8 +24,11 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   code,
   language,
   defaultShowLineNumbers = false,
+  bare = false,
 }: Props) {
   const [copied, setCopied] = useState(false)
+  const { command, run, start } = useCommandRun(code, language)
+  const isRunning = run?.status === 'starting' || run?.status === 'running'
 
   const handleCopy = async () => {
     try {
@@ -61,9 +69,13 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   const [toggleLineNumbers, setToggleLineNumbers] = useState<boolean | null>(null)
   const showLineNumbers = toggleLineNumbers !== null ? toggleLineNumbers : defaultShowLineNumbers
   const highlightedCode = useMemo(
-    () => renderHighlightedCode(code, cleanLang, showLineNumbers),
-    [code, cleanLang, showLineNumbers],
+    () => lineCount > LONG_CODE_LINES
+      ? <LongCode code={code} language={cleanLang} showLineNumbers={showLineNumbers} />
+      : renderHighlightedCode(code, cleanLang, showLineNumbers),
+    [code, cleanLang, showLineNumbers, lineCount],
   )
+
+  if (bare) return <pre className="chat-code-block-body is-bare"><code>{highlightedCode}</code></pre>
 
   return (
     <div className="chat-code-block-container" style={{ whiteSpace: 'normal' }}>
@@ -86,6 +98,19 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
             >
               <ListOrdered size={13} strokeWidth={2} aria-hidden="true" />
               <span className="chat-code-btn-label">Lines</span>
+            </button>
+          )}
+          {command && (
+            <button
+              type="button"
+              onClick={start}
+              disabled={isRunning}
+              title={isRunning ? 'Running in the terminal' : 'Run in terminal'}
+              aria-label="Run in terminal"
+              className="chat-code-action-btn chat-code-run-btn"
+            >
+              <Play size={13} strokeWidth={2} aria-hidden="true" />
+              <span className="chat-code-btn-label">Run</span>
             </button>
           )}
           <button
@@ -128,6 +153,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
       <pre className="chat-code-block-body">
         <code>{highlightedCode}</code>
       </pre>
+      {command && run && <CommandRunOutput run={run} />}
     </div>
   )
 })

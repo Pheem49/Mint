@@ -3,7 +3,6 @@ pub(crate) mod actions;
 pub(crate) mod capture;
 pub(crate) mod integrations;
 pub(crate) mod notifications;
-pub(crate) mod system;
 pub(crate) mod terminal;
 pub(crate) mod updater;
 pub(crate) mod windows;

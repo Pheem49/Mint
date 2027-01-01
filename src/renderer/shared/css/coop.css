@@ -1887,7 +1887,6 @@
     bottom: 0;
     width: min(var(--coop-tools-width, 360px), 100%);
     flex: none;
-    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
   }
 }
 

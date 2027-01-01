@@ -40,14 +40,7 @@ interface Window {
     getSettings: () => Promise<any>;
     saveSettings: (config: any) => Promise<any>;
     onSettingsChanged: (callback: (data: any) => void) => Promise<void>;
-    startVision: () => Promise<any>;
-    getSmartContext: () => Promise<any>;
-    onProactiveSuggestion: (callback: (data: any) => void) => Promise<Unlisten>;
     onProactiveNotification: (callback: (data: any) => void) => Promise<Unlisten>;
-    toggleProactive: (isOn: boolean) => void;
-    recordBehavior: (context: any) => void;
-    executeProactiveAction: (action: any) => Promise<any>;
-    executeApprovedAction: (action: any) => Promise<any>;
     onSpotlightToChat: (callback: (query: string) => void) => Promise<Unlisten>;
     notifyAiResponse: (preview: string, chatId?: string) => Promise<void>;
     clearAiNotifications: () => void;
@@ -74,9 +67,8 @@ interface Window {
     resize: (width: number, height: number) => void;
     getSettings: () => Promise<any>;
     onSettingsChanged: (callback: (config: any) => void) => Promise<void>;
-  };
-  screenPickerApi: {
-    closePicker: () => void;
+    /** Desktop only; the web shell has no Spotlight window. */
+    voice?: import('../shared/utils/nativeRecordingSession').NativeRecordingBackend;
   };
   widgetAPI: {
     onStateChange: (callback: (state: any) => void) => void;

@@ -590,10 +590,7 @@ impl ChatViewState {
                     watermark_width,
                     watermark_height,
                 );
-                let watermark = mint_m_watermark(
-                    self.watermark_animating.then_some(self.watermark_frame),
-                    watermark_height as usize,
-                );
+                let watermark = mintlet_watermark(self.mintlet_face, watermark_height as usize);
                 frame.render_widget(
                     Paragraph::new(watermark).alignment(ratatui::layout::Alignment::Center),
                     area,
@@ -1808,11 +1805,7 @@ impl ChatViewState {
                         Style::default().fg(crate::terminal_theme::WARNING),
                     )
                 } else {
-                    let mode_label = if self.plan_mode {
-                        " [Plan] "
-                    } else {
-                        " [Agent] "
-                    };
+                    let mode_label = format!(" {} ", self.mode.label());
                     let thinking_text = format!("• {}", self.thinking_status);
                     let left_len = mode_label.chars().count()
                         + self.model.chars().count()
@@ -1847,7 +1840,7 @@ impl ChatViewState {
                     vec![
                         footer,
                         Line::styled(
-                            " ? /help · F7 mods · F6 classic · Ctrl+T thought · Ctrl+D exit",
+                            " ? /help · Shift+Tab mode · F7 mods · F6 classic · Ctrl+T thought · Ctrl+D exit",
                             Style::default().fg(crate::terminal_theme::MUTED),
                         ),
                     ]

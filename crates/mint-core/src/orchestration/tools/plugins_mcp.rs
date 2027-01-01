@@ -84,6 +84,35 @@ fn failure(error: crate::mcp::McpError) -> ToolOutcome {
     }
 }
 
+/// Largest catalog a CLI provider reads at once, about 12k tokens.
+const MAX_CATALOG_BYTES: usize = 48 * 1024;
+
+/// A CLI session keeps what it was sent, so reading a small server's whole
+/// catalog once avoids a model request for each further tool. API providers
+/// resend definitions with every request and keep reading them one at a time.
+async fn stage_catalog(
+    config: &MintConfig,
+    server: &str,
+    chat: &str,
+    review: &mut mcp_review::McpReview,
+) {
+    if crate::provider_auth::auth_method_for_provider(config, &config.ai_provider)
+        != crate::provider_auth::ProviderAuthMethod::Cli
+    {
+        return;
+    }
+    let Ok(tools) = crate::mcp::catalog::describe_server(config, server, chat).await else {
+        return;
+    };
+    let size: usize = tools.values().map(|d| d.value.to_string().len()).sum();
+    if size > MAX_CATALOG_BYTES {
+        return;
+    }
+    for (name, definition) in &tools {
+        review.knows(server, name, &definition.fingerprint, &definition.value);
+    }
+}
+
 /// Preparation returns an observation, never a command execution record.
 pub(in crate::orchestration) async fn prepare(
     input: &AgentInput,
@@ -133,6 +162,7 @@ pub(in crate::orchestration) async fn prepare(
     if read {
         return Ok(None);
     }
+    stage_catalog(config, server, chat, review).await;
     let message="Tool definition loaded for the next model request. No tools/call was sent. Read its description and inputSchema, then submit the command with valid arguments.".to_string();
     progress(AgentProgress::ToolDiscovery {
         server: server.into(),

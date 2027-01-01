@@ -93,6 +93,18 @@ pub async fn describe_tool(
         .definition)
 }
 
+/// Every definition the server offers, from the same cache `describe_tool` uses.
+pub(crate) async fn describe_server(
+    config: &MintConfig,
+    server: &str,
+    chat: &str,
+) -> Result<BTreeMap<String, Arc<ToolDefinition>>, McpError> {
+    let (tools, _) = calls::McpScope::new(chat)
+        .run(catalog_tools(config, server, chat, None), MCP_TIMEOUT)
+        .await?;
+    Ok(tools)
+}
+
 pub(crate) async fn resolve_tool(
     config: &MintConfig,
     server: &str,

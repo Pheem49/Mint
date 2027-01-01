@@ -559,9 +559,11 @@ export default function ThemeTab({ config, updateField, updateFields }: ThemeTab
           <div className="setting-row">
             <label>Font family</label>
             <SelectField aria-label="Font family" value={config.fontFamily} onValueChange={(nextValue) => updateField('fontFamily', nextValue)}>
-              <option value="'IBM Plex Sans Thai', 'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif">IBM Plex Sans Thai (Default)</option>
+              <option value="ui-sans-serif, system-ui, sans-serif">Default · System</option>
+              <option value="'IBM Plex Sans Thai', 'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif">IBM Plex Sans Thai</option>
               <option value="'Inter', 'Noto Sans Thai', ui-sans-serif, system-ui, sans-serif">Inter + Noto Sans Thai</option>
               <option value="'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif">Noto Sans Thai</option>
+              <option value="'Cantarell', 'Noto Sans Thai', ui-sans-serif, system-ui, sans-serif">Cantarell + Noto Sans Thai</option>
               <option value="'Fira Code', monospace">Fira Code (developer code font)</option>
             </SelectField>
           </div>

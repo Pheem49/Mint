@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import ApprovalModeSelector from './ApprovalModeSelector'
 import ChatModeSelector from './ChatModeSelector'
 
 describe('ChatModeSelector', () => {
@@ -41,5 +42,12 @@ describe('ChatModeSelector', () => {
     )
     expect(html).toContain('is-chat')
     expect(html).toContain('Chat')
+  })
+
+  it('names the approval mode on its own button', () => {
+    const html = (props: { approvalMode?: 'acceptEdits'; sandboxAutoAllow?: boolean }) =>
+      renderToStaticMarkup(createElement(ApprovalModeSelector, { ...props, onSetApprovals: () => {} }))
+    expect(html({})).toContain('aria-label="Approvals: Ask first"')
+    expect(html({ approvalMode: 'acceptEdits', sandboxAutoAllow: true })).toContain('aria-label="Approvals: Accept edits, sandbox on"')
   })
 })

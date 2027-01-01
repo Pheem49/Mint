@@ -26,6 +26,7 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 fn main() {
     let web_dir = Path::new("../../out/web");
     println!("cargo:rerun-if-changed=../../out/web");
+    println!("cargo:rerun-if-env-changed=MINT_REQUIRE_WEB_ASSETS");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let dest = out_dir.join("embedded_web.rs");
@@ -34,6 +35,12 @@ fn main() {
     let mut assets = Vec::new();
     if web_dir.is_dir() {
         collect_files(web_dir, web_dir, &mut assets);
+    }
+    // Release builds set this so a standalone binary can never ship without its UI.
+    if env::var("MINT_REQUIRE_WEB_ASSETS").as_deref() == Ok("1")
+        && !assets.iter().any(|(rel, _)| rel == "index-web.html")
+    {
+        panic!("out/web/index-web.html is missing; run `npm run build:web` first");
     }
 
     writeln!(

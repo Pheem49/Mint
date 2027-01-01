@@ -9,6 +9,19 @@ export function announceWorkspaceChange(snapshot: WorkspaceSnapshot) {
   window.dispatchEvent(new CustomEvent(HISTORY_EVENT, { detail: snapshot }))
 }
 
+const EDIT_EVENT = 'mint:workspace-file-saved'
+
+/** A file was saved: the list of undoable actions grew, but the tree is the same. */
+export function announceWorkspaceEdit(root: string) {
+  window.dispatchEvent(new CustomEvent(EDIT_EVENT, { detail: root }))
+}
+
+export function onWorkspaceSnapshot(root: string, handler: () => void) {
+  const changed = (event: Event) => { if ((event as CustomEvent<WorkspaceSnapshot>).detail?.path === root) handler() }
+  window.addEventListener(HISTORY_EVENT, changed)
+  return () => window.removeEventListener(HISTORY_EVENT, changed)
+}
+
 /** Shared by the workspace panel and titlebar; actions stay scoped to a root. */
 export function useWorkspaceUndo(root: string, revision = 0, onSnapshot?: (snapshot: WorkspaceSnapshot) => void) {
   const [entries, setEntries] = useState<WorkspaceHistoryEntry[]>([])
@@ -50,13 +63,16 @@ export function useWorkspaceUndo(root: string, revision = 0, onSnapshot?: (snaps
         void refresh()
       }
     }
+    const saved = (event: Event) => { if ((event as CustomEvent<string>).detail === root) void refresh() }
     void refresh()
     window.addEventListener('focus', refresh)
     window.addEventListener(HISTORY_EVENT, changed)
+    window.addEventListener(EDIT_EVENT, saved)
     return () => {
       active = false
       window.removeEventListener('focus', refresh)
       window.removeEventListener(HISTORY_EVENT, changed)
+      window.removeEventListener(EDIT_EVENT, saved)
     }
   }, [root, revision])
 

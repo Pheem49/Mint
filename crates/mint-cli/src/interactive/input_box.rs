@@ -273,7 +273,7 @@ pub(crate) fn compose_input_box(
     tab_base_input: Option<&str>,
     tab_index: Option<usize>,
     current_dir: &Path,
-    plan_mode: bool,
+    mode: TurnMode,
 ) -> (Vec<String>, u16, u16) {
     let (term_width, _) = crate::markdown::terminal_size_or_default();
     let width = term_width as usize;
@@ -315,9 +315,8 @@ pub(crate) fn compose_input_box(
         "─".repeat(width.saturating_sub(2))
     ));
 
-    // Plan mode is read-only until the user approves a plan, so the status
-    // bar swaps [Agent] for [Plan] to keep that state visible at a glance.
-    let mode_label = if plan_mode { "[Plan]" } else { "[Agent]" };
+    // What runs without asking stays visible at a glance.
+    let mode_label = mode.label();
     let yellow = crate::terminal_theme::ANSI_WARNING;
     let agent_str = format!(" {yellow}{mode_label}{RESET} {MINT}{}{RESET}", model);
     // Background shell jobs (run_shell(background: true)) still running —
@@ -333,7 +332,7 @@ pub(crate) fn compose_input_box(
     };
     // A `\0`-prefixed path_str is a status override (e.g. history browsing),
     // rendered as-is instead of the usual "path: ..." label.
-    let agent_visible_len = format!(" {mode_label} ").len() + model.chars().count();
+    let agent_visible_len = format!(" {mode_label} ").chars().count() + model.chars().count();
     let path_max = width.saturating_sub(agent_visible_len + jobs_prefix.chars().count() + 2);
     let (path_rest, path_visible_len) = match path_str.strip_prefix('\0') {
         Some(status) => (format!("{DIM}{status}{RESET}"), status.chars().count()),
@@ -563,7 +562,7 @@ pub fn read_line_interactive(
     current_dir: &Path,
     history: &[String],
     jobs: &BackgroundJobs,
-    plan_mode: bool,
+    mode: &std::cell::Cell<TurnMode>,
     initial_text: &str,
 ) -> Result<Option<InteractiveInput>> {
     use crossterm::event::{self, Event, KeyCode};
@@ -642,7 +641,7 @@ pub fn read_line_interactive(
             tab_base_input,
             tab_index,
             current_dir,
-            plan_mode,
+            mode.get(),
         );
         let desired_height = lines.len() as u16;
         let mut state = tui_state.borrow_mut();
@@ -803,6 +802,13 @@ pub fn read_line_interactive(
                 }
 
                 match key_event.code {
+                    KeyCode::BackTab => {
+                        let mut next = mode.get();
+                        if next.cycle(true).is_ok() {
+                            mode.set(next);
+                        }
+                        redraw!();
+                    }
                     KeyCode::F(6) => {
                         disable_raw_mode()?;
                         clear_input_box(cursor_row);
@@ -1871,7 +1877,7 @@ mod tests {
             None,
             None,
             &root,
-            false,
+            TurnMode::default(),
         );
         assert!(
             lines

@@ -104,7 +104,7 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
 
       {latestPlan && (
         <div style={{ marginBottom: '12px' }}>
-          <PlanChecklistWidget plan={latestPlan} />
+          <PlanChecklistWidget plan={latestPlan} finished={isHistorical} />
         </div>
       )}
 
@@ -219,6 +219,11 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
     ? `Worked for ${durationText}`
     : (isHistorical || latestRunSummary) ? 'Worked' : 'Working') + tokensText
 
+  // A finished plan folds with the turn and leaves its count; open tasks stay in view.
+  const planTasks = latestPlan?.tasks ?? []
+  const planCompleted = planTasks.filter((task) => task.status === 'completed').length
+  const planFinished = planTasks.length > 0 && planCompleted === planTasks.length
+
   // With no tools or plan there is nothing to name, and the fallback label
   // ("Working") would read as stuck once the turn is over.
   const showActionSummary =
@@ -234,7 +239,10 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
           onClick={handleToggle}
         >
           <div className="modern-activity-header-left">
-            <span className="modern-activity-duration">{workedHeadline}</span>
+            <span className="modern-activity-duration">
+              {workedHeadline}
+              {planFinished && ` · 📋 ${planCompleted}/${planTasks.length}`}
+            </span>
             <ChevronRight
               size={13}
               className={`agent-activity-toggle-chevron${isOpen ? ' is-open' : ''}`}
@@ -249,6 +257,9 @@ export const AgentActivityDrawer = memo(function AgentActivityDrawer({
           <div className="agent-activity-card modern-activity-card agent-activity-card-history">
             {renderContent()}
           </div>
+        )}
+        {!isOpen && latestPlan && !planFinished && (
+          <PlanChecklistWidget plan={latestPlan} finished />
         )}
       </div>
     )

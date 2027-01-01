@@ -42,6 +42,7 @@ pub(crate) const PLAN_MODE_ALLOWED_ACTIONS: &[&str] = &[
     // Read-only poll of a background job's buffered output; the run_shell
     // call that started it is still gated to read-only commands above.
     "shell_output",
+    "read_terminal",
     // Cosmetic/non-mutating — no reason to block it during read-only
     // plan-mode investigation.
     "avatar_signal",
@@ -49,6 +50,10 @@ pub(crate) const PLAN_MODE_ALLOWED_ACTIONS: &[&str] = &[
     "dispatch_subagent",
     "manage_subagent",
 ];
+
+const READ_TERMINAL_FORMAT: &str = "- read_terminal: {\"terminal_id\":\"optional, defaults to the one used last\",\"limit\":200} (look at a terminal the user has open beside this chat, instead of asking them to paste its output)";
+
+const RUNNABLE_COMMANDS_RULE: &str = "Commands for the user to run themselves: put each in its own ```bash block, without a `$` prompt or sample output. The app gives such a block a Run button that types it into the user's terminal. Never say you ran it; only the user can press it.";
 
 /// The full set of coding-agent actions before plan-mode/disabled-tools/browser
 /// filtering is applied. Shared by both the legacy JSON-prompt system prompt
@@ -257,6 +262,23 @@ fn build_cli_agent_system_prompt(
         }
     }
 
+    // Only for commands that must outlive the CLI process; see `background_note`.
+    if !plan_mode && is_enabled("run_shell") {
+        mint_actions.push(
+            "- run_shell (background only): {\"command\":\"...\",\"description\":\"what it does, in 3-10 words\",\"background\":true}"
+                .to_string(),
+        );
+        for action in ["shell_output", "kill_shell"] {
+            if is_enabled(action) {
+                mint_actions.push(format!("- {action}: {{\"job_id\":\"...\"}}"));
+            }
+        }
+    }
+
+    if crate::user_terminals::available() && is_enabled("read_terminal") {
+        mint_actions.push(READ_TERMINAL_FORMAT.to_string());
+    }
+
     let mut rules: Vec<String> = Vec::new();
     if plan_mode {
         rules.push(
@@ -268,6 +290,13 @@ fn build_cli_agent_system_prompt(
         "2. Use your own native tools (file read/edit/write, shell, search, git, web) directly to inspect, act, and verify. When finished, reply directly in plain Markdown in the user's language — do NOT wrap normal answers in JSON."
             .to_string(),
     );
+    rules.push(
+        "2a. Screenshots and other images you create reach the user only as files: save them as PNG or JPEG (in a temp folder unless asked otherwise) and give the full path in your reply; Mint then shows the picture in the chat."
+            .to_string(),
+    );
+    if crate::user_terminals::beside_chat() {
+        rules.push(format!("2b. {RUNNABLE_COMMANDS_RULE}"));
+    }
     if is_enabled("ask_user") {
         rules.push(
             "3. When proposing plans or options, do not treat casual affirmations as orders to mutate code — call the Mint `ask_user` JSON action to confirm."
@@ -296,7 +325,7 @@ fn build_cli_agent_system_prompt(
 
     if !mint_actions.is_empty() {
         prompt.push_str(&format!(
-            "\n\nMint-only actions (ONLY when needed, reply with a single JSON object `{{\"thought\":\"...\",\"action\":\"<name>\",\"input\":{{...}}}}` instead of plain text):\n{}",
+            "\n\nMint-only actions (ONLY when needed, reply with a single JSON object `{{\"thought\":\"...\",\"action\":\"<name>\",\"input\":{{...}}}}` instead of plain text). These actions are not in your callable tool list: write the JSON as your message text, and never call a native tool to send, prepare or test it. After an mcp_tool action, confirm the outcome from its returned text; take a screenshot only when the user asks for one or the text cannot show the result:\n{}",
             mint_actions.join("\n")
         ));
     }
@@ -337,6 +366,10 @@ pub fn build_system_prompt(
         allowed_actions.push("avatar_signal");
     }
 
+    if crate::user_terminals::available() {
+        allowed_actions.push("read_terminal");
+    }
+
     if native {
         allowed_actions.push("dispatch_agents");
         allowed_actions.push("dispatch_subagent");
@@ -356,6 +389,9 @@ pub fn build_system_prompt(
 
     let mut input_formats = Vec::new();
     input_formats.push("- mod_help / mod_list: {}. mod_validate / mod_publish: {\"arguments\":{\"manifest\":{...},\"source\":\"export function register(mint) {...}\",\"readme\":\"...\",\"expectedHash\":\"existing hash when replacing\"}}.");
+    if allowed_actions.contains(&"read_terminal") {
+        input_formats.push(READ_TERMINAL_FORMAT);
+    }
     if allowed_actions.contains(&"list_files") {
         input_formats.push(
             "- list_files: {\"path\":\".\",\"limit\":100} (workspace path, ~/path, or allowed user folder like Downloads)",
@@ -501,7 +537,7 @@ pub fn build_system_prompt(
             );
         } else {
             input_formats.push(
-                "- run_shell: {\"command\":\"read-only or test command allowed by shell policy\"}",
+                "- run_shell: {\"command\":\"read-only or test command allowed by shell policy\",\"description\":\"what it does, in 3-10 words\",\"background\":false}",
             );
         }
     }
@@ -711,6 +747,9 @@ For every JSON-backed card, ensure all properties stay inside their intended obj
         rules.push("12. Commands that open URLs, files, folders, or launch apps (e.g. xdg-open, open) run in the background. Once they succeed (exit: 0), you are done. Use the 'finish' action immediately.");
     }
     rules.push("12a. Development servers and watchers must use run_shell with background: true so the tool returns a job_id immediately. For Python use python3 -u -m http.server <port>. Inspect shell_output and verify an HTTP response before claiming a server is ready; a job_id alone only proves it started. Keep existing background jobs alive when finishing a response or cancelling AI work, unless the user asks to stop them. Use kill_shell to stop only the requested job.");
+    if crate::user_terminals::beside_chat() {
+        rules.push(RUNNABLE_COMMANDS_RULE);
+    }
     rules.push("12b. When a command is moved to the background or reports running_in_background, the process is actively executing. NEVER rerun, rewrite, or switch approaches. You must use shell_output to await its completion.");
     let mature_rule = format!("13. {}", persona::MATURE_CONTENT_POLICY);
     rules.push(&mature_rule);
@@ -818,7 +857,6 @@ mod headless_playbook_tests {
         for omitted in [
             "apply_patch",
             "write_file",
-            "run_shell",
             "git_status",
             "video_trim",
             "view_image",
@@ -835,10 +873,13 @@ mod headless_playbook_tests {
             "ask_user",
             "weather",
             "stock",
+            "run_shell (background only)",
+            "kill_shell",
             "calculation",
             "memory_recall",
             "memory_write",
             "plain Markdown",
+            "write the JSON as your message text",
             "Alice",
         ] {
             assert!(
@@ -858,6 +899,7 @@ mod headless_playbook_tests {
         let plan_prompt = build_system_prompt(&cli_config, true, false, None, Some("github"));
         assert!(plan_prompt.contains("PLAN MODE IS ACTIVE"));
         assert!(plan_prompt.contains("exit_plan_mode"));
+        assert!(!plan_prompt.contains("run_shell"));
         assert!(!plan_prompt.contains("- weather:"));
         assert!(!plan_prompt.contains("- generate_image:"));
         assert!(plan_prompt.contains("Pinned MCP server"));

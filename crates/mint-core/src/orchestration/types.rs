@@ -51,6 +51,35 @@ pub(super) struct TurnLease {
     heartbeat: tokio::task::JoinHandle<()>,
     pub(super) finished: bool,
     pub(super) activity: Arc<std::sync::Mutex<Vec<AgentProgress>>>,
+    /// How many `activity` events the saved row covers.
+    saved_events: Arc<std::sync::Mutex<usize>>,
+}
+
+/// How long to wait before saving a running turn again. Every save rewrites, and
+/// every follower re-reads, the whole activity, so large ones are saved less often.
+pub(super) fn activity_save_interval(saved_bytes: usize) -> std::time::Duration {
+    std::time::Duration::from_secs((1 + saved_bytes / (64 * 1024)).min(15) as u64)
+}
+
+/// Saves the turn's activity if it grew since the last save, returning the size
+/// written. `saved_events` is held across the write so a slow periodic save
+/// cannot land after, and undo, the final one; `activity` is not, so recording
+/// events never waits on SQLite.
+fn save_activity(
+    memory: &MemoryStore,
+    id: i64,
+    activity: &std::sync::Mutex<Vec<AgentProgress>>,
+    saved_events: &std::sync::Mutex<usize>,
+) -> Option<usize> {
+    let mut saved = saved_events.lock().ok()?;
+    let (count, compacted) = match activity.lock() {
+        Ok(events) if events.len() > *saved => (events.len(), compact_agent_progress(&events)),
+        _ => return None,
+    };
+    let json = serde_json::to_string(&compacted).ok()?;
+    memory.set_interaction_agent_activity_json(id, &json).ok()?;
+    *saved = count;
+    Some(json.len())
 }
 
 impl TurnLease {
@@ -67,12 +96,32 @@ impl TurnLease {
                 (listener.callback)(id);
             }
         });
+        let activity = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let saved_events = Arc::new(std::sync::Mutex::new(0));
         let heartbeat_memory = memory.clone();
+        let heartbeat_activity = Arc::clone(&activity);
+        let heartbeat_saved = Arc::clone(&saved_events);
+        // Saves activity so other surfaces can follow the turn while it runs, and
+        // renews the lease every 10 s of real time, however long the saves take.
         let heartbeat = tokio::spawn(async move {
+            let mut renewed = std::time::Instant::now();
+            let mut saved = renewed;
+            let mut save_every = activity_save_interval(0);
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                if heartbeat_memory.renew_turn(id).is_err() {
-                    break;
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if renewed.elapsed() >= std::time::Duration::from_secs(10) {
+                    renewed = std::time::Instant::now();
+                    if heartbeat_memory.renew_turn(id).is_err() {
+                        break;
+                    }
+                }
+                if saved.elapsed() >= save_every {
+                    saved = std::time::Instant::now();
+                    if let Some(bytes) =
+                        save_activity(&heartbeat_memory, id, &heartbeat_activity, &heartbeat_saved)
+                    {
+                        save_every = activity_save_interval(bytes);
+                    }
                 }
             }
         });
@@ -82,7 +131,8 @@ impl TurnLease {
             id,
             heartbeat,
             finished: false,
-            activity: Arc::new(std::sync::Mutex::new(Vec::new())),
+            activity,
+            saved_events,
         };
         loop {
             match memory.claim_turn(chat_id, id) {
@@ -105,16 +155,7 @@ impl TurnLease {
     }
 
     pub(super) fn persist_activity(&self) {
-        if let Ok(lock) = self.activity.lock() {
-            let compacted = compact_agent_progress(&lock);
-            if !compacted.is_empty() {
-                if let Ok(activity_json) = serde_json::to_string(&compacted) {
-                    let _ = self
-                        .memory
-                        .set_interaction_agent_activity_json(self.id, &activity_json);
-                }
-            }
-        }
+        save_activity(&self.memory, self.id, &self.activity, &self.saved_events);
     }
 
     pub(super) fn complete_with_summary(

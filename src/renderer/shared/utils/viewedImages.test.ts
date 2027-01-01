@@ -63,7 +63,7 @@ describe('viewedImagesFrom', () => {
 
     const items = viewedImagesFrom(progress)
     expect(items).toHaveLength(1)
-    expect(items[0]).toEqual({
+    expect(items[0]).toMatchObject({
       id: 'call-view',
       artifactId: 'art-12345',
       path: '.mint-screenshots/example-com-shot.png',
@@ -100,7 +100,7 @@ describe('viewedImagesFrom', () => {
     expect(items[0].name).toBe('recovered.png')
   })
 
-  it('ignores non-view_image artifacts so they remain in their respective tool handlers', () => {
+  it('shows captured images with their details, once each even when published again', () => {
     const progress: AgentProgress[] = [
       {
         type: 'ToolArtifacts',
@@ -123,8 +123,20 @@ describe('viewedImagesFrom', () => {
       },
     ]
 
-    const items = viewedImagesFrom(progress)
-    expect(items).toHaveLength(0)
+    const again = structuredClone(progress[0])
+    if (again.type === 'ToolArtifacts') again.data.callId = 'call-again'
+    const items = viewedImagesFrom([...progress, again])
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ artifactId: 'art-browser', name: 'browser.png', artifact: { size: 5000 } })
+  })
+
+  it('shows every image one call returned, and leaves files to the MCP results', () => {
+    const artifact = (id: string, kind: 'image' | 'file') => ({ id, kind, name: `${id}.bin`, mimeType: '', size: 1, chatId: 'c', callId: 'call', server: 'cli_image' })
+    const items = viewedImagesFrom([{
+      type: 'ToolArtifacts',
+      data: { callId: 'call', warnings: [], artifacts: [artifact('one', 'image'), artifact('two', 'image'), artifact('log', 'file')] },
+    }])
+    expect(items.map(item => item.artifactId)).toEqual(['one', 'two'])
   })
 
   it('identifies temporary CLI-bridge user attachment mirror paths without matching project images', () => {

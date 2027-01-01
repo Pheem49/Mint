@@ -1,4 +1,5 @@
 import SelectField from '../ui/SelectField'
+import { Check, ChevronRight, Copy, GitBranch, Pencil, Trash2 } from 'lucide-react'
 import React, { useState, useMemo, useEffect, useRef } from 'react'
 import type { ChatSession } from '../../types'
 import { parseUtcDate } from '../../utils/ui'
@@ -29,7 +30,11 @@ function formatRelativeTime(dateInput: unknown): string {
   if (diffSecs < 3600) return `${Math.floor(diffSecs / 60)}m ago`
   if (diffSecs < 86400) return `${Math.floor(diffSecs / 3600)}h ago`
   if (diffSecs < 86400 * 7) return `${Math.floor(diffSecs / 86400)}d ago`
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  })
 }
 
 function formatBytes(bytes?: number): string {
@@ -127,8 +132,7 @@ export const CliSessionsView: React.FC<CliSessionsViewProps> = React.memo(functi
       })
   }, [allCliSessions, scopeFilter, currentWorkspace, searchQuery, sortBy])
 
-  const handleCopyResumeCommand = (e: React.MouseEvent, sessionId: string) => {
-    e.stopPropagation()
+  const handleCopyResumeCommand = (sessionId: string) => {
     const cmd = `mint --resume ${sessionId}`
     if (navigator?.clipboard?.writeText) {
       navigator.clipboard.writeText(cmd)
@@ -138,8 +142,7 @@ export const CliSessionsView: React.FC<CliSessionsViewProps> = React.memo(functi
     }
   }
 
-  const handleStartRename = (e: React.MouseEvent, session: ChatSession) => {
-    e.stopPropagation()
+  const handleStartRename = (session: ChatSession) => {
     setEditingSessionId(session.id)
     setEditTitleValue(session.title)
   }
@@ -153,11 +156,6 @@ export const CliSessionsView: React.FC<CliSessionsViewProps> = React.memo(functi
       onShowToast?.('Session renamed')
     }
     setEditingSessionId(null)
-  }
-
-  const handleDelete = (e: React.MouseEvent, session: ChatSession) => {
-    e.stopPropagation()
-    onDeleteSession(session.id)
   }
 
   return (
@@ -290,7 +288,7 @@ export const CliSessionsView: React.FC<CliSessionsViewProps> = React.memo(functi
           <input
             type="text"
             className="code-search-input"
-            placeholder="Filter sessions by branch, prompt, repository..."
+            placeholder="Filter by title, branch or folder..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -343,196 +341,96 @@ export const CliSessionsView: React.FC<CliSessionsViewProps> = React.memo(functi
             const folderName = getFolderBasename(session.workspacePath)
             const isEditing = editingSessionId === session.id
             const displayId = session.id.replace(/^cli::/, '')
-            const shortId = displayId === 'cli' ? 'cli' : `cli::${displayId.slice(0, 7)}`
+            const turns = session.messageCount ?? 0
 
             return (
-              <div
-                key={session.id}
-                className={`code-session-row ${isActive ? 'is-active' : ''}`}
-                onClick={() => onSelectSession(session.id)}
-              >
-                {/* Column 1: Identity & Git Metadata */}
-                <div className="code-row-meta">
-                  <div className="code-row-meta-top">
-                    <span className="code-session-id" title={session.id}>
-                      {shortId}
-                    </span>
-                    {isActive && (
-                      <span className="code-active-badge">
-                        <span className="code-active-dot" aria-hidden="true" />
-                        <span>active</span>
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="code-row-meta-sub">
-                    {session.gitBranch && (
-                      <span className="code-branch-tag" title={`Branch: ${session.gitBranch}`}>
-                        <svg
-                          width="11"
-                          height="11"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <line x1="6" y1="3" x2="6" y2="15" />
-                          <circle cx="18" cy="6" r="3" />
-                          <circle cx="6" cy="18" r="3" />
-                          <path d="M18 9a9 9 0 0 1-9 9" />
-                        </svg>
-                        <span>{session.gitBranch}</span>
-                      </span>
-                    )}
-                    <span className="code-folder-name" title={session.workspacePath || 'Global'}>
-                      {folderName}
-                    </span>
-                    {session.mainLanguage && (
-                      <span style={{ opacity: 0.6, fontSize: '0.7rem' }}>
-                        · {session.mainLanguage}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Column 2: Content / Task Title */}
+              <div key={session.id} className={`code-session-row ${isActive ? 'is-active' : ''}`}>
                 <div className="code-row-content">
                   {isEditing ? (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ display: 'flex', gap: '6px' }}
-                    >
+                    <form className="code-rename" onSubmit={handleSaveRename}>
                       <input
                         type="text"
                         autoFocus
+                        aria-label="Session title"
                         value={editTitleValue}
                         onChange={(e) => setEditTitleValue(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleSaveRename()
                           if (e.key === 'Escape') setEditingSessionId(null)
                         }}
-                        style={{
-                          flex: 1,
-                          background: 'var(--bg-input)',
-                          border: '1px solid var(--border-default)',
-                          borderRadius: 'var(--radius-xs, 6px)',
-                          color: 'var(--text-primary)',
-                          padding: '4px 8px',
-                          fontSize: '0.88rem',
-                          outline: 'none',
-                        }}
                       />
+                      <button type="submit" className="code-icon-btn" title="Save title" aria-label="Save title">
+                        <Check size={15} aria-hidden="true" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="code-row-title">
+                      {/* Covers the whole row, so any part of it opens the session. */}
                       <button
                         type="button"
-                        onClick={handleSaveRename}
-                        style={{
-                          background: 'var(--bg-surface-hover)',
-                          color: 'var(--text-primary)',
-                          border: '1px solid var(--border-default)',
-                          borderRadius: 'var(--radius-xs, 6px)',
-                          padding: '4px 10px',
-                          fontSize: '0.78rem',
-                          cursor: 'pointer',
-                        }}
+                        className="code-session-open"
+                        title={session.title}
+                        aria-current={isActive ? 'true' : undefined}
+                        onClick={() => onSelectSession(session.id)}
                       >
-                        Save
+                        {session.title || 'Untitled session'}
                       </button>
+                      {isActive && (
+                        <span className="code-active-badge">
+                          <span className="code-active-dot" aria-hidden="true" />
+                          <span>active</span>
+                        </span>
+                      )}
                     </div>
-                  ) : (
-                    <>
-                      <div className="code-session-title" title={session.title}>
-                        {session.title || 'Untitled Session'}
-                      </div>
-                      <div className="code-session-snippet">
-                        <span className="code-session-prompt-symbol">&gt;</span>
-                        <span>{session.title || 'Interactive shell'}</span>
-                      </div>
-                    </>
                   )}
+
+                  <div className="code-row-details">
+                    {/* One project is already named above the list. */}
+                    {scopeFilter === 'all' && (
+                      <span className="code-folder-name" title={session.workspacePath || undefined}>{folderName}</span>
+                    )}
+                    {session.gitBranch && (
+                      <span className="code-branch-tag" title={`Branch: ${session.gitBranch}`}>
+                        <GitBranch size={11} aria-hidden="true" />
+                        <span>{session.gitBranch}</span>
+                      </span>
+                    )}
+                    <span title={formatBytes(session.totalBytes)}>{turns} {turns === 1 ? 'turn' : 'turns'}</span>
+                    <span className="code-session-id" title={session.id}>{displayId.slice(0, 7)}</span>
+                  </div>
                 </div>
 
-                {/* Column 3: Stats, Resume Chip, Actions */}
                 <div className="code-row-actions">
-                  <span className="code-metric-turns">
-                    {session.messageCount ?? 0}t · {formatBytes(session.totalBytes)}
-                  </span>
-
-                  <span className="code-metric-time">
-                    {formatRelativeTime(session.updatedAt || session.createdAt)}
-                  </span>
-
-                  {/* 1-Click Copy Resume Command */}
-                  <button
-                    type="button"
-                    className="code-resume-chip"
-                    onClick={(e) => handleCopyResumeCommand(e, session.id)}
-                    title={`Copy command: mint --resume ${session.id}`}
-                  >
-                    <span>$</span>
-                    <span>resume</span>
-                  </button>
-
-                  {/* Rename Icon */}
-                  <button
-                    type="button"
-                    className="code-icon-btn"
-                    onClick={(e) => handleStartRename(e, session)}
-                    title="Rename session"
-                  >
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                  <div className="code-row-tools">
+                    <button
+                      type="button"
+                      className="code-icon-btn"
+                      onClick={() => handleCopyResumeCommand(session.id)}
+                      title={`Copy command: mint --resume ${session.id}`}
+                      aria-label="Copy resume command"
                     >
-                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                    </svg>
-                  </button>
-
-                  {/* Delete Icon */}
-                  <button
-                    type="button"
-                    className="code-icon-btn destructive"
-                    onClick={(e) => handleDelete(e, session)}
-                    title="Delete session"
-                  >
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      <Copy size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="code-icon-btn"
+                      onClick={() => handleStartRename(session)}
+                      title="Rename session"
+                      aria-label="Rename session"
                     >
-                      <polyline points="3 6 5 6 21 6" />
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    </svg>
-                  </button>
-
-                  {/* Arrow Indicator */}
-                  <span className="code-open-arrow">
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      <Pencil size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="code-icon-btn destructive"
+                      onClick={() => onDeleteSession(session.id)}
+                      title="Delete session"
+                      aria-label="Delete session"
                     >
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </span>
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <span className="code-metric-time">{formatRelativeTime(session.updatedAt || session.createdAt)}</span>
+                  <ChevronRight className="code-open-arrow" size={15} aria-hidden="true" />
                 </div>
               </div>
             )

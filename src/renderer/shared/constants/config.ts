@@ -4,6 +4,18 @@ import { DEFAULT_NOTIFICATION_SETTINGS } from '../utils/notificationSettings'
  * Canonical DEFAULT_CONFIG — single source of truth for Desktop UI and Web UI settings.
  */
 
+export type ApprovalMode = 'ask' | 'acceptEdits' | 'auto'
+
+/** Mirrors `mint_core::approval_policy::ApprovalMode`, which decides what each one allows. */
+export const APPROVAL_MODES: Array<{ id: ApprovalMode; label: string; desc: string }> = [
+  { id: 'ask', label: 'Ask first', desc: 'Asks before every change; read-only commands just run' },
+  { id: 'acceptEdits', label: 'Accept edits', desc: 'Edits files in the workspace without asking' },
+  { id: 'auto', label: 'Auto', desc: 'Also builds, tests and commits; asks about anything risky' },
+]
+
+export const SANDBOX_AUTO_ALLOW_DESC =
+  'Runs commands confined to the workspace, with no network, without asking. They can still change files in it.'
+
 export const DEFAULT_CONFIG = {
   notificationSettings: { ...DEFAULT_NOTIFICATION_SETTINGS },
   theme: 'dark',
@@ -18,7 +30,8 @@ export const DEFAULT_CONFIG = {
   surfaceStyle: 'opaque' as 'opaque' | 'glass',
   glassBlur: 'none',
   reducedEffects: false,
-  fontFamily: "'IBM Plex Sans Thai', 'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif",
+  fontFamily: "ui-sans-serif, system-ui, sans-serif",
+  fontDefaultVersion: 2,
   fontSize: '16px',
   typographyScaleVersion: 2,
   apiKey: '',
@@ -42,12 +55,12 @@ export const DEFAULT_CONFIG = {
   thinkingEffort: 'medium' as 'low' | 'medium' | 'high' | 'extra_high',
   modelThinkingConfigs: {} as Record<string, { enabled: boolean; effort: 'low' | 'medium' | 'high' | 'extra_high' }>,
   language: 'th-TH',
-  proactiveInterval: 60,
-  proactiveCooldown: 120,
   enableVoiceReply: true,
   enableAgentCollaboration: false,
   swarmMaxParallel: 4,
   agentMaxSteps: 40,
+  approvalMode: 'ask' as ApprovalMode,
+  sandboxAutoAllow: false,
   autoSkillWriting: false,
   ttsProvider: 'google',
   ttsVolume: 1.0,
@@ -179,12 +192,19 @@ export const migrateTuiTheme = <T extends Record<string, any>>(config: T): T & {
   return { ...config, tuiTheme }
 }
 
-/** Move saved selections for fonts that are no longer bundled to a local family. */
+const PREVIOUS_DEFAULT_FONT = "'IBM Plex Sans Thai', 'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif"
+
+/**
+ * Move saved selections for fonts that are no longer bundled to a local family.
+ * Settings saves the default font like any other choice, so the previous default
+ * moves to the system font once; choosing it again after that is kept.
+ */
 export function migrateFontFamily<T extends Record<string, any>>(config: T): T {
   const family = config.fontFamily
   if (!family) return config
-  if (family === "'Inter', 'Noto Sans Thai', ui-sans-serif, system-ui, sans-serif") {
-    return { ...config, fontFamily: DEFAULT_CONFIG.fontFamily }
+  if (config.fontDefaultVersion !== 2) {
+    const fontFamily = family === PREVIOUS_DEFAULT_FONT ? DEFAULT_CONFIG.fontFamily : family
+    return migrateFontFamily({ ...config, fontFamily, fontDefaultVersion: 2 })
   }
   if (family === "'Noto Sans Thai', sans-serif" || family === "'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif") {
     return { ...config, fontFamily: "'Noto Sans Thai', 'Inter', ui-sans-serif, system-ui, sans-serif" }

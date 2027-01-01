@@ -39,6 +39,16 @@
   -webkit-app-region: no-drag;
 }
 
+/* Shorten the name rather than run under the buttons beside it. */
+.chat-composer-pills .model-selector-trigger,
+.model-selector-trigger-name {
+  min-width: 0;
+}
+
+.chat-composer-pills:is([data-fit='compact'], [data-fit='tight'], [data-fit='icons']) .model-selector-trigger-meta {
+  display: none;
+}
+
 .model-selector-trigger:hover {
   background: var(--bg-surface-hover, rgba(255, 255, 255, 0.06));
   border-color: transparent;

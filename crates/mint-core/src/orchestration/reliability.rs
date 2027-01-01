@@ -46,6 +46,8 @@ struct Ledger {
     read_files: std::collections::BTreeSet<std::path::PathBuf>,
     /// Headless-Chrome captures made this turn: capture key -> file written, if any.
     captures: BTreeMap<String, Option<String>>,
+    /// Jobs started to keep running, such as servers: nothing waits for them.
+    detached_jobs: std::collections::BTreeSet<String>,
 }
 
 tokio::task_local! { static LEDGER: Mutex<Ledger>; }
@@ -214,6 +216,13 @@ pub(super) fn record(
     });
 }
 
+/// Marks a job as meant to outlive the turn.
+pub(super) fn record_detached(job_id: &str) {
+    let _ = LEDGER.try_with(|l| {
+        l.lock().unwrap().detached_jobs.insert(job_id.to_owned());
+    });
+}
+
 pub(super) fn record_job(snapshot: &crate::bg_shell::JobSnapshot) {
     use crate::bg_shell::JobStatus;
     let (state, code) = match snapshot.status {
@@ -310,6 +319,10 @@ pub(super) fn completion(requested: &str, reason: &str) -> Result<String, String
         if let Some(last)=l.executions.last().filter(|e|!e.check && e.revision==l.revision) {evidence.push(last);}
         let failure=super::verification::unacknowledged_verify_failure(Some(evidence.iter().any(|e|matches!(e.state,ExecutionState::Failed|ExecutionState::Cancelled))), "");
         let pending=checks.values().any(|e|matches!(e.state,ExecutionState::Running|ExecutionState::Unknown)) || evidence.iter().any(|e|matches!(e.state,ExecutionState::Running|ExecutionState::Unknown));
+        // A server left running on purpose does not hold up the turn; a check does.
+        let only_detached = checks.values().copied().chain(evidence.iter().copied())
+            .filter(|e|matches!(e.state,ExecutionState::Running|ExecutionState::Unknown))
+            .all(|e|!e.check && e.job_id.as_ref().is_some_and(|id|l.detached_jobs.contains(id)));
         let missing = super::verification::unverified_modification(
             l.modified.then_some(l.revision as usize),
             (!current.is_empty()).then_some(l.revision as usize),
@@ -324,7 +337,7 @@ pub(super) fn completion(requested: &str, reason: &str) -> Result<String, String
         }
         // Legacy finish remains usable, but prose cannot promote its status.
         if failure { Ok("failed".into()) }
-        else if pending { Ok("blocked".into()) }
+        else if pending && !only_detached { Ok("blocked".into()) }
         else if missing { Ok("unverified".into()) }
         else { Ok("verified".into()) }
     }).unwrap_or_else(|_| Ok(if requested.is_empty() { "unverified" } else { requested }.into()))
@@ -505,6 +518,18 @@ mod tests {
                 completion("blocked", "External dependency unavailable").unwrap(),
                 "blocked"
             );
+        })
+        .await;
+    }
+    #[tokio::test]
+    async fn a_server_left_running_on_purpose_does_not_block_completion() {
+        scope(async {
+            let job = Some("server".to_string());
+            record("serve", ExecutionState::Running, None, job, "");
+            assert_eq!(completion("", "").unwrap(), "blocked");
+            record_detached("server");
+            assert_eq!(completion("", "").unwrap(), "verified");
+            assert!(completion("verified", "").is_err());
         })
         .await;
     }

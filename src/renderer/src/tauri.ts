@@ -20,8 +20,8 @@ import { sendBrowserNotification, clearBrowserNotifications, openNotificationCha
  */
 export const APP_ICON_PATH =
   typeof window !== 'undefined' && window.location.protocol === 'file:'
-    ? './assets/icon.png'
-    : '/assets/icon.png'
+    ? './assets/icon.png?v=mintlet'
+    : '/assets/icon.png?v=mintlet'
 
 /**
  * Returns the local API base URL.
@@ -67,8 +67,7 @@ import type {
 } from '../shared/types'
 
 
-export type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
-import type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
+import type { LiveEvent, LiveStartOptions } from '../shared/live/session'
 
 const AUTH_TOKEN_KEY = 'mint_auth_token'
 
@@ -668,35 +667,34 @@ export const { sendChatMessage, streamChatMessage } = createConversationTranspor
 })
 
 /**
- * Starts a Gemini Live realtime voice session (beta, desktop-only). Returns a session id
- * used by `sendGeminiLiveAudioChunk`/`stopGeminiLiveSession`; `onEvent` receives audio
+ * Starts a Live session (beta). Returns a session id
+ * used by `sendLiveAudioChunk`/`stopLiveSession`; `onEvent` receives audio
  * replies, transcripts, and tool-call status for the lifetime of the session.
  */
-export async function startGeminiLiveSession(
-  onEvent: (event: GeminiLiveEvent) => void,
-  workspacePath?: string | null,
-  chatId?: string | null,
+export async function startLiveSession(
+  onEvent: (event: LiveEvent) => void,
+  { mode, workspacePath, chatId }: LiveStartOptions,
 ): Promise<string> {
   if (!isTauriRuntime()) {
-    throw new Error('Gemini Live voice mode is only available in the desktop app.')
+    throw new Error('Live is only available in the desktop app.')
   }
   const { invoke, Channel } = await import('@tauri-apps/api/core')
-  const channel = new Channel<GeminiLiveEvent>()
+  const channel = new Channel<LiveEvent>()
   channel.onmessage = onEvent
   return invoke<string>('start_gemini_live_session', {
-    request: { workspacePath, chatId },
+    request: { mode, workspacePath, chatId },
     onEvent: channel,
   })
 }
 
 /** Pushes a chunk of base64-encoded PCM16 (16kHz, mono) mic audio into a running session. */
-export async function sendGeminiLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
+export async function sendLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
   if (!isTauriRuntime()) return
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('send_gemini_live_audio_chunk', { sessionId, chunkBase64 })
 }
 
-export async function stopGeminiLiveSession(sessionId: string): Promise<void> {
+export async function stopLiveSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime()) return
   const { invoke } = await import('@tauri-apps/api/core')
   await invoke('stop_gemini_live_session', { sessionId })
@@ -712,9 +710,8 @@ export async function startMicRecording(): Promise<void> {
 }
 
 /**
- * Stops the in-progress recording and transcribes it using whichever provider is
- * configured for chat. Rejects with a clear message if that provider doesn't
- * support audio input.
+ * Stops the in-progress recording and transcribes it with the chat provider, or with the
+ * saved Gemini API key when that provider can't take audio.
  */
 export async function stopMicRecordingAndTranscribe(): Promise<string> {
   if (!isTauriRuntime()) {
@@ -1656,6 +1653,11 @@ export async function createWorkspaceFile(operation: import('../shared/types').W
   return invoke('create_workspace_file', { operation })
 }
 
+export async function saveWorkspaceFile(root: string, path: string, content: string, expected: string): Promise<import('../shared/types').SaveFileOutcome> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('save_workspace_file', { root, path, content, expected })
+}
+
 export async function createWorkspaceFolder(operation: import('../shared/types').WorkspaceOperation): Promise<import('../shared/types').WorkspaceSnapshot> {
   if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) throw new Error('Workspace folders are only available in the desktop app.')
   const { invoke } = await import('@tauri-apps/api/core')
@@ -1878,10 +1880,6 @@ export function installTauriAdapters() {
       startDragging: async () => {},
     };
 
-    (window as any).screenPickerApi = {
-      closePicker: () => {},
-    };
-
     (window as any).api = {
       sendMessage: async (message: string, imageDataUri?: string | null, audioDataUri?: string | null, documentAttachment?: DocumentAttachment | null) => {
         try {
@@ -1978,43 +1976,7 @@ export function installTauriAdapters() {
         }
       },
       onSettingsChanged: () => {},
-      startVision: () => {},
-      getSmartContext: async () => {
-        try {
-          const res = await authFetch(`${API_BASE}/smart-context`);
-          return await res.json();
-        } catch (e) {
-          return {};
-        }
-      },
-      onProactiveSuggestion: async () => () => {},
       onProactiveNotification: async () => () => {},
-      toggleProactive: () => {},
-      recordBehavior: () => {},
-      executeProactiveAction: async (action: any) => {
-        try {
-          const res = await authFetch(`${API_BASE}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action)
-          });
-          return await res.json();
-        } catch (e) {
-          return { success: false, message: String(e) };
-        }
-      },
-      executeApprovedAction: async (action: any) => {
-        try {
-          const res = await authFetch(`${API_BASE}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action)
-          });
-          return await res.json();
-        } catch (e) {
-          return { success: false, message: String(e) };
-        }
-      },
       onSpotlightToChat: async () => () => {},
       notifyAiResponse: (preview: string, chatId?: string) => sendBrowserNotification(preview, chatId, openNotificationChat),
       clearAiNotifications: clearBrowserNotifications,
@@ -2028,10 +1990,6 @@ export function installTauriAdapters() {
   const settingsChanged = async (callback: (config: any) => void) => {
     const { listen } = await import('@tauri-apps/api/event')
     void listen<any>('settings-changed', (event) => callback(event.payload))
-  }
-  const executeAction = async (action: any, approved = false) => {
-    const { invoke } = await import('@tauri-apps/api/core')
-    return invoke('run_desktop_action', { action: { ...action, approved } })
   }
 
   window.settingsApi = {
@@ -2106,6 +2064,11 @@ export function installTauriAdapters() {
       return invoke('get_config')
     },
     onSettingsChanged: settingsChanged,
+    voice: {
+      startRecording: startMicRecording,
+      stopRecordingAndTranscribe: stopMicRecordingAndTranscribe,
+      cancelRecording: cancelMicRecording,
+    },
   }
 
   window.widgetAPI = {
@@ -2125,14 +2088,6 @@ export function installTauriAdapters() {
     startDragging: async () => {
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
       await getCurrentWindow().startDragging()
-    },
-  }
-
-  window.screenPickerApi = {
-    closePicker: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      const { getCurrentWindow } = await import('@tauri-apps/api/window')
-      return invoke('close_desktop_window', { label: getCurrentWindow().label })
     },
   }
 
@@ -2178,32 +2133,10 @@ export function installTauriAdapters() {
       return invoke('update_config', { config })
     },
     onSettingsChanged: settingsChanged,
-    startVision: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return invoke('start_live_translate')
-    },
-    getSmartContext: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return invoke('get_smart_context')
-    },
-    onProactiveSuggestion: async (callback) => {
-      const { listen } = await import('@tauri-apps/api/event')
-      return listen<any>('proactive-suggestion', (event) => callback(event.payload))
-    },
     onProactiveNotification: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<any>('proactive-notification', (event) => callback(event.payload))
     },
-    toggleProactive: async (enabled) => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return void invoke('toggle_proactive', { enabled })
-    },
-    recordBehavior: async (context) => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return void invoke('save_behavior_context', { context })
-    },
-    executeProactiveAction: (action) => executeAction(action),
-    executeApprovedAction: (action) => executeAction(action, true),
     onSpotlightToChat: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<string>('spotlight-to-chat', (event) => callback(event.payload))
@@ -2772,6 +2705,7 @@ const _apiCheck: MintPlatformApi = {
   checkoutRemoteGitBranch,
   getGitGraph,
   createWorkspaceFile,
+  saveWorkspaceFile,
   createWorkspaceFolder,
   deleteWorkspaceItem,
   moveWorkspaceItem,

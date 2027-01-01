@@ -246,6 +246,28 @@ mod conversation_sync_tests {
     }
 
     #[test]
+    fn repeated_activity_saves_are_one_change_per_turn() {
+        let memory = store();
+        let first = memory.start_turn("cli::one", "first").unwrap();
+        let second = memory.start_turn("cli::one", "second").unwrap();
+        for step in 0..3 {
+            memory
+                .set_interaction_agent_activity_json(first, &format!("[{step}]"))
+                .unwrap();
+        }
+        let page = memory.conversation_changes("cli::one", 0, 1).unwrap();
+        assert!(page.has_more);
+        assert_eq!(page.changes[0].interaction_id, second);
+        let rest = memory
+            .conversation_changes("cli::one", page.cursor, 10)
+            .unwrap();
+        assert_eq!(rest.changes.len(), 1);
+        let row = rest.changes[0].interaction.as_ref().unwrap();
+        assert_eq!(row.id, first);
+        assert_eq!(row.agent_activity, Some(serde_json::json!([2])));
+    }
+
+    #[test]
     fn heartbeat_does_not_emit_visible_changes() {
         let memory = store();
         let id = memory.start_turn("cli::one", "hello").unwrap();

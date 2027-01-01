@@ -52,6 +52,25 @@ impl Drop for TempCliImages {
     }
 }
 
+/// Native background commands die with the CLI, which exits after each reply,
+/// so lasting ones are handed to Mint. Sent with every prompt: sessions resumed
+/// from before this note have never seen it.
+fn background_note(request: &ChatRequest) -> Option<String> {
+    (!request.plan_mode && request.system_instruction.contains("run_shell (background only)")).then(|| {
+        "Note (Mint CLI Bridge): Your own shell commands end when you reply. For a command that must keep running or may take over 2 minutes (dev server, watcher, long build or test run), do not use your native background mode, `&` or `nohup`. Reply ONLY with a Mint JSON action: {\"thought\":\"why\",\"action\":\"run_shell\",\"input\":{\"command\":\"...\",\"description\":\"what it does, in 3-10 words\",\"background\":true}}. Mint runs it, lists it in Background tasks and returns a job_id for the `shell_output` and `kill_shell` actions."
+            .to_string()
+    })
+}
+
+/// The user's open terminals change between replies, so they go with every prompt.
+fn terminal_note(request: &ChatRequest) -> Option<String> {
+    let offered = request.system_instruction.contains("- read_terminal:");
+    let open = crate::user_terminals::overview().filter(|_| offered)?;
+    Some(format!(
+        "Note (Mint CLI Bridge): Terminals the user has open beside this chat:\n{open}\nWhen they refer to one, or to a command they ran there, look at it by replying ONLY with the Mint JSON action {{\"thought\":\"why\",\"action\":\"read_terminal\",\"input\":{{\"terminal_id\":\"...\"}}}}. Otherwise leave them alone."
+    ))
+}
+
 /// Builds a single self-contained prompt from `ChatRequest` (including system
 /// instruction, multi-turn conversation history, and materialized image attachments)
 /// for CLI backends.
@@ -151,6 +170,9 @@ pub(crate) fn format_cli_prompt(request: &ChatRequest) -> (String, TempCliImages
         );
     }
 
+    parts.extend(background_note(request));
+    parts.extend(terminal_note(request));
+
     (parts.join("\n\n"), temp_images)
 }
 
@@ -189,6 +211,8 @@ pub(super) fn format_resumed_cli_prompt_with_images(
             );
         }
     }
+    parts.extend(background_note(request));
+    parts.extend(terminal_note(request));
     (parts.join("\n\n"), temp_images)
 }
 

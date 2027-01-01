@@ -211,7 +211,8 @@ function tokenizeGeneral(line: string, lang: string): Token[] {
   while (i < len) {
     // Single-line comments
     if (
-      (line[i] === '/' && line[i + 1] === '/') ||
+      // Not the slashes of a web address.
+      (line[i] === '/' && line[i + 1] === '/' && line[i - 1] !== ':') ||
       ((lang === 'python' || lang === 'yaml') && line[i] === '#') ||
       (lang === 'sql' && line[i] === '-' && line[i + 1] === '-')
     ) {
@@ -368,6 +369,8 @@ function tokenizeGeneral(line: string, lang: string): Token[] {
  * Tokenize a line of code based on target language.
  */
 export function tokenizeLine(line: string, language: string): Token[] {
+  // Plain data has no syntax to color.
+  if (/^(csv|tsv|txt|text|log)$/i.test(language)) return line ? [{ type: '', text: line }] : []
   const norm = normalizeLang(language)
   if (norm === 'bash') {
     return tokenizeBash(line)
@@ -409,17 +412,23 @@ const highlightedCodeCache = new Map<string, { node: ReactNode; chars: number }>
 let cachedCodeChars = 0
 
 function buildHighlightedCode(code: string, language: string, showLineNumbers: boolean): ReactNode {
-  const lines = code.split('\n')
+  return renderCodeLines(code.split('\n'), language, showLineNumbers)
+}
 
+// Tokenizing a minified file, all on one line, would freeze the window.
+const MAX_HIGHLIGHTED_LINE = 5000
+
+/** Highlight some lines of a file, numbered from `firstLine`. */
+export function renderCodeLines(lines: string[], language: string, showLineNumbers: boolean, firstLine = 1): ReactNode {
   return (
     <div className="chat-code-lines">
       {lines.map((line, idx) => {
-        const tokens = tokenizeLine(line, language)
+        const tokens = line.length > MAX_HIGHLIGHTED_LINE ? [{ text: line, type: '' }] : tokenizeLine(line, language)
         return (
           <div key={idx} className="chat-code-line">
             {showLineNumbers && (
               <span className="chat-code-line-num" aria-hidden="true">
-                {idx + 1}
+                {idx + firstLine}
               </span>
             )}
             <span className="chat-code-line-content">

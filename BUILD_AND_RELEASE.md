@@ -36,20 +36,20 @@ That footer stays until Windows/macOS code signing lands.
 Pushing a semver tag starts the release workflow:
 
 ```bash
-git tag v1.19.0
-git push origin v1.19.0
+git tag v1.19.1
+git push origin v1.19.1
 ```
 
 The workflow runs one job per platform on GitHub Actions and publishes their
 artifacts to the same tagged GitHub Release. Desktop bundles are renamed to
-`mint-agent_<platform>_<arch>.<ext>`; the standalone CLI binary to
-`mint-cli_<platform>_<arch>`:
+`mint-agent_<platform>_<arch>.<ext>`; the standalone CLI archive to
+`mint-cli_<platform>_<arch>.tar.gz` (`.zip` on Windows):
 
 | Platform | Job | Desktop bundle | CLI binary |
 | --- | --- | --- | --- |
-| Linux (`ubuntu-latest`) | `linux` | `mint-agent_linux_x86_64.deb`, `mint-agent_linux_x86_64.tar.gz` | `mint-cli_linux_x86_64` |
-| Windows (`windows-latest`) | `windows` | `mint-agent_windows_x64.exe` | `mint-cli_windows_x64.exe` |
-| macOS (`macos-latest`, arm64) | `macos` | `mint-agent_macos_arm64.dmg` | `mint-cli_macos_arm64` |
+| Linux (`ubuntu-latest`) | `linux` | `mint-agent_linux_x86_64.deb`, `mint-agent_linux_x86_64.tar.gz` | `mint-cli_linux_x86_64.tar.gz` |
+| Windows (`windows-latest`) | `windows` | `mint-agent_windows_x64.exe` | `mint-cli_windows_x64.zip` |
+| macOS (`macos-latest`, arm64) | `macos` | `mint-agent_macos_arm64.dmg` | `mint-cli_macos_arm64.tar.gz` |
 
 - `mint-agent_linux_x86_64.deb` — Debian package (`target/release/bundle/deb/`).
 - `mint-agent_linux_x86_64.tar.gz` — portable bundle of the `mint-desktop`
@@ -61,11 +61,15 @@ artifacts to the same tagged GitHub Release. Desktop bundles are renamed to
   (`target/release/bundle/dmg/`). **Ad-hoc signed, not notarized** — Gatekeeper
   blocks it until the user right-clicks the app and chooses Open, or runs
   `xattr -cr /Applications/Mint.app`. arm64 only; no Intel build.
-- `mint-cli_<platform>_<arch>` — the standalone `mint` CLI, built with
-  `cargo build --release -p mint-cli` (`target/release/mint[.exe]`). No Rust
-  toolchain needed to run it: download, `chmod +x`, and run. The macOS binary
-  is ad-hoc signed / not notarized, so clear its quarantine flag after
-  download: `xattr -d com.apple.quarantine ./mint-cli_macos_arm64`.
+- `mint-cli_<platform>_<arch>.tar.gz` / `.zip` — the standalone `mint` CLI, built with
+  `cargo build --release -p mint-cli` (`target/release/mint[.exe]`) after
+  `npm run build:web`, which embeds the web UI so `mint web` works without a
+  checkout. `MINT_REQUIRE_WEB_ASSETS=1` fails the build if it is missing. No Rust
+  toolchain needed to run it: download, extract, and run `mint`. Each archive
+  holds that single binary and has a matching `.sha256`; `install.sh` and
+  `install.ps1` depend on these names and fall back to the uncompressed names
+  used up to v1.19.0. The macOS binary is ad-hoc signed / not notarized, so clear
+  its quarantine flag after extracting: `xattr -d com.apple.quarantine ./mint`.
 
 Development checkouts read `Release_Note.md` at runtime from the checkout used
 for the build. Editing it does not invalidate the CLI/Desktop development build.

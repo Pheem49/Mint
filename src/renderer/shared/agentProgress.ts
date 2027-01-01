@@ -231,14 +231,17 @@ export function hasAgentDrawerActivity(progress: AgentProgress[]): boolean {
   )
 }
 
+/** Keeps snapshots already held, except those of `unfinished` turns: they were
+ *  taken mid-turn, so the saved activity replaces them. */
 export function mergeActivitySnapshots(
   current: Record<string, AgentProgress[]>,
   interactions: InteractionMemory[],
+  unfinished: ReadonlySet<number> = new Set(),
 ): Record<string, AgentProgress[]> {
   const merged = { ...current }
   for (const interaction of interactions) {
     const key = String(interaction.id)
-    if (interaction.agentActivity?.length && !merged[key]) {
+    if (interaction.agentActivity?.length && (!merged[key] || unfinished.has(interaction.id))) {
       merged[key] = interaction.agentActivity
     }
   }
@@ -435,4 +438,33 @@ export function mergeFileChanges(changeGroups: FileChange[][]): FileChange[] {
   }
 
   return Array.from(merged.values())
+}
+
+/** Closes tools and subagents a stopped turn never finished, so they do not keep spinning. */
+export function settleStoppedProgress(progress: AgentProgress[]): AgentProgress[] {
+  type ToolData = Extract<AgentProgress, { type: 'ToolStart' }>['data']
+  const openTools: ToolData[] = []
+  const openSubagents = new Map<string, string | undefined>()
+  const sameCall = (a: ToolData, b: ToolData) => a.callId && b.callId
+    ? a.callId === b.callId
+    : a.action === b.action && a.subagent === b.subagent
+  for (const event of progress) {
+    if (event.type === 'ToolStart') openTools.push(event.data)
+    else if (event.type === 'ToolEnd') {
+      const index = openTools.findIndex(tool => sameCall(tool, event.data))
+      if (index >= 0) openTools.splice(index, 1)
+    } else if (event.type === 'SubagentStarted' && !event.data.background) {
+      openSubagents.set(event.data.subagent, event.data.subagentId ?? event.data.subagent_id)
+    } else if (event.type === 'SubagentFinished') openSubagents.delete(event.data.subagent)
+  }
+  if (openTools.length === 0 && openSubagents.size === 0) return progress
+  return [
+    ...progress,
+    ...openTools.map((tool): AgentProgress => ({
+      type: 'ToolEnd', data: { ...tool, result: 'Interrupted before a result was recorded.', status: 'cancelled' },
+    })),
+    ...Array.from(openSubagents, ([subagent, subagentId]): AgentProgress => ({
+      type: 'SubagentFinished', data: { subagent, subagentId, status: 'cancelled', steps: 0 },
+    })),
+  ]
 }

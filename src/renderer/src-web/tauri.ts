@@ -39,8 +39,7 @@ import type {
 } from '../shared/types'
 
 
-export type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
-import type { GeminiLiveEvent } from '../shared/utils/useGeminiLiveVoice'
+import type { LiveEvent, LiveStartOptions } from '../shared/live/session'
 
 
 export const isTauriRuntime = () => (
@@ -60,7 +59,7 @@ import { sendBrowserNotification, clearBrowserNotifications, openNotificationCha
  * paths like /chat/<id>, and a page-relative "./assets/..." would resolve
  * against that path instead of the site root, 404ing on those routes.
  */
-export const APP_ICON_PATH = '/assets/icon.png'
+export const APP_ICON_PATH = '/assets/icon.png?v=mintlet'
 
 export const getLocalApiBase = () => {
   if (typeof window !== 'undefined') {
@@ -774,51 +773,50 @@ export async function getTtsUrls(text: string): Promise<TtsUrl[]> {
 
 // Gemini Live has no Tauri IPC to ride on in the browser build, so it talks directly to a
 // WebSocket route on the local API server (crates/mint-core/src/api_server.rs, "/api/gemini-live"),
-// which bridges to the same gemini_live::start_session used by the desktop build.
-const geminiLiveSockets = new Map<string, WebSocket>()
+// which bridges to the same Live session the desktop build uses.
+const liveSockets = new Map<string, WebSocket>()
 
-function geminiLiveWsUrl(params: URLSearchParams): string {
+function liveWsUrl(params: URLSearchParams): string {
   const wsBase = getLocalApiBase().replace(/^http/, 'ws')
   return `${wsBase}/gemini-live?${params.toString()}`
 }
 
 /**
- * Starts a Gemini Live realtime voice session (beta). Returns a session id used by
- * `sendGeminiLiveAudioChunk`/`stopGeminiLiveSession`; `onEvent` receives audio replies,
+ * Starts a Live session (beta). Returns a session id used by
+ * `sendLiveAudioChunk`/`stopLiveSession`; `onEvent` receives audio replies,
  * transcripts, and tool-call status for the lifetime of the session.
  */
-export async function startGeminiLiveSession(
-  onEvent: (event: GeminiLiveEvent) => void,
-  workspacePath?: string | null,
-  chatId?: string | null,
+export async function startLiveSession(
+  onEvent: (event: LiveEvent) => void,
+  { mode, workspacePath, chatId }: LiveStartOptions,
 ): Promise<string> {
-  const params = new URLSearchParams()
+  const params = new URLSearchParams({ mode })
   const token = getStoredAuthToken()
   if (token) params.set('token', token)
   if (workspacePath) params.set('workspacePath', workspacePath)
   if (chatId) params.set('chatId', chatId)
 
-  const sessionId = `gemini-live-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  const ws = new WebSocket(geminiLiveWsUrl(params))
+  const sessionId = `live-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const ws = new WebSocket(liveWsUrl(params))
 
   return new Promise((resolve, reject) => {
     let opened = false
     ws.onopen = () => {
       opened = true
-      geminiLiveSockets.set(sessionId, ws)
+      liveSockets.set(sessionId, ws)
       resolve(sessionId)
     }
     ws.onmessage = (event) => {
       try {
-        onEvent(JSON.parse(event.data as string) as GeminiLiveEvent)
+        onEvent(JSON.parse(event.data as string) as LiveEvent)
       } catch (error) {
-        console.error('Failed to parse Gemini Live event', error)
+        console.error('Failed to parse Live event', error)
       }
     }
     ws.onclose = () => {
-      geminiLiveSockets.delete(sessionId)
+      liveSockets.delete(sessionId)
       if (!opened) {
-        reject(new Error('Failed to connect to Gemini Live (check your Gemini API key and sign-in status).'))
+        reject(new Error('Failed to connect to Live. Check that Mint is running and that you are signed in.'))
       } else {
         // Safety net for abnormal drops — the server also sends an explicit
         // {"type":"closed"} message on a clean shutdown, so this may fire twice;
@@ -833,16 +831,16 @@ export async function startGeminiLiveSession(
 }
 
 /** Pushes a chunk of base64-encoded PCM16 (16kHz, mono) mic audio into a running session. */
-export async function sendGeminiLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
-  const ws = geminiLiveSockets.get(sessionId)
+export async function sendLiveAudioChunk(sessionId: string, chunkBase64: string): Promise<void> {
+  const ws = liveSockets.get(sessionId)
   if (!ws || ws.readyState !== WebSocket.OPEN) return
   ws.send(JSON.stringify({ type: 'audio', data: chunkBase64 }))
 }
 
-export async function stopGeminiLiveSession(sessionId: string): Promise<void> {
-  const ws = geminiLiveSockets.get(sessionId)
+export async function stopLiveSession(sessionId: string): Promise<void> {
+  const ws = liveSockets.get(sessionId)
   if (!ws) return
-  geminiLiveSockets.delete(sessionId)
+  liveSockets.delete(sessionId)
   ws.close()
 }
 
@@ -1664,43 +1662,7 @@ export function installTauriAdapters() {
           callback((event as CustomEvent).detail)
         })
       },
-      startVision: () => {},
-      getSmartContext: async () => {
-        try {
-          const res = await authFetch(`${API_BASE}/smart-context`);
-          return await res.json();
-        } catch (e) {
-          return {};
-        }
-      },
-      onProactiveSuggestion: async () => () => {},
       onProactiveNotification: async () => () => {},
-      toggleProactive: () => {},
-      recordBehavior: () => {},
-      executeProactiveAction: async (action: any) => {
-        try {
-          const res = await authFetch(`${API_BASE}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action)
-          });
-          return await res.json();
-        } catch (e) {
-          return { success: false, message: String(e) };
-        }
-      },
-      executeApprovedAction: async (action: any) => {
-        try {
-          const res = await authFetch(`${API_BASE}/action`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action)
-          });
-          return await res.json();
-        } catch (e) {
-          return { success: false, message: String(e) };
-        }
-      },
       onSpotlightToChat: async () => () => {},
       notifyAiResponse: (preview: string, chatId?: string) => sendBrowserNotification(preview, chatId, openNotificationChat),
       clearAiNotifications: clearBrowserNotifications,
@@ -1714,10 +1676,6 @@ export function installTauriAdapters() {
   const settingsChanged = async (callback: (config: any) => void) => {
     const { listen } = await import('@tauri-apps/api/event')
     void listen<any>('settings-changed', (event) => callback(event.payload))
-  }
-  const executeAction = async (action: any, approved = false) => {
-    const { invoke } = await import('@tauri-apps/api/core')
-    return invoke('run_desktop_action', { action: { ...action, approved } })
   }
 
   window.settingsApi = {
@@ -1849,32 +1807,10 @@ export function installTauriAdapters() {
       return invoke('update_config', { config })
     },
     onSettingsChanged: settingsChanged,
-    startVision: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return invoke('start_live_translate')
-    },
-    getSmartContext: async () => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return invoke('get_smart_context')
-    },
-    onProactiveSuggestion: async (callback) => {
-      const { listen } = await import('@tauri-apps/api/event')
-      return listen<any>('proactive-suggestion', (event) => callback(event.payload))
-    },
     onProactiveNotification: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<any>('proactive-notification', (event) => callback(event.payload))
     },
-    toggleProactive: async (enabled) => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return void invoke('toggle_proactive', { enabled })
-    },
-    recordBehavior: async (context) => {
-      const { invoke } = await import('@tauri-apps/api/core')
-      return void invoke('save_behavior_context', { context })
-    },
-    executeProactiveAction: (action) => executeAction(action),
-    executeApprovedAction: (action) => executeAction(action, true),
     onSpotlightToChat: async (callback) => {
       const { listen } = await import('@tauri-apps/api/event')
       return listen<string>('spotlight-to-chat', (event) => callback(event.payload))
@@ -2275,6 +2211,19 @@ export async function createWorkspaceFile(operation: import('../shared/types').W
   if (typeof window === 'undefined' || !isTauriRuntime()) throw new Error('Workspace files are only available in the desktop app.')
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke('create_workspace_file', { operation })
+}
+
+export async function saveWorkspaceFile(root: string, path: string, content: string, expected: string): Promise<import('../shared/types').SaveFileOutcome> {
+  if (!isTauriRuntime()) {
+    const response = await authFetch(`${getLocalApiBase()}/file/save`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root, path, content, expected }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data) throw new Error(data?.message || data?.error || 'Failed to save the file.')
+    return data
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('save_workspace_file', { root, path, content, expected })
 }
 
 export async function createWorkspaceFolder(operation: import('../shared/types').WorkspaceOperation): Promise<import('../shared/types').WorkspaceSnapshot> {
@@ -2925,6 +2874,7 @@ const _apiCheck: MintPlatformApi = {
   checkoutRemoteGitBranch,
   getGitGraph,
   createWorkspaceFile,
+  saveWorkspaceFile,
   createWorkspaceFolder,
   deleteWorkspaceItem,
   moveWorkspaceItem,

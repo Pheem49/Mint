@@ -14,6 +14,6 @@ export default function WorkspacePreviewActions({ entry, pending, onPreview, onO
   if (entry.kind !== 'file') return null
   return <>
     {type === 'html' && onOpenHtml && <button type="button" role="menuitem" disabled={pending} onClick={onOpenHtml}>Open in Browser</button>}
-    {onPreview && <button type="button" role="menuitem" disabled={pending} onClick={onPreview}>Preview in Mint</button>}
+    {onPreview && <button type="button" role="menuitem" disabled={pending} onClick={onPreview}>Open in new tab</button>}
   </>
 }

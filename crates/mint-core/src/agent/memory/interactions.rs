@@ -222,6 +222,8 @@ impl MemoryStore {
         Ok(())
     }
 
+    /// Rows changed after `after`, each once at its latest sequence: a running
+    /// turn saves its activity every second, and every change carries the row.
     pub fn conversation_changes(
         &self,
         chat_id: &str,
@@ -235,9 +237,12 @@ impl MemoryStore {
             "SELECT c.sequence, c.interaction_id,
                     m.id, m.chat_id, m.user_text, m.ai_text, m.provider, m.model,
                     m.fallback_provider, m.created_at, m.agent_activity_json, m.status
-             FROM conversation_changes c
-             LEFT JOIN interaction_memories m ON m.id = c.interaction_id AND m.chat_id = c.chat_id
-             WHERE c.chat_id = ?1 AND c.sequence > ?2 ORDER BY c.sequence LIMIT ?3",
+             FROM (SELECT max(sequence) AS sequence, interaction_id
+                   FROM conversation_changes
+                   WHERE chat_id = ?1 AND sequence > ?2
+                   GROUP BY interaction_id) c
+             LEFT JOIN interaction_memories m ON m.id = c.interaction_id AND m.chat_id = ?1
+             ORDER BY c.sequence LIMIT ?3",
         )?;
         let rows = statement.query_map(
             params![chat_id, after, limit.clamp(1, 200) as i64 + 1],

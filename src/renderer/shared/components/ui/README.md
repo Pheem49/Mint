@@ -30,10 +30,10 @@ No project reinitialization is needed. Setup references:
 
 The supplied shader and audio-to-motion mapping are retained in
 `voice-powered-orb.tsx`; sizing and graphics fallback are in its CSS.
-`GeminiLiveOverlay` integrates it with Mint's live status, transcripts, voice
+`LiveOverlay` integrates it with Mint's live status, transcripts, voice
 selection, microphone pause/resume and end-call callbacks.
 
-The call supplies `analyserRef` from `useGeminiLiveVoice`. It mixes the existing
+The call supplies `analyserRef` from `useLiveSession`. It mixes the existing
 microphone and playback nodes for visualization without acquiring another mic.
 Without this prop, the standalone `demo.tsx` requests its own mic only after Start.
 That mode owns and releases its stream and AudioContext; the live component owns

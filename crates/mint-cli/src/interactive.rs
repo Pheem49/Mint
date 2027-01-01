@@ -2,6 +2,7 @@ use crate::background::{BackgroundJobs, JobStatus};
 use crate::{BLUE, BOLD, DIM, ERROR, MINT, RESET, WARN};
 use crate::{agent, image};
 use anyhow::Result;
+use mint_core::approval_policy::ApprovalMode;
 use mint_core::{CHAT_CLI_ID, MemoryStore, MintConfig};
 use std::fs;
 use std::io::{self, Write};
@@ -102,6 +103,65 @@ pub struct InteractiveSession {
     pub active_coop_session: Option<String>, // active Co-op room session id (isolates context per task)
 }
 
+/// What Shift+Tab steps through: how much runs without asking, and Plan.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnMode {
+    pub plan: bool,
+    pub approvals: ApprovalMode,
+}
+
+impl TurnMode {
+    fn of(session: &InteractiveSession) -> Self {
+        Self {
+            plan: session.plan_mode,
+            approvals: ApprovalMode::from_config(&session.config),
+        }
+    }
+
+    /// Ask first → Accept edits → Plan → Auto → Ask first.
+    fn next(self, with_plan: bool) -> Self {
+        let (plan, approvals) = match (self.plan, self.approvals) {
+            (true, _) => (false, ApprovalMode::Auto),
+            (false, ApprovalMode::Ask) => (false, ApprovalMode::AcceptEdits),
+            (false, ApprovalMode::AcceptEdits) if with_plan => (true, ApprovalMode::AcceptEdits),
+            (false, ApprovalMode::AcceptEdits) => (false, ApprovalMode::Auto),
+            (false, ApprovalMode::Auto) => (false, ApprovalMode::Ask),
+        };
+        Self { plan, approvals }
+    }
+
+    /// Moves to the next mode and saves it. Plan lasts only for this session.
+    pub fn cycle(&mut self, with_plan: bool) -> Result<(), String> {
+        let next = self.next(with_plan);
+        if next.approvals != self.approvals && !cfg!(test) {
+            mint_core::approval_policy::save_mode(next.approvals)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn label(self) -> &'static str {
+        match (self.plan, self.approvals) {
+            (true, _) => "[Plan]",
+            (false, ApprovalMode::Ask) => "[Agent]",
+            (false, ApprovalMode::AcceptEdits) => "[Agent · Accept edits]",
+            (false, ApprovalMode::Auto) => "[Agent · Auto]",
+        }
+    }
+
+    pub fn notice(self) -> String {
+        if self.plan {
+            "Plan: investigates read-only and shows a plan first".into()
+        } else {
+            format!(
+                "{}: {}",
+                self.approvals.label(),
+                self.approvals.description()
+            )
+        }
+    }
+}
+
 pub struct InteractiveInput {
     pub text: String,
     pub pasted_image: Option<String>,
@@ -167,7 +227,7 @@ async fn run_interactive_agent_turn(
         });
         let result = terminal.drive_agent(handle, task).await;
         if let Ok(mut state) = state.lock() {
-            session.plan_mode = state.plan_mode;
+            session.plan_mode = state.mode.plan;
             state.advance_sync_cursor();
         }
         match result {
@@ -375,22 +435,30 @@ async fn run_interactive_coop_turn(
         });
 
         let approve_handle = handle.clone();
-        let approve_root = session.current_dir.clone();
-        let approve_rules = Arc::new(Mutex::new(session.config.permission_rules.clone()));
-        let approve_rules_for_sync = approve_rules.clone();
+        let approve_root = mint_core::coop::coop_workspace_root(
+            &store,
+            &room_id,
+            request.workspace_path.as_deref(),
+        );
+        let policy = mint_core::approval_policy::ApprovalPolicy::new(
+            &session.config,
+            &approve_root,
+            &mint_core::coop::coop_room_chat_id(&room_id),
+        );
         let approve_lock = Arc::new(Mutex::new(()));
         let approve = Arc::new(
             move |agent: &mint_core::coop::CoopAgent,
                   _run_id: &str,
                   approval: &mint_core::AgentApproval| {
-                tokio::task::block_in_place(|| {
-                    let _serial = approve_lock.lock().unwrap_or_else(|e| e.into_inner());
-                    approve_handle.push_notice(format!(
-                        "Approval requested by {} (@{} · {})",
-                        agent.name, agent.handle, agent.role
-                    ));
-                    let mut rules = approve_rules.lock().unwrap_or_else(|e| e.into_inner());
-                    crate::agent::tui_approval(&approve_handle, approval, &approve_root, &mut rules)
+                mint_core::approval_policy::answer(Some(&policy), approval, |approval| {
+                    tokio::task::block_in_place(|| {
+                        let _serial = approve_lock.lock().unwrap_or_else(|e| e.into_inner());
+                        approve_handle.push_notice(format!(
+                            "Approval requested by {} (@{} · {})",
+                            agent.name, agent.handle, agent.role
+                        ));
+                        crate::agent::tui_approval(&approve_handle, approval, &approve_root)
+                    })
                 })
             },
         );
@@ -415,9 +483,6 @@ async fn run_interactive_coop_turn(
         let result = terminal.drive_agent(handle, task).await;
         watcher.abort();
         handle.clear_coop_swarm();
-        if let Ok(rules) = approve_rules_for_sync.lock() {
-            session.config.permission_rules = rules.clone();
-        }
         if let Ok(guard) = resolved_session_id.lock()
             && let Some(sid) = guard.as_ref()
         {
@@ -906,6 +971,7 @@ pub async fn run_interactive_chat_with_session(
                 update_handle = Some(handle);
             }
         }
+        mint_core::approval_policy::refresh(&mut session.config);
         if let Some((terminal, state, _)) = tui.as_mut() {
             if let Ok(mut state) = state.lock() {
                 state.sync_session(&session);
@@ -916,6 +982,7 @@ pub async fn run_interactive_chat_with_session(
         let path_str = format_workspace_with_branch(&session.current_dir);
         let model_str = active_model(&session.config.ai_provider, &session.config).to_owned();
 
+        let mode = std::cell::Cell::new(TurnMode::of(&session));
         let query_str = if let Some(queued) = pending_inputs.pop_front() {
             if let Some((_, state, _)) = tui.as_ref()
                 && !queued.trim_start().starts_with('/')
@@ -941,7 +1008,11 @@ pub async fn run_interactive_chat_with_session(
             }
             queued
         } else if let Some(input) = if let Some((terminal, state, _)) = tui.as_mut() {
-            terminal.read_input(state)?
+            let input = terminal.read_input(state)?;
+            if let Ok(state) = state.lock() {
+                mode.set(state.mode);
+            }
+            input
         } else {
             read_line_interactive(
                 &session.config.ai_provider,
@@ -950,10 +1021,12 @@ pub async fn run_interactive_chat_with_session(
                 &session.current_dir,
                 &session.history,
                 &session.jobs,
-                session.plan_mode,
+                &mode,
                 pending_draft.take().unwrap_or_default().as_str(),
             )?
         } {
+            session.plan_mode = mode.get().plan;
+            mint_core::approval_policy::refresh(&mut session.config);
             if let Some(uri) = input.pasted_image
                 && !input.text.trim_start().starts_with('/')
             {

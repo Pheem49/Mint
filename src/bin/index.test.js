@@ -17,6 +17,7 @@ function fixture(t) {
   fs.writeFileSync(path.join(root, 'tools/cargo'), `#!/usr/bin/env node
 const fs=require('fs'); const path=require('path');
 fs.appendFileSync(${JSON.stringify(path.join(root, 'builds'))}, process.cwd()+'\\n');
+fs.appendFileSync(${JSON.stringify(path.join(root, 'args'))}, process.argv.slice(2).join(' ')+'\\n');
 if(process.env.FAIL_BUILD) {console.error('compiler test error');process.exit(17);}
 fs.mkdirSync(${JSON.stringify(path.dirname(binary))},{recursive:true});
 fs.writeFileSync(${JSON.stringify(binary)},${JSON.stringify(body)},{mode:0o755});
@@ -86,4 +87,13 @@ test('development release note edits do not rebuild the CLI but bundled builds t
   fs.writeFileSync(notes, 'packaged notes');
   assert.equal(f.run({ MINT_BUNDLE_RELEASE_NOTES: '1' }).status, 0);
   assert.equal(f.builds().length, 3);
+});
+
+test('a checkout uses the quick profile and packaged builds stay full releases', t => {
+  const f = fixture(t);
+  assert.equal(f.run().status, 0);
+  assert.equal(f.run({ MINT_BUNDLE_RELEASE_NOTES: '1' }).status, 0);
+  const [local, packaged] = fs.readFileSync(path.join(f.root, 'args'), 'utf8').split('\n');
+  assert.match(local, /--profile local /);
+  assert.match(packaged, /--profile release /);
 });

@@ -2,6 +2,8 @@ import React, { createContext, useContext, useEffect, useId, useState } from 're
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import type { AuthUser } from '../../types'
 import { authPlatform, runtimePlatform } from '../../platform'
+import { Mintlet } from '../mascot/Mintlet'
+import { PlainTitlebar } from './DesktopWindow'
 import '../../css/auth-gate.css'
 
 const { authGetCurrentUser, authLogin, authLogout, authRegister, resolveAvatarUrl } = authPlatform
@@ -26,6 +28,18 @@ const AuthUserContext = createContext<AuthContextValue>({
  * from anywhere under <AuthGate>, e.g. the sidebar account card. */
 export function useAuthUser(): AuthContextValue {
   return useContext(AuthUserContext)
+}
+
+/** The dashboard brings its own title bar; until it is shown, the frameless
+ * desktop window needs one here so it can be moved and closed. */
+function AuthScreen({ children }: { children: React.ReactNode }) {
+  if (!runtimePlatform.isTauriRuntime()) return <>{children}</>
+  return (
+    <div className="auth-gate-window">
+      <PlainTitlebar />
+      {children}
+    </div>
+  )
 }
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
@@ -65,18 +79,20 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     setStatus('signed-out')
   }
 
-  if (status === 'loading') {
-    return <div className="auth-gate-loading">Loading Mint…</div>
-  }
-
-  if (status === 'signed-out') {
+  if (status !== 'signed-in') {
     return (
-      <AuthForm
-        onSuccess={(loggedInUser) => {
-          setUser(loggedInUser)
-          setStatus('signed-in')
-        }}
-      />
+      <AuthScreen>
+        {status === 'loading' ? (
+          <div className="auth-gate-loading">Loading Mint…</div>
+        ) : (
+          <AuthForm
+            onSuccess={(loggedInUser) => {
+              setUser(loggedInUser)
+              setStatus('signed-in')
+            }}
+          />
+        )}
+      </AuthScreen>
     )
   }
 
@@ -126,7 +142,7 @@ function AuthForm({ onSuccess }: { onSuccess: (user: AuthUser) => void }) {
   return (
     <div className="auth-gate-overlay">
       <form className="auth-gate-card" onSubmit={handleSubmit}>
-        <img src={runtimePlatform.appIconPath()} alt="" className="auth-gate-logo" />
+        <Mintlet size={88} rest="wink" />
         <div className="auth-gate-heading">
           <h1 className="auth-gate-title">
             {mode === 'login' ? 'Sign in to Mint' : 'Create your Mint account'}

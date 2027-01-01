@@ -313,8 +313,8 @@
   }
 
   #send-btn,
+  :root #chat-form #queue-btn,
   #chat-tool-btn,
-  #screen-capture-btn,
   #chat-form.has-live-btn #gemini-live-btn {
     width: 40px;
     height: 40px;
@@ -467,7 +467,6 @@
   }
 
   #chat-form,
-  .smart-context-bar,
   .user-message .message-bubble,
   .app-body .img-studio-controls,
   .app-body .img-studio-results,
@@ -484,8 +483,7 @@
     background: var(--mobile-reading-bg);
   }
 
-  #chat-form,
-  .smart-context-bar {
+  #chat-form {
     border-color: var(--border-default);
   }
 
@@ -608,15 +606,15 @@
   }
 
   #chat-form .chat-tool-menu-wrap,
-  #chat-form #screen-capture-btn,
   #chat-form #send-btn,
+  :root #chat-form #queue-btn,
   #chat-form.has-live-btn #gemini-live-btn {
     grid-row: 4;
   }
 
   #chat-form:not(:has(.mint-attachment)) .chat-tool-menu-wrap,
-  #chat-form:not(:has(.mint-attachment)) #screen-capture-btn,
   #chat-form:not(:has(.mint-attachment)) #send-btn,
+  :root #chat-form:not(:has(.mint-attachment)) #queue-btn,
   #chat-form.has-live-btn:not(:has(.mint-attachment)) #gemini-live-btn {
     grid-row: 3;
   }

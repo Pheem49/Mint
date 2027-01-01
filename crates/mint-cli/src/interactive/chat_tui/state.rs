@@ -1,5 +1,6 @@
 //! ChatViewState, TuiHandle, composer editing, tool progress, and SQLite transcript sync.
 use super::*;
+use crate::interactive::TurnMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwarmUiStatus {
@@ -74,7 +75,7 @@ pub(crate) struct ChatViewState {
     pub(super) provider: String,
     pub(super) workspace: String,
     pub(super) current_dir: std::path::PathBuf,
-    pub(crate) plan_mode: bool,
+    pub(crate) mode: TurnMode,
     pub(super) scroll_from_bottom: usize,
     pub(super) selection_mode: bool,
     pub(super) selection_anchor: usize,
@@ -86,8 +87,7 @@ pub(crate) struct ChatViewState {
     pub(super) thoughts: Vec<ThinkingSegment>,
     pub(super) tools: Vec<super::tool_activity::ToolActivity>,
     pub(super) tool_viewer: Option<usize>,
-    pub(super) watermark_frame: u8,
-    pub(super) watermark_animating: bool,
+    pub(super) mintlet_face: super::watermark::MintletFace,
     pub(crate) queued_items: Vec<String>,
     pub(crate) pasted_images: super::super::PastedImages,
     pub(super) hovered_queue_action: Option<QueueTrayAction>,
@@ -449,7 +449,7 @@ impl TuiHandle {
     }
     pub fn set_plan_mode(&self, enabled: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.plan_mode = enabled;
+            state.mode.plan = enabled;
         }
     }
     #[allow(dead_code)]
@@ -924,6 +924,7 @@ impl ChatViewState {
                 rendered_width: default_width,
                 speaker_header: None,
                 collapsible_activity: true,
+                plan_progress: None,
             };
         }
     }
@@ -1043,7 +1044,7 @@ impl ChatViewState {
             workspace: format_workspace_with_branch(&session.current_dir),
             current_dir: session.current_dir.clone(),
             theme: crate::terminal_theme::TuiTheme::from_config(&session.config.tui_theme),
-            plan_mode: session.plan_mode,
+            mode: TurnMode::of(session),
             history: session.history.clone(),
             ..Self::default()
         };
@@ -1479,7 +1480,7 @@ impl ChatViewState {
             if !matches!(event, mint_core::AgentProgress::ExecutionUpdate { .. }) {
                 if let Some(notes) = crate::agent::mcp_progress_notes(&event) {
                     for note in notes {
-                        self.push_notice(note);
+                        self.push_activity_notice(note);
                     }
                 }
             }
@@ -1501,7 +1502,13 @@ impl ChatViewState {
         let user_display = format_user_transcript_text(&row.user_text);
         self.transcript
             .push(TranscriptEntry::new(TranscriptRole::User, user_display));
-        let sources = self.push_saved_activity(row.agent_activity.as_ref(), &row.status);
+        // A turn still running elsewhere has only part of its activity saved; it
+        // is added in full when the turn ends (`refresh_shared_transcript_with`).
+        let sources = if matches!(row.status.as_str(), "queued" | "running") {
+            Vec::new()
+        } else {
+            self.push_saved_activity(row.agent_activity.as_ref(), &row.status)
+        };
         match row.status.as_str() {
             "completed" => {
                 self.transcript.push(TranscriptEntry::new(
@@ -1766,7 +1773,15 @@ impl ChatViewState {
         if text.is_empty() {
             return;
         }
-        let entry = TranscriptEntry::new(TranscriptRole::Notice, text);
+        let mut entry = TranscriptEntry::new(TranscriptRole::Notice, text);
+        let completed = plan
+            .tasks
+            .iter()
+            .filter(|task| task.status == "completed")
+            .count();
+        entry.plan_progress = Some((completed, plan.tasks.len()));
+        // A finished plan folds with the turn; open tasks stay in view.
+        entry.collapsible_activity = completed == plan.tasks.len();
         if let Some(idx) = self.active_plan_entry
             && idx < self.transcript.len()
         {
@@ -1960,7 +1975,7 @@ impl ChatViewState {
         self.provider = format_provider_display_name(&session.config.ai_provider, &session.config);
         self.workspace = format_workspace_with_branch(&session.current_dir);
         self.current_dir = session.current_dir.clone();
-        self.plan_mode = session.plan_mode;
+        self.mode = TurnMode::of(session);
         self.history = session.history.clone();
     }
     pub(super) fn stop_mods(&mut self) {
@@ -2088,6 +2103,17 @@ impl ChatViewState {
     pub fn set_notice(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), std::time::Instant::now()));
     }
+    /// Shift+Tab. A running turn keeps the mode it started with.
+    pub(super) fn cycle_mode(&mut self, turn_running: bool) {
+        // Co-op rooms have no Plan mode.
+        let with_plan = self.active_coop_context.is_none();
+        let notice = match self.mode.cycle(with_plan) {
+            Ok(()) if turn_running => format!("{} · from your next message", self.mode.notice()),
+            Ok(()) => self.mode.notice(),
+            Err(error) => format!("Could not save the mode: {error}"),
+        };
+        self.set_notice(notice);
+    }
     pub fn clear_notice(&mut self) {
         self.notice = None;
     }
@@ -2192,6 +2218,8 @@ impl ChatViewState {
         let mut duration: Option<String> = None;
         let mut thought_duration: Option<String> = None;
         let mut tool_count = 0usize;
+        let mut warning_count = 0usize;
+        let mut plan_progress: Option<(usize, usize)> = None;
         let mut status_badge: Option<&'static str> = None;
 
         for &idx in entry_indices {
@@ -2199,8 +2227,14 @@ impl ChatViewState {
                 tool_count += 1;
                 continue;
             }
+            if let Some(progress) = self.transcript[idx].plan_progress {
+                plan_progress = Some(progress);
+                continue;
+            }
             let text = Self::entry_first_plain_line(&self.transcript[idx]).trim();
-            if let Some(rest) = text.strip_prefix("Thought · ") {
+            if text.starts_with("[Warning] ") {
+                warning_count += 1;
+            } else if let Some(rest) = text.strip_prefix("Thought · ") {
                 let elapsed = rest.split(" (").next().unwrap_or(rest).trim();
                 if !elapsed.is_empty() && elapsed != "time unavailable" {
                     thought_duration = Some(elapsed.to_owned());
@@ -2254,8 +2288,19 @@ impl ChatViewState {
             let noun = if tool_count == 1 { "tool" } else { "tools" };
             parts.push(format!("{tool_count} {noun}"));
         }
+        if let Some((completed, total)) = plan_progress {
+            parts.push(format!("📋 {completed}/{total}"));
+        }
         if let Some(badge) = status_badge {
             parts.push(badge.to_owned());
+        }
+        if warning_count > 0 {
+            let noun = if warning_count == 1 {
+                "warning"
+            } else {
+                "warnings"
+            };
+            parts.push(format!("⚠ {warning_count} {noun}"));
         }
         if parts.is_empty() {
             "Turn activity".to_owned()
@@ -2269,14 +2314,25 @@ impl ChatViewState {
         let live_thought_active = self.live_thought().is_some();
         let mut i = 0usize;
         while i < self.transcript.len() {
-            if !self.is_collapsible_activity_entry(i) {
+            // A plan with open tasks belongs to the turn but stays visible, so it
+            // must not cut off the activity on its other side.
+            let in_turn = |index: usize| {
+                self.is_collapsible_activity_entry(index)
+                    || self
+                        .transcript
+                        .get(index)
+                        .is_some_and(|entry| entry.plan_progress.is_some())
+            };
+            if !in_turn(i) {
                 i += 1;
                 continue;
             }
             let start = i;
             let mut indices = Vec::new();
-            while i < self.transcript.len() && self.is_collapsible_activity_entry(i) {
-                indices.push(i);
+            while in_turn(i) {
+                if self.is_collapsible_activity_entry(i) {
+                    indices.push(i);
+                }
                 i += 1;
             }
             // Only collapse once the turn has a completed Assistant reply right after it
@@ -2633,7 +2689,6 @@ impl ChatViewState {
                     }
                     lines.push(Line::default());
                 }
-                continue;
             }
             if grouped_entries.contains(&entry_index) {
                 continue;

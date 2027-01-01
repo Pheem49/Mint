@@ -14,5 +14,7 @@ pub(super) mod mods;
 
 pub(super) mod dispatch;
 pub use dispatch::execute_mod_requests;
+#[cfg(test)]
 pub(crate) use dispatch::execute_tool_from_json;
+pub(crate) use dispatch::execute_tool_outcome_from_json;
 pub(super) use dispatch::*;

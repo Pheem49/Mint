@@ -39,7 +39,7 @@ Unlike cloud-only chat wrappers, Mint runs directly against the user's local wor
 ## Evidence on Hand
 
 - Product overview and screenshots: `README.md`, `assets/Mint_WorkSpace.png`, `assets/Mint_Web.png`, `assets/Mint_CLI.png`, `assets/icon.png`
-- Release history: `Release_Note.md` (currently `v1.19.0`)
+- Release history: `Release_Note.md` (currently `v1.19.1`)
 - Shared UI & platform code: `src/renderer/shared/`, `src/renderer/src/`, `src/renderer/src-web/`, `crates/mint-cli/`, `crates/mint-core/`
 
 ## Product Principles

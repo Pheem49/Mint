@@ -25,7 +25,7 @@ Rust workspace, `edition = "2024"`. `npm` wraps the Rust build; the npm package
 | TS typecheck | `npm run typecheck` |
 | Build web UI (CI-enforced) | `npm run build:web` |
 | Release link check (CI-enforced) | `cargo build --release -p mint-core -p mint-cli` |
-| Run the CLI | `npm run cli -- <args>` (cached binary); use `npm run cli:dev -- <args>` for `cargo run` development mode |
+| Run the CLI | `mint` or `npm run cli -- <args>` (cached binary, `local` profile: quick rebuilds, no LTO; released binaries use `release`); use `npm run cli:dev -- <args>` for `cargo run` development mode |
 | Desktop dev | `npm run dev` (`tauri dev`) |
 | Web dev server (port 9000) | `npm run dev:web`; backend: `cargo run -p mint-cli -- web` |
 
@@ -49,7 +49,7 @@ debuginfo.
 - **`apps/mint-companion`** — optional Tauri/React character app; it connects to running Mint processes through `mint-companion-protocol`, without linking `mint-core`. For Companion transport, lifecycle, packaging, or GUI changes, read `docs/MINT_COMPANION.md`.
 - **`crates/mint-companion-protocol`** — shared local wire types; changes also invalidate CLI/Desktop launcher build caches.
 - **`src-tauri`** — the `mint-desktop` binary (lib crate `mint_desktop_lib`). Tauri IPC
-  commands, tray, global shortcuts, screen capture, proactive suggestions, headless task queue.
+  commands, tray, global shortcuts, screen capture, headless task queue.
   `src/lib.rs` exposes the entrypoint and existing public state types. `src/app/` owns
   startup/shutdown, command registration, tray and shortcuts. `src/commands/` groups
   domain IPC adapters; `src/native/` owns platform IO and native window/terminal state;
@@ -91,6 +91,14 @@ delegate to this catalog; low-level fetchers retain provider IO, parsing, timeou
 cache. Keep adapters free of their own credential lookup or fallback lists. HTTP can
 serve presets with default configuration if loading saved configuration fails.
 
+**Live.** `mint_core::live` (`media/live/`) owns realtime conversations: session lifecycle,
+`LiveEvent`, tool execution beside the conversation (`tools.rs`) and saving turns
+(`turn.rs`). Each `LiveMode` is an engine under it; `gemini/` is Gemini Live, including
+reconnect and resumption. `LiveMode::ComputerControl` is reserved and unimplemented: it
+fails to start and no surface offers it. UI counterparts are in `src/renderer/shared/live/`.
+IPC command names, `/api/gemini-live` and the `geminiLive*` settings keys predate modes and
+stay as they are. Test engines with `tests/live_session.rs`, which plays Google's side.
+
 **Learned skills.** `agent/skill_inventory.rs::list_available_skills` owns database,
 global and selected-workspace discovery, location metadata and name deduplication.
 Workspace entries override global entries, which override database entries; root rules
@@ -119,8 +127,29 @@ Full design: `docs/MEMORY_ARCHITECTURE.md` — it's all in-repo, no external mem
 classification; risky actions and file writes require explicit user approval. Pending
 approvals use `orchestration/approvals.rs::ApprovalRegistry` for token ownership, delivery,
 cancellable waits and answer resolution. Web owns `PENDING_APPROVALS`; Desktop owns
-`ApprovalsState` and emits through `src-tauri/src/commands/approvals.rs` for chat and voice. Explicitly
+`ApprovalsState` and emits through `src-tauri/src/commands/approvals.rs`: an app event for chat, the session's own events for Live. Explicitly
 blank answers decline. Keep platform adapters on this shared lifecycle.
+
+**Approval policy.** `agent/approval_policy.rs` decides which approvals reach a person:
+read-only commands, remembered patterns, the `approvalMode` setting and the restricted
+sandbox. It acts only inside `approval_policy::scope` (CLI, Desktop and Web chat; Co-op calls
+`answer` directly). Keep bridges, cron and worktree tasks out of it. `shell.rs` splits a command
+line and returns `None` for anything it cannot read, which means "ask"; `commands.rs` judges one
+command. Loosen either only with matching cases in `tests/approval_policy.rs`. Surfaces show
+`remember_option` and send back `REMEMBER_*`; they never build rules themselves.
+
+**Background tasks.** `system/bg_shell.rs` owns the one registry behind `/shells`, Desktop
+IPC and HTTP. Commands a turn is waiting for join it through `bg_shell/foreground.rs`
+(listed after 5 s): Mint's own from `run_shell`, provider CLIs' from
+`cli_bridge/jobs.rs`, fed by the normalized tool events. Provider CLIs exit with each
+reply, so lasting commands are handed to Mint with a `run_shell` `background: true` JSON
+action, and Claude's native background mode is turned off.
+
+**User terminals.** Desktop only. `src-tauri/src/native/terminal.rs` owns the shells and a text
+copy of each screen; `system/user_terminals.rs` lends them to a turn through a task-local
+scope that only the Desktop chat commands enter, which is what offers `read_terminal`. Keep
+other surfaces (bridges, HTTP, cron) out of that scope. `shared/terminal/commandRuns.ts`
+links a reply's code block to a `TerminalDock`; a command there starts only from a click.
 
 **Bridges & gateway.** `integrations/channels.rs::start_channels` starts one owned loop per
 bridge; cancellation releases that ownership. `integrations/webhooks.rs` owns LINE and
