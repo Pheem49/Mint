@@ -20,8 +20,8 @@ import { sendBrowserNotification, clearBrowserNotifications, openNotificationCha
  */
 export const APP_ICON_PATH =
   typeof window !== 'undefined' && window.location.protocol === 'file:'
-    ? './assets/icon.png'
-    : '/assets/icon.png'
+    ? './assets/icon.png?v=mintlet'
+    : '/assets/icon.png?v=mintlet'
 
 /**
  * Returns the local API base URL.

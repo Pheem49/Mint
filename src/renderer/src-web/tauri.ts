@@ -59,7 +59,7 @@ import { sendBrowserNotification, clearBrowserNotifications, openNotificationCha
  * paths like /chat/<id>, and a page-relative "./assets/..." would resolve
  * against that path instead of the site root, 404ing on those routes.
  */
-export const APP_ICON_PATH = '/assets/icon.png'
+export const APP_ICON_PATH = '/assets/icon.png?v=mintlet'
 
 export const getLocalApiBase = () => {
   if (typeof window !== 'undefined') {

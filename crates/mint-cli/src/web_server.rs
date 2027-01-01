@@ -98,7 +98,7 @@ async fn handle_connection(
     };
 
     let content_type = content_type_for(&target_rel);
-    let cache_control = if target_rel.starts_with("assets/") {
+    let cache_control = if target_rel.starts_with("assets/") && !target_rel.starts_with("assets/icon") {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
