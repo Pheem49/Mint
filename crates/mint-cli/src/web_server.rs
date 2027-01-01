@@ -98,11 +98,12 @@ async fn handle_connection(
     };
 
     let content_type = content_type_for(&target_rel);
-    let cache_control = if target_rel.starts_with("assets/") && !target_rel.starts_with("assets/icon") {
-        "public, max-age=31536000, immutable"
-    } else {
-        "no-cache"
-    };
+    let cache_control =
+        if target_rel.starts_with("assets/") && !target_rel.starts_with("assets/icon") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
 
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {cache_control}\r\nConnection: close\r\n\r\n",
