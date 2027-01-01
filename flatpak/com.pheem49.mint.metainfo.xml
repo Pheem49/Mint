@@ -23,11 +23,11 @@
   <screenshots>
     <screenshot type="default">
       <caption>Mint Agent main chat interface and workspaces</caption>
-      <image>https://raw.githubusercontent.com/pheem49/Mint-CLI/main/assets/Mint_Desktop.png</image>
+      <image>https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/assets/Mint_Desktop.png</image>
     </screenshot>
   </screenshots>
-  <url type="homepage">https://github.com/pheem49/Mint-CLI</url>
-  <url type="bugtracker">https://github.com/pheem49/Mint-CLI/issues</url>
+  <url type="homepage">https://github.com/Entropy-Worlds/Mint</url>
+  <url type="bugtracker">https://github.com/Entropy-Worlds/Mint/issues</url>
   <provides>
     <binary>mint-desktop</binary>
   </provides>

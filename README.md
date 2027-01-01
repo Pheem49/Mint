@@ -42,7 +42,7 @@ with a choice of cloud providers or local models through Ollama.
   </tr>
 </table>
 
-[Release notes](Release_Note.md) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/Pheem49/Mint/discussions)
+[Release notes](Release_Note.md) · [Roadmap](ROADMAP.md) · [Discussions](https://github.com/Entropy-Worlds/Mint/discussions)
 
 ## Install
 
@@ -51,13 +51,13 @@ with a choice of cloud providers or local models through Ollama.
 **macOS and Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Pheem49/Mint/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-powershell -Command "iwr -useb https://raw.githubusercontent.com/Pheem49/Mint/main/install.ps1 | iex"
+powershell -Command "iwr -useb https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/install.ps1 | iex"
 ```
 
 The installer uses a verified prebuilt CLI when one is available for your
@@ -66,7 +66,7 @@ Rust, and native build dependencies; the installer helps set these up.
 
 ### Desktop
 
-Download the installer for your platform from [GitHub Releases](https://github.com/Pheem49/Mint/releases).
+Download the installer for your platform from [GitHub Releases](https://github.com/Entropy-Worlds/Mint/releases).
 Prebuilt downloads are currently unsigned; see the
 [first-run instructions](docs/INSTALLATION.md#first-run--unidentified-developer--unknown-publisher)
 for macOS Gatekeeper and Windows SmartScreen.
@@ -186,7 +186,7 @@ exposing it beyond your machine. See
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and contribution
 guidelines. Bring questions and ideas to
-[GitHub Discussions](https://github.com/Pheem49/Mint/discussions).
+[GitHub Discussions](https://github.com/Entropy-Worlds/Mint/discussions).
 
 ## License
 

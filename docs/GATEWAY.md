@@ -30,7 +30,7 @@ survives reboots.
 
 ```bash
 # 1. Install Mint (Linux, needs Node/npm + Rust — the installer offers to set both up)
-curl -fsSL https://raw.githubusercontent.com/Pheem49/Mint/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/install.sh | bash
 
 # 2. Configure a provider + the bridge(s) you want (Telegram, Signal, Email, ...)
 mint onboard

@@ -26,7 +26,7 @@ NPM_PKG="@pheem49/mint@latest"
 SKIP_OPTIONAL="${MINT_SKIP_OPTIONAL:-0}"
 ASSUME_YES="${MINT_YES:-0}"
 SOURCE_INSTALL="${MINT_SOURCE_INSTALL:-0}"
-RELEASE_BASE="https://github.com/Pheem49/Mint/releases/latest/download"
+RELEASE_BASE="https://github.com/Entropy-Worlds/Mint/releases/latest/download"
 
 OS="$(uname -s)"
 

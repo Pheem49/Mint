@@ -825,12 +825,12 @@ export default function SettingsWindow() {
           <span className="settings-footer-version">Version: {APP_VERSION}</span>
           <div className="settings-footer-links">
             <a
-              href="https://github.com/Pheem49/Mint"
+              href="https://github.com/Entropy-Worlds/Mint"
               target="_blank"
               rel="noopener noreferrer"
-              onClick={(e) => handleOpenExternal(e, 'https://github.com/Pheem49/Mint')}
+              onClick={(e) => handleOpenExternal(e, 'https://github.com/Entropy-Worlds/Mint')}
               className="settings-footer-link"
-              title="https://github.com/Pheem49/Mint"
+              title="https://github.com/Entropy-Worlds/Mint"
             >
               GitHub
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -28,4 +28,4 @@ This roadmap describes the direction of Mint. It is a planning guide, not a prom
 
 ## How to influence the roadmap
 
-Open a [Discussion](https://github.com/Pheem49/Mint/discussions) for an idea or question. Use an [Issue](https://github.com/Pheem49/Mint/issues) for a reproducible bug or a scoped implementation task. Small, concrete proposals with a clear user problem are easiest to evaluate.
+Open a [Discussion](https://github.com/Entropy-Worlds/Mint/discussions) for an idea or question. Use an [Issue](https://github.com/Entropy-Worlds/Mint/issues) for a reproducible bug or a scoped implementation task. Small, concrete proposals with a clear user problem are easiest to evaluate.

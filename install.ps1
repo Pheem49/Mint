@@ -23,7 +23,7 @@ $NpmPkg = "@pheem49/mint@latest"
 $SkipOptional = $env:MINT_SKIP_OPTIONAL -eq "1"
 $AssumeYes = $env:MINT_YES -eq "1"
 $SourceInstall = $env:MINT_SOURCE_INSTALL -eq "1"
-$ReleaseBase = "https://github.com/Pheem49/Mint/releases/latest/download"
+$ReleaseBase = "https://github.com/Entropy-Worlds/Mint/releases/latest/download"
 
 function Have($name) { $null -ne (Get-Command $name -ErrorAction SilentlyContinue) }
 

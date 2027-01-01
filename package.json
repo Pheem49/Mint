@@ -60,12 +60,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Pheem49/Mint.git"
+    "url": "git+https://github.com/Entropy-Worlds/Mint.git"
   },
   "bugs": {
-    "url": "https://github.com/Pheem49/Mint/issues"
+    "url": "https://github.com/Entropy-Worlds/Mint/issues"
   },
-  "homepage": "https://github.com/Pheem49/Mint#readme",
+  "homepage": "https://github.com/Entropy-Worlds/Mint#readme",
   "author": {
     "name": "Pheem49",
     "email": "killerpheem13@gmail.com"

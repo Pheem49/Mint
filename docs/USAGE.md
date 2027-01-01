@@ -195,7 +195,7 @@ mint -m claude-3-7-sonnet -C ./crates/mint-core "refactor auth logic" --plan
 
 # Subcommand execution
 mint code agent "inspect this repo and fix the failing tests"
-mint code github-overview "Pheem49/Mint"
+mint code github-overview "Entropy-Worlds/Mint"
 mint code summary .
 mint code search "shell approval flow" .
 mint symbols .

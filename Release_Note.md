@@ -2,7 +2,7 @@
 
 Meet **Mintlet** (Mint's new character and app icon), realtime **Live** voice calls with Gemini Live and MCP tools, smarter approval modes with remembered command patterns, tighter Desktop chat-to-terminal and side-panel Files/Review workflows, live terminal progress across Web and Desktop, plus smaller standalone CLI downloads with `mint web` built in.
 
-Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.com/Pheem49/Mint/releases/tag/v1.19.0) first, including its upgrade notes.
+Coming from v1.18 or earlier? Read the [v1.19.0 release notes](https://github.com/Entropy-Worlds/Mint/releases/tag/v1.19.0) first, including its upgrade notes.
 
 ---
 

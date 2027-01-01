@@ -261,9 +261,9 @@ fn looks_like_version(value: &str) -> bool {
 }
 
 pub fn print_update_notice(current: &str, latest: &str) {
-    let command_msg = "Run sh -c 'curl -fsSL https://raw.githubusercontent.com/Pheem49/Mint/main/install.sh | MINT_NON_INTERACTIVE=1 sh' to update.";
+    let command_msg = "Run sh -c 'curl -fsSL https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/install.sh | MINT_NON_INTERACTIVE=1 sh' to update.";
     let notes_label = "See full release notes:";
-    let notes_url = "https://github.com/Pheem49/Mint/releases/latest";
+    let notes_url = "https://github.com/Entropy-Worlds/Mint/releases/latest";
 
     // Text lengths (including 1 leading space)
     let title_clean_len = 1
@@ -333,7 +333,7 @@ pub fn format_tui_update_notice(current: &str, latest: &str) -> String {
     let rows = [
         title,
         "Run `mint update --approve` to update.".to_owned(),
-        "Release notes: https://github.com/Pheem49/Mint/releases/latest".to_owned(),
+        "Release notes: https://github.com/Entropy-Worlds/Mint/releases/latest".to_owned(),
     ];
     let inner_width = rows
         .iter()

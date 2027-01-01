@@ -4,7 +4,7 @@ Thanks for helping improve Mint. Contributions can include code, documentation, 
 
 ## Before you start
 
-- Search existing [Issues](https://github.com/Pheem49/Mint/issues) and [Discussions](https://github.com/Pheem49/Mint/discussions) first.
+- Search existing [Issues](https://github.com/Entropy-Worlds/Mint/issues) and [Discussions](https://github.com/Entropy-Worlds/Mint/discussions) first.
 - Use a Discussion for questions, ideas, and design proposals.
 - Use an Issue for a reproducible bug or a narrowly scoped task.
 - For security-sensitive reports, contact the maintainer privately rather than opening a public issue.
@@ -14,7 +14,7 @@ Thanks for helping improve Mint. Contributions can include code, documentation, 
 Mint uses Rust for the agent and CLI, and Node.js for the desktop and web surfaces.
 
 ```bash
-git clone https://github.com/Pheem49/Mint.git
+git clone https://github.com/Entropy-Worlds/Mint.git
 cd Mint
 npm install
 npm run typecheck
@@ -41,7 +41,7 @@ cargo test -p mint-core -p mint-cli
 
 ## Good first issues
 
-Issues marked `good first issue` should have a small scope, a clear definition of done, and enough context to work without private maintainer knowledge. If you are new to the project, start with the [good first issue list](https://github.com/Pheem49/Mint/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+Issues marked `good first issue` should have a small scope, a clear definition of done, and enough context to work without private maintainer knowledge. If you are new to the project, start with the [good first issue list](https://github.com/Entropy-Worlds/Mint/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 The repository includes a [good first issue template](.github/ISSUE_TEMPLATE/good-first-issue.md) for maintainers.
 

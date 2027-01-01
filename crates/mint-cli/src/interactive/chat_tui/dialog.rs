@@ -132,7 +132,7 @@ impl DialogState {
     pub fn new_update(current: &str, latest: &str, reply: mpsc::Sender<DialogAnswer>) -> Self {
         let mut dialog = Self::new_choice(
             format!("Update available · {current} → {latest}"),
-            "Release notes: https://github.com/Pheem49/Mint/releases/latest",
+            "Release notes: https://github.com/Entropy-Worlds/Mint/releases/latest",
             vec![
                 "Update now (runs `mint update --approve`)".into(),
                 "Skip".into(),

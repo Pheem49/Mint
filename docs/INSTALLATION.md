@@ -62,12 +62,12 @@ The easiest way to install Mint CLI is using our installation script:
 
 **For macOS & Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Pheem49/Mint/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/install.sh | bash
 ```
 
 **For Windows (PowerShell):**
 ```powershell
-powershell -Command "iwr -useb https://raw.githubusercontent.com/Pheem49/Mint/main/install.ps1 | iex"
+powershell -Command "iwr -useb https://raw.githubusercontent.com/Entropy-Worlds/Mint/main/install.ps1 | iex"
 ```
 
 ---
@@ -138,7 +138,7 @@ From a source checkout, `npm run cli -- <command>` and the linked launcher compa
 
 ### First Run — "Unidentified Developer" / "Unknown Publisher"
 
-Prebuilt downloads from the [Releases page](https://github.com/Pheem49/Mint/releases) — the
+Prebuilt downloads from the [Releases page](https://github.com/Entropy-Worlds/Mint/releases) — the
 desktop `.dmg` / `.exe` and the standalone `mint-cli_*` binaries — are **not yet code-signed**,
 so macOS Gatekeeper and Windows SmartScreen flag them on first launch. The warnings are
 expected and safe to dismiss. Installing with `install.sh` / `install.ps1` uses a verified
